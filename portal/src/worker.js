@@ -47,6 +47,29 @@ const FREE_MODELS = [
   "qwen/qwen-2.5-72b-instruct:free",
 ];
 
+/* اكتشاف ديناميكي: نماذج :free الحية الآن من OpenRouter ذاته — تتعافى ذاتياً من تدوير الأسماء
+   ويُختار الأكبر سياقاً (قدرة أوسع) مع كاش 10 دقائق. الاحتياط: القائمة الثابتة أعلاه */
+let MODEL_CACHE = { t: 0, ids: null };
+async function pickFreeModels() {
+  const now = Date.now();
+  if (MODEL_CACHE.ids && now - MODEL_CACHE.t < 600_000) return MODEL_CACHE.ids;
+  try {
+    const r = await fetch("https://openrouter.ai/api/v1/models", { signal: AbortSignal.timeout(12_000) });
+    if (!r.ok) throw new Error("models_" + r.status);
+    const d = await r.json();
+    const rows = ((d && d.data) || [])
+      .filter((m) => m && typeof m.id === "string" && m.id.endsWith(":free") && (m.context_length || 0) >= 60_000)
+      .sort((a, b) => (b.context_length || 0) - (a.context_length || 0))
+      .map((m) => m.id)
+      .slice(0, 5);
+    if (!rows.length) throw new Error("no_free_models");
+    MODEL_CACHE = { t: now, ids: rows };
+    return rows;
+  } catch (e) {
+    return FREE_MODELS;
+  }
+}
+
 async function askLLM(q, lang, key, history, env) {
   const messages = [
     {
@@ -64,7 +87,7 @@ async function askLLM(q, lang, key, history, env) {
   messages.push({ role: "user", content: q.slice(0, 2000) });
 
   /* تسابق متوازٍ على نماذجنا المجانية — أول رد صحيح يفوز (حصص الـ:free تنفد بالتناوب) */
-  const models = env.OPENROUTER_MODEL ? [env.OPENROUTER_MODEL] : FREE_MODELS;
+  const models = env.OPENROUTER_MODEL ? [env.OPENROUTER_MODEL] : await pickFreeModels();
   const attempts = models.map(async (model) => {
     const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
@@ -136,7 +159,8 @@ export default {
           const { text, model } = await askLLM(q, lang, key, history, env);
           return json({ ok: true, mode: "llm", model, text });
         } catch (e) {
-          return json({ ok: false, error: "agent_unavailable" }, 503);
+          const codes = e && e.errors ? e.errors.map((x) => (x && x.message) || "?").join(",").slice(0, 120) : "";
+          return json({ ok: false, error: "agent_unavailable", detail: codes }, 503);
         }
       }
 

@@ -104,6 +104,19 @@ jobs:
           if [ -n "$KEY" ]; then
             printf '%s' "$KEY" | npx wrangler secret put OPENROUTER_API_KEY
             echo "::notice::الوكيل الحي مُفعّل من حزمة AI_KEYS — نماذجنا المجانية عبر OpenRouter"
+            # تشخيص حي: النماذج المجانية الحية الآن + حالة مفتاحنا على أول نمط حي (الرمز فقط — لا محتوى ولا مفتاح)
+            LIST=$(curl -s -m 15 https://openrouter.ai/api/v1/models)
+            FIRST=$(printf '%s' "$LIST" | python3 -c "import sys,json;d=json.load(sys.stdin);rows=sorted(m.get('id','') for m in d.get('data',[]) if str(m.get('id','')).endswith(':free'));print(len(rows));print(rows[0] if rows else '')" 2>/dev/null || echo "?")
+            FN=$(printf '%s' "$FIRST" | head -1); FID=$(printf '%s' "$FIRST" | tail -1)
+            echo "::notice::نماذج :free الحية الآن: $FN — أولها: $FID"
+            ST=$(curl -s -m 25 -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer $KEY" -H 'content-type: application/json' -d "{\"model\":\"$FID\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"max_tokens\":5}" https://openrouter.ai/api/v1/chat/completions)
+            case "$ST" in
+              200) echo "::notice::المفتاح سليم على النمط الحي — HTTP 200 ✓";;
+              401) echo "::error::مفتاح OpenRouter داخل AI_KEYS مرفوض (401) — يلزم تحديث مدخله في الحزمة";;
+              402) echo "::error::المفتاح بلا رصيد (402) — النماذج المجانية فقط متاحة";;
+              429) echo "::warning::حصة النماذج المجانية مستهلكة حالياً (429) — تعود تلقائياً";;
+              *) echo "::warning::حالة النمط الحي: HTTP $ST";;
+            esac
           else
             echo "::warning::لا مفتاح OpenRouter داخل حزمة AI_KEYS — الوكيل يعمل بقاعدة المعرفة الدقيقة المحلية"
           fi
