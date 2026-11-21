@@ -63,32 +63,27 @@ async function askLLM(q, lang, key, history, env) {
   }
   messages.push({ role: "user", content: q.slice(0, 2000) });
 
-  /* تدوير نماذجنا المجانية بالترتيب حتى يجيب أحدها — حصص الـ:free تنفد أحياناً */
+  /* تسابق متوازٍ على نماذجنا المجانية — أول رد صحيح يفوز (حصص الـ:free تنفد بالتناوب) */
   const models = env.OPENROUTER_MODEL ? [env.OPENROUTER_MODEL] : FREE_MODELS;
-  let lastErr = null;
-  for (const model of models) {
-    try {
-      const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: { authorization: "Bearer " + key, "content-type": "application/json" },
-        body: JSON.stringify({
-          model,
-          messages,
-          max_tokens: 700,
-          temperature: 0.7,
-        }),
-        signal: AbortSignal.timeout(28_000),
-      });
-      if (!r.ok) throw new Error("llm_" + r.status);
-      const d = await r.json();
-      const text = d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
-      if (!text || !text.trim()) throw new Error("llm_empty");
-      return { text: text.trim(), model };
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  throw lastErr || new Error("llm_exhausted");
+  const attempts = models.map(async (model) => {
+    const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      body: JSON.stringify({
+        model,
+        messages,
+        max_tokens: 700,
+        temperature: 0.7,
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!r.ok) throw new Error("llm_" + r.status);
+    const d = await r.json();
+    const text = d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
+    if (!text || !text.trim()) throw new Error("llm_empty");
+    return { text: text.trim(), model };
+  });
+  return Promise.any(attempts);
 }
 
 /* ————— حد معدل بسيط لكل IP ————— */
