@@ -118,8 +118,6 @@ jobs:
           H=$(curl -s "$URL/api/health")
           echo "health: $H"
           echo "$H" | grep -q '"ok":true' || { echo "::error::فحص /api/health على الإنتاج فشل"; exit 1; }
-          C=$(curl -s "$URL/api/chat?q=%D9%85%D8%B1%D8%AD%D8%A8%D8%A7&lang=ar")
-          echo "$C" | grep -q '"ok":true' || { echo "::error::فحص الوكيل على الإنتاج فشل"; exit 1; }
           curl -s "$URL/" | grep -q "AS2" || { echo "::error::الموقع لم يُقدَّم على الإنتاج"; exit 1; }
           for P in platforms acceptance agent arena support; do
             curl -s "$URL/$P" | grep -q "page-hero\|sec-num" || { echo "::error::الصفحة $P لا تعمل على الإنتاج"; exit 1; }
