@@ -66,8 +66,6 @@ const UI = {
     ar: "أهلاً بك في بوابة AS2 👋\nأنا وكيلك الذكي — اسألني عن **Alignerr** و**Outlier**: التسجيل، قبول الملف، التقييمات، الأجر، والمهام عالية القيمة.\nاختر سؤالاً من الشرائح أو اكتب سؤالك بحرية.",
     en: "Welcome to the AS2 gate 👋\nI'm your AI agent — ask me about **Alignerr** and **Outlier**: registration, acceptance, assessments, pay, and high-value tasks.\nPick a question below or type freely.",
   },
-  modeKB: { ar: "قاعدة معرفة", en: "Knowledge base" },
-  modeLLM: { ar: "وكيل حي", en: "Live agent" },
 };
 
 /* ————— اللغة ————— */
@@ -86,7 +84,6 @@ function applyLang() {
   if (input) input.placeholder = lang === "ar" ? input.dataset.phAr : input.dataset.phEn;
   if (document.getElementById("grid-dev")) renderArena();
   if (!chatBusy && chatLog && chatLog.children.length <= 1) renderChips(DEFAULT_CHIPS);
-  updateModeBadge(chatModeState);
 }
 
 document.getElementById("langBtn").addEventListener("click", () => {
@@ -170,10 +167,8 @@ const chatChips = document.getElementById("chatChips");
 const chatForm = document.getElementById("chatForm");
 const chatInput = document.getElementById("chatInput");
 const chatSend = document.getElementById("chatSend");
-const chatMode = document.getElementById("chatMode");
 const DEFAULT_CHIPS = ["alignerr_what", "outlier_what", "alignerr_signup", "outlier_signup", "acceptance", "pay"];
 let chatBusy = false;
-let chatModeState = "kb";
 let history = [];
 
 function esc(s) {
@@ -207,13 +202,6 @@ if (chatChips) {
   });
 }
 
-function updateModeBadge(state) {
-  if (!chatMode) return;
-  chatModeState = state || chatModeState;
-  chatMode.textContent = chatModeState === "llm" ? UI.modeLLM[lang] : UI.modeKB[lang];
-  chatMode.classList.toggle("live", chatModeState === "llm");
-}
-
 if (chatForm) {
   chatForm.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -242,7 +230,6 @@ async function ask(q) {
     if (d && d.ok && d.text) {
       addMsg("bot", d.text);
       history.push({ role: "user", content: q }, { role: "assistant", content: d.text });
-      updateModeBadge(d.mode === "llm" ? "llm" : "kb");
       if (Array.isArray(d.chips) && d.chips.length) renderChips(d.chips);
     } else {
       addMsg("bot", UI.sendError[lang]);

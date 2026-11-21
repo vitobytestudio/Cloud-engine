@@ -49,8 +49,8 @@ jobs:
           H=$(curl -s -m 4 http://127.0.0.1:8795/api/health)
           echo "health: $H"
           echo "$H" | grep -q '"ok":true' || { echo "::error::الوكيل لم يقلع"; tail -n 30 dev.log; exit 1; }
-          C=$(curl -s -m 4 "http://127.0.0.1:8795/api/chat?q=%D9%85%D8%B1%D8%AD%D8%A8%D8%A7&lang=ar")
-          echo "$C" | grep -q '"ok":true' || { echo "::error::الوكيل لم يجيب"; tail -n 30 dev.log; exit 1; }
+          S=$(curl -s -m 4 -o /tmp/chat.json -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{"q":"مرحبا","lang":"ar"}' http://127.0.0.1:8795/api/chat)
+          grep -q 'agent_unavailable' /tmp/chat.json && [ "$S" = "503" ] || { echo "::error::مسار الوكيل لا يستجيب كما يجب (503/agent_unavailable متوقع بلا مفتاح محلياً)"; tail -n 30 dev.log; exit 1; }
           curl -s -m 4 http://127.0.0.1:8795/ | grep -q "AS2" || { echo "::error::الموقع لم يُقدَّم"; tail -n 30 dev.log; exit 1; }
           curl -s -m 4 http://127.0.0.1:8795/assets/style.css | grep -q "js .reveal" || { echo "::error::التصميم بلا فشل آمن"; exit 1; }
           curl -s -m 4 "http://127.0.0.1:8795/assets/app.js?v=112" | grep -q 'classList.add("js")' || { echo "::error::app.js بلا فشل آمن"; exit 1; }
@@ -136,4 +136,7 @@ jobs:
           curl -s "$URL/assets/app.js?v=$V" | grep -q 'classList.add("js")' || { echo "::error::app.js على الإنتاج بلا فشل آمن"; exit 1; }
           curl -s "$URL/assets/style.css?v=$V" | grep -q "js .reveal" || { echo "::error::style.css على الإنتاج بلا فشل آمن"; exit 1; }
           echo "::notice::الأصول على الإنتاج سليمة بإصدار v=$V — الفشل الآمن مُثبت ✓"
+          LR=$(curl -s -m 45 -X POST -H 'content-type: application/json' -d '{"q":"مرحبا، عرّفني بنفسك بكلمتك","lang":"ar"}' "$URL/api/chat")
+          echo "$LR" | grep -q '"mode":"llm"' || { echo "::error::الوكيل الحي لم يرد على الإنتاج"; echo "$LR" | head -c 200; exit 1; }
+          echo "::notice::الوكيل الحي رد فعلياً على الإنتاج بنماذجنا المجانية ✓"
           echo "::notice::البوابة حية على $URL — 6 صفحات + الوكيل بنماذج مجانية ✓"
