@@ -134,7 +134,7 @@ jobs:
           curl -s "$URL/assets/app.js?v=$V" | grep -q 'classList.add("js")' || { echo "::error::app.js على الإنتاج بلا فشل آمن"; exit 1; }
           curl -s "$URL/assets/style.css?v=$V" | grep -q "js .reveal" || { echo "::error::style.css على الإنتاج بلا فشل آمن"; exit 1; }
           echo "::notice::الأصول على الإنتاج سليمة بإصدار v=$V — الفشل الآمن مُثبت ✓"
-          LR=$(curl -s -m 45 -X POST -H 'content-type: application/json' -d '{"q":"مرحبا، عرّفني بنفسك بكلمتك","lang":"ar"}' "$URL/api/chat")
-          echo "$LR" | grep -q '"mode":"llm"' || { echo "::error::الوكيل الحي لم يرد على الإنتاج"; echo "$LR" | head -c 200; exit 1; }
+          LR=$(curl -s -m 60 -X POST -H 'content-type: application/json' -d '{"q":"مرحبا، عرّفني بنفسك بكلمتك","lang":"ar"}' "$URL/api/chat")
+          echo "$LR" | grep -q '"mode":"llm"' || { echo "::error::الوكيل الحي لم يرد على الإنتاج — الرد الفعلي: ${LR:0:220}"; exit 1; }
           echo "::notice::الوكيل الحي رد فعلياً على الإنتاج بنماذجنا المجانية ✓"
           echo "::notice::البوابة حية على $URL — 6 صفحات + الوكيل بنماذج مجانية ✓"
