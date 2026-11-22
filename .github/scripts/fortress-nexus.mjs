@@ -152,19 +152,35 @@ try {
   else { breach++; fail++; R("| ⚡ اختراق | بوابة pen-live الرسمية | rc=" + rc + " |"); }
 } catch (e) { R("| ⚠ | pen-live لم تُشغَّل | " + String(e).slice(0, 80) + " |"); }
 
-/* ═══ 4) التنظيف — كل آثار الحصن تموت ═══ */
+/* ═══ 4) التنظيف — كل آثار الحصن تموت (REST مباشر — wrangler بالاسم يقرأ معرفاً وهمياً من toml) ═══ */
 try {
-  const d1 = (cmd) => execFileSync("npx", ["wrangler", "d1", "execute", "nexus_db", "--remote", "-y", "--command", cmd], { cwd: new URL("../../nexus", import.meta.url).pathname, encoding: "utf8", timeout: 120000, stdio: "pipe", env: { ...process.env } });
-  d1("DELETE FROM orders WHERE store_id IN (SELECT id FROM users WHERE email LIKE 'fortress-%')");
-  d1("DELETE FROM products WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'fortress-%')");
-  d1("DELETE FROM expenses WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'fortress-%')");
-  d1("DELETE FROM agent_messages WHERE session_id IN (SELECT id FROM agent_sessions WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'fortress-%'))");
-  d1("DELETE FROM agent_sessions WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'fortress-%')");
-  d1("DELETE FROM notifications WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'fortress-%')");
-  /* جلسات نكسوس في KV — الخروج في نهاية الدورة قتلها أصلاً */
-  d1("DELETE FROM users WHERE email LIKE 'fortress-%'");
-  notice("آثار الحصون نُظّفت من قاعدة نكسوس ✓");
-} catch (e) { console.log("::warning::التنظيف أفقى جزئياً — سجلات fortress-% تبقى: " + String(e).slice(0, 120)); }
+  const ACC = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const AH = { authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN, "content-type": "application/json" };
+  const dbl = await fetch("https://api.cloudflare.com/client/v4/accounts/" + ACC + "/d1/database?per_page=100", { headers: AH }).then((r) => r.json());
+  const UUID = (dbl.result || []).find((d) => d.name === "nexus_db")?.uuid;
+  if (!UUID) throw new Error("nexus_db غير موجودة في الحساب");
+  const q = (sql) => fetch("https://api.cloudflare.com/client/v4/accounts/" + ACC + "/d1/database/" + UUID + "/query", { method: "POST", headers: AH, body: JSON.stringify({ sql }) }).then((r) => r.json());
+  const U = "(SELECT id FROM users WHERE email LIKE 'fortress-%')";
+  const stmts = [
+    "DELETE FROM orders WHERE user_id IN " + U,
+    "DELETE FROM products WHERE user_id IN " + U,
+    "DELETE FROM expenses WHERE user_id IN " + U,
+    "DELETE FROM agent_messages WHERE session_id IN (SELECT id FROM agent_sessions WHERE user_id IN " + U + ")",
+    "DELETE FROM agent_sessions WHERE user_id IN " + U,
+    "DELETE FROM notifications WHERE user_id IN " + U,
+    /* جلسات نكسوس في KV — الخروج في نهاية الدورة قتلها أصلاً */
+    "DELETE FROM users WHERE email LIKE 'fortress-%'",
+  ];
+  let cleaned = 0;
+  for (const sql of stmts) {
+    try {
+      const r = await q(sql);
+      if (r.success) cleaned++;
+      else console.log("::warning::عبارة تنظيف رفضها D1: " + String(r.errors?.[0]?.message || JSON.stringify(r)).slice(0, 140));
+    } catch (e) { console.log("::warning::عبارة تنظيف فشلت شبكياً: " + String(e).slice(0, 100)); }
+  }
+  notice("آثار الحصون نُظّفت من قاعدة نكسوس ✓ (" + cleaned + "/" + stmts.length + " عبارة)");
+} catch (e) { console.log("::warning::التنظيف أفقى جزئياً — سجلات fortress-% تبقى: " + String(e).slice(0, 140)); }
 
 /* ═══ التقرير ═══ */
 R("");
