@@ -13,7 +13,7 @@ let pass = 0, fail = 0, cspViolations = 0;
 const bugs = [];
 const ok = (name, cond, extra = "") => {
   if (cond) { pass++; console.log("✓ " + name + (extra ? " — " + extra : "")); }
-  else { fail++; console.log("✗ " + name + (extra ? " — " + extra : "")); bugs.push(name + (extra ? " | " + extra : "")); }
+  else { fail++; console.log("::error::✗ الرحلة البشرية: " + name + (extra ? " — " + extra.slice(0, 200) : "")); bugs.push(name + (extra ? " | " + extra : "")); }
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name + ".png") }).then(() => console.log("  📸 " + name));
@@ -37,8 +37,9 @@ const humanType = async (page, sel, text) => {
   }
   const browser = await puppeteer.launch({
     executablePath: execPath,
-    args: extraArgs,
-    headless: "shell",
+    args: process.env.CHROME_PATH ? [...extraArgs, "--disable-gpu", "--disable-dev-shm-usage"] : extraArgs,
+    /* كروم الحديث (132+) أزال headless القديم — shell للثنائي المضمن فقط، والجديد للكروم الحقيقي */
+    headless: process.env.CHROME_PATH ? true : "shell",
     defaultViewport: { width: 390, height: 844 },
   });
   const consoleMsgs = [];
@@ -46,7 +47,10 @@ const humanType = async (page, sel, text) => {
     const page = await browser.newPage();
     page.on("console", (m) => {
       const t = m.text();
-      if (t.includes("Content Security Policy")) { cspViolations++; consoleMsgs.push(`[${label}] CSP: ${t.slice(0, 110)}`); }
+      if (t.includes("Content Security Policy")) {
+        if (t.includes("script-src")) { cspViolations++; consoleMsgs.push(`[${label}] CSP-script: ${t.slice(0, 110)}`); }
+        else consoleMsgs.push(`[${label}] CSP-img: ${t.slice(0, 90)}`);
+      }
       else if (m.type() === "error" && !t.includes("favicon")) consoleMsgs.push(`[${label}] error: ${t.slice(0, 160)}`);
     });
     page.on("pageerror", (e) => consoleMsgs.push(`[${label}] PAGEERROR: ${String(e).slice(0, 200)}`));
@@ -89,7 +93,7 @@ const humanType = async (page, sel, text) => {
   await sleep(400);
   const e1b = await errText(p1);
   ok("أول حرف تصحيح مسح الخطأ العالق (جديد)", e1b === "", "«" + e1b.slice(0, 30) + "»");
-  await humanType(p1, "#r-slug", "xali-boualem-store");
+  await humanType(p1, "#r-slug", "xali-" + RUN + "-store");
   await shot(p1, "03-fixed");
   await p1.evaluate(() => document.querySelector("#r-go")?.click());
   await sleep(3500);
