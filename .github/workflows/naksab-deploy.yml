@@ -113,7 +113,7 @@ jobs:
         if: github.event_name != 'pull_request' # الإنتاج وأسراره وترحيلاته على main حصراً — الـPR يُفحص فقط
         working-directory: naksab
         run: |
-          for S in BARIDI_USER BARIDI_PASS BARIDI_ANSWER BARIDI_ENDPOINT VBS_RELAY_TOKEN; do
+          for S in BARIDI_USER BARIDI_PASS BARIDI_ANSWER BARIDI_ENDPOINT; do
             V="${!S}"
             if [ -n "$V" ]; then
               echo "$V" | npx wrangler secret put "$S"
@@ -127,7 +127,6 @@ jobs:
           BARIDI_PASS: ${{ secrets.BARIDI_PASS }}
           BARIDI_ANSWER: ${{ secrets.BARIDI_ANSWER }}
           BARIDI_ENDPOINT: ${{ secrets.BARIDI_ENDPOINT }}
-          VBS_RELAY_TOKEN: ${{ secrets.VBS_RELAY_TOKEN }}
 
       - name: بريد المدير الأولي (من متغيرات GitHub إن عُرِّف)
         if: github.event_name != 'pull_request' # الإنتاج وأسراره وترحيلاته على main حصراً — الـPR يُفحص فقط
@@ -250,7 +249,7 @@ jobs:
           npx wrangler d1 execute naksab-db --local -y --file seed.sql
           npx wrangler d1 execute naksab-db --local -y --command "ALTER TABLE users ADD COLUMN plan_id TEXT NOT NULL DEFAULT 'free'" || true
           npx wrangler d1 execute naksab-db --local -y --command "ALTER TABLE users ADD COLUMN site_template TEXT NOT NULL DEFAULT 'aurora'" || true
-          npx wrangler dev --port 8791 --local --ip 0.0.0.0 --var "ADMIN_SETUP_TOKEN:nk-drill-token" --var "VBS_RELAY_TOKEN:nk-relay-token" > dev.log 2>&1 &
+          npx wrangler dev --port 8791 --local --ip 0.0.0.0 --var "ADMIN_SETUP_TOKEN:nk-drill-token" > dev.log 2>&1 &
           for i in $(seq 1 60); do sleep 1; curl -s -m 2 http://127.0.0.1:8791/api/health >/dev/null 2>&1 && break; done
           curl -s -m 3 http://127.0.0.1:8791/api/health | grep -q '"ok":true' || { echo "::error::خادم البوابة لم يقلع"; tail -n 20 dev.log; exit 1; }
           node tests/harness.mjs
@@ -270,6 +269,23 @@ jobs:
           npx wrangler deploy 2>&1 | tee deploy.log
           URL=$(grep -oE 'https://[a-z0-9-]+\.vitobytestudio\.workers\.dev' deploy.log | head -1)
           if [ -n "$URL" ]; then echo "::notice::LIVE=$URL"; else echo "::notice::تم النشر — راجع عنوان workers.dev في السجل"; fi
+
+      - name: تطهير KV من بقايا الاستوديو (vbs_* — جلسات مشفرة تُموت مع الميزة)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -e
+          ACC="$CLOUDFLARE_ACCOUNT_ID"
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          NS=$(curl -s -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$ACC/storage/kv/namespaces?per_page=100" | jq -r '.result[] | select(.title=="naksab-cache") | .id' | head -1)
+          [ -n "$NS" ] || { echo "::warning::مساحة KV غير موجودة — لا تطهير"; exit 0; }
+          KEYS=$(curl -s -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$ACC/storage/kv/namespaces/$NS/keys?limit=1000" | jq -r '.result[].name' | grep '^vbs_' || true)
+          N=$(echo "$KEYS" | grep -c . || true)
+          DEL=0
+          for K in $KEYS; do
+            curl -s -X DELETE -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$ACC/storage/kv/namespaces/$NS/values/$K" >/dev/null
+            DEL=$((DEL+1))
+          done
+          echo "::notice::بقايا الاستوديو في KV نُقّيت — $DEL من $N مفتاح vbs_* حُذف نهائياً"
 
       - name: فحص ما بعد النشر (ثابت + مصادقة كاملة بكوكي وCSRF)
         if: github.event_name != 'pull_request' # الإنتاج وأسراره وترحيلاته على main حصراً — الـPR يُفحص فقط

@@ -111,9 +111,11 @@ jobs:
             RESP=$(curl -s --max-time 20 -X POST "$NEXUS_ORIGIN/api/studio/relay/origin" \
               -H "x-relay-token: $VBS_RELAY_TOKEN" -H "content-type: application/json" \
               -d "{\"origin\":\"$ORIGIN\"}")
-            echo "$RESP" | grep -q '"ok":true' \
-              || { echo "::error::تعذر تحديث رابط العقدة في KV المنصة: $RESP"; exit 1; }
-            echo "::notice::الرابط الديناميكي حُدّث في KV المنصة (TTL 6س30د — تُجدّده كل دورة تلقائياً)"
+            if echo "$RESP" | grep -q '"ok":true'; then
+              echo "::notice::الرابط الديناميكي حُدّث في KV المنصة (TTL 6س30د — تُجدّده كل دورة تلقائياً)"
+            else
+              echo "::notice::الاستوديو حُذف من المنصتين — لا نقطة تسجيل ديناميكي (رد المنصة: $RESP) — العقدة تُكمل عملها دون تسجيل"
+            fi
           fi
 
       - name: القلب النابض والسلسلة الذاتية (24/7)

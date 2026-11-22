@@ -66,29 +66,21 @@ jobs:
         run: |
           npx wrangler d1 execute DB --local -y --file schema.sql >/dev/null
           npx wrangler d1 execute DB --local -y --file seed.sql >/dev/null
-          NEXUS_ORIGIN=http://127.0.0.1:8792 VBS_RELAY_TOKEN=ci-relay-token DRIVER=mock PORT=8801 RELAY_POLL_MS=2500 node ../vdb/flow-relay/node.mjs > relay.log 2>&1 &
-          RPID=$!
-          npx wrangler dev --port 8792 --local --var "ADMIN_SETUP_TOKEN:ci-drill-token" --var "VBS_RELAY_TOKEN:ci-relay-token" --var "VBS_SESSION_KEY:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" > dev.log 2>&1 &
+          npx wrangler dev --port 8792 --local --var "ADMIN_SETUP_TOKEN:ci-drill-token" > dev.log 2>&1 &
           WPID=$!
           for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8792/api/health && break; sleep 2; done
           curl -s http://127.0.0.1:8792/api/health | grep -q '"ok":true' || { echo "::error::الخادم المحلي لم يقلع"; tail -n 20 dev.log; exit 1; }
-          for i in $(seq 1 15); do curl -s http://127.0.0.1:8801/health 2>/dev/null | grep -q '"ok":true' && break; sleep 1; done
-          curl -s http://127.0.0.1:8801/health | grep -q '"ok":true' || { echo "::error::عقدة الترحيل التفاعلية لم تقلع"; tail -n 20 relay.log; exit 1; }
-          curl -s -X POST http://127.0.0.1:8792/api/studio/relay/origin -H "x-relay-token: ci-relay-token" -H "content-type: application/json" -d '{"origin":"http://127.0.0.1:8801"}' | grep -q '"ok":true' || { echo "::error::تحديث الرابط الديناميكي للعقدة في KV فشل"; exit 1; }
           node tests/parser.dev.mjs
           node tests/fleet.dev.mjs
           node tests/harness.dev.mjs
           node tests/harness.dev.mjs
           node tests/dom.dev.mjs
           node tests/journey.dom.mjs
-          node ../vdb/flow-relay/ws-gate.mjs
           ./node_modules/.bin/esbuild src/agent.ts --format=esm --charset=utf8 --outfile=tests/_agent.mjs
           node tests/agent.dev.mjs
           node tests/attack.dev.mjs
           node tests/visual.dev.mjs
           kill $WPID 2>/dev/null || true
-          kill $RPID 2>/dev/null || true
-          tail -n 5 relay.log || true
 
       - name: رحلة لوحة المالك (إعداد بنقر ← الرابط السري ← اللوحة/الدخول)
         working-directory: nexus
@@ -211,33 +203,6 @@ jobs:
         env:
           ADMIN_SETUP_TOKEN: ${{ secrets.ADMIN_SETUP_TOKEN }}
 
-      - name: أسرار الجلسة السحابية (VBS — إن وُجدت؛ بدونها الربط يرد «الخدمة تُجهَّز» بلا انهيار)
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        working-directory: nexus
-        run: |
-          if [ -n "$VBS_RELAY_TOKEN" ]; then
-            echo "$VBS_RELAY_TOKEN" | npx wrangler secret put VBS_RELAY_TOKEN
-            echo "::notice::VBS_RELAY_TOKEN نُقل كسر للعامل — توكن العقدة"
-          else
-            echo "::warning::VBS_RELAY_TOKEN غير مضبوط في أسرار GitHub — نقاط العقدة مرفوضة حتى ضبطه"
-          fi
-          if [ -n "$VBS_SESSION_KEY" ]; then
-            echo "$VBS_SESSION_KEY" | npx wrangler secret put VBS_SESSION_KEY
-            echo "::notice::VBS_SESSION_KEY نُقل كسر للعامل — تشفير AES-GCM لجلسات الزبائن"
-          else
-            echo "::warning::VBS_SESSION_KEY غير مضبوط — تخزين جلسات الربط مرفوض حتى ضبطه (64 خانة hex)"
-          fi
-          if [ -n "$VBS_RELAY_ORIGIN" ]; then
-            echo "$VBS_RELAY_ORIGIN" | npx wrangler secret put VBS_RELAY_ORIGIN
-            echo "::notice::VBS_RELAY_ORIGIN نُقل كسر للعامل — عنوان عقدة الأتمتة"
-          else
-            echo "::warning::VBS_RELAY_ORIGIN غير مضبوط — زر الربط يرد «الخدمة تُجهَّز» حتى ضبط عنوان عقدة الأتمتة"
-          fi
-        env:
-          VBS_RELAY_TOKEN: ${{ secrets.VBS_RELAY_TOKEN }}
-          VBS_SESSION_KEY: ${{ secrets.VBS_SESSION_KEY }}
-          VBS_RELAY_ORIGIN: ${{ secrets.VBS_RELAY_ORIGIN }}
-
       - name: النشر
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         working-directory: nexus
@@ -255,6 +220,23 @@ jobs:
           grep -aE "ERROR|✘|failed" deploy.log | tail -n 8 | while IFS= read -r line; do echo "::error::${line:0:900}"; done
           tail -n 30 deploy.log | grep -av '^\s*$' | tail -n 9 | while IFS= read -r line; do echo "::notice::${line:0:900}"; done
           exit 1
+
+      - name: تطهير KV من بقايا الاستوديو (vbs_* — جلسات مشفرة تُموت مع الميزة)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -e
+          ACC="$CLOUDFLARE_ACCOUNT_ID"
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          NS=$(curl -s -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$ACC/storage/kv/namespaces?per_page=100" | jq -r '.result[] | select(.title=="nexus-cache") | .id' | head -1)
+          [ -n "$NS" ] || { echo "::warning::مساحة KV غير موجودة — لا تطهير"; exit 0; }
+          KEYS=$(curl -s -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$ACC/storage/kv/namespaces/$NS/keys?limit=1000" | jq -r '.result[].name' | grep '^vbs_' || true)
+          N=$(echo "$KEYS" | grep -c . || true)
+          DEL=0
+          for K in $KEYS; do
+            curl -s -X DELETE -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$ACC/storage/kv/namespaces/$NS/values/$K" >/dev/null
+            DEL=$((DEL+1))
+          done
+          echo "::notice::بقايا الاستوديو في KV نُقّيت — $DEL من $N مفتاح vbs_* حُذف نهائياً"
 
       - name: هجوم اختراق فعلي على الإنتاج من شبكة GitHub (عدّ العنوان السري/تزوير الكوكي/كسر الحد/CSRF/حقن/ملكية) — أي اختراق يُسقط النشر
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
