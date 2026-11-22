@@ -5,7 +5,7 @@ import worker, { FREE_MODELS } from "../src/worker.js";
 
 const env = {};
 const ctx = { waitUntil() {}, passThroughOnException() {} };
-const call = (path, init) => worker.fetch(new Request("https://portal.test" + path, init), env, ctx);
+const call = (path, init, e = env) => worker.fetch(new Request("https://portal.test" + path, init), e, ctx);
 
 let pass = 0;
 let fail = 0;
@@ -36,7 +36,13 @@ console.log("— الصحة —");
   G("app=as2-portal", d.app === "as2-portal");
   G("الوكيل الحي حصراً (agent=llm)", d.agent === "llm");
   G("سياسة النماذج المجانية", d.models === "free-tier");
-  G("بلا سر → live:false", d.live === false);
+  G("بلا قنوات → live:false", d.live === false && d.channels.workers_ai === false && d.channels.openrouter === false);
+}
+{
+  const d = await j(await call("/api/health", undefined, { AI_TOKEN: "cf-tok" }));
+  G("Workers AI متاح → live:true", d.live === true && d.channels.workers_ai === true);
+  const d2 = await j(await call("/api/health", undefined, { OPENROUTER_API_KEY: "or-tok" }));
+  G("OpenRouter احتياط → live:true", d2.live === true && d2.channels.openrouter === true);
 }
 
 console.log("— سلامة المصدر: لا قاعدة معرفة إطلاقاً —");
@@ -47,6 +53,9 @@ console.log("— سلامة المصدر: لا قاعدة معرفة إطلاق�
   G("لا كتلة KB", !src.includes("const KB ="));
   G("لا شرائح CHIP_IDS", !src.includes("CHIP_IDS"));
   G("رسالة العجز agent_unavailable", src.includes("agent_unavailable"));
+  G("قناة Workers AI موجودة", src.includes("askWorkersAI") && src.includes("ai/run"));
+  G("حساب كلاودفلير مثبت", src.includes("CF_ACCOUNT_ID"));
+  G("OpenRouter احتياط بعد CF", src.indexOf("askWorkersAI") < src.indexOf("async function askLLM"));
   G("برومبت النبرة البشرية", src.includes("real human consultant"));
   G("لا نماذج مدفوعة بالقائمة", src.includes("free-tier"));
 }
@@ -69,6 +78,12 @@ console.log("— POST /api/chat — الوكيل الحي حصراً —");
   const d = await j(r);
   G("مفتاح المستخدم يُتجاهل تماماً → 503", r.status === 503 && d.ok === false && d.error === "agent_unavailable");
   G("لا تسرّب مفتاح المستخدم أبداً", !JSON.stringify(d).includes("sk-or-user"));
+}
+{
+  const r = await call("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ q: "hi", lang: "en" }) }, { AI_TOKEN: "cf-bogus-drill" });
+  const d = await j(r);
+  G("توكن CF زائف → عجز صادق 503", r.status === 503 && d.ok === false && d.error === "agent_unavailable");
+  G("رمز الفشل يذكر القناة", typeof d.detail === "string" && d.detail.startsWith("cf:"));
 }
 {
   const r = await call("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) });
