@@ -80,12 +80,12 @@ async function getUser(env: Env, sessionId: string): Promise<UserRow | null> {
 }
 
 // ═══ الصحة ═══
-route("GET", "/api/health", async (_r, e) => json({ ok: true, v: "2.3.0", app: "nexus", env: e.ENVIRONMENT }) /* 2.1.7: الوكيل — توثيق جوجل بالترويسة، مهلة 15 ثانية، برود مصنَّف، وكتالوج أوبنراوتر الحي */); /* 2.0.1: استعادة بعد تداخل نشر خارجي باسم العامل */
+route("GET", "/api/health", async (_r, e) => json({ ok: true, v: "2.3.1", app: "nexus", env: e.ENVIRONMENT }) /* 2.1.7: الوكيل — توثيق جوجل بالترويسة، مهلة 15 ثانية، برود مصنَّف، وكتالوج أوبنراوتر الحي */); /* 2.0.1: استعادة بعد تداخل نشر خارجي باسم العامل */
 
 // ═══ المصادقة ═══
 route("POST", "/api/auth/register", async (req, env) => {
+  /* حد المعدل يُحسم لاحقاً قبل الإدخال حصراً — خطأ المستخدم البشري في الحقول لا يحرق رصيد يومه (جرح إنتاج 2026-11-22: 15 خطأ تصحيحاً = حجب التسجيل كلياً حتى منتصف الليل) */
   const ip = req.headers.get("cf-connecting-ip") ?? "x";
-  if (!(await rl(env, `reg:${ip}`, 15, DAY_S))) return bad("too_many", 429);
   const b = await body(req);
   const email = clip(str(b, "email").toLowerCase().trim(), 190);
   const k0 = str(b, "k0");
@@ -98,6 +98,7 @@ route("POST", "/api/auth/register", async (req, env) => {
   if (!isSlug(slug) || RESERVED_SLUGS.has(slug)) return bad("invalid_slug");
   const dupe = await env.DB.prepare("SELECT id FROM users WHERE email = ? OR slug = ?").bind(email, slug).first();
   if (dupe) return bad("exists", 409);
+  if (!(await rl(env, `reg:${ip}`, 15, DAY_S))) return bad("too_many", 429);
   const uid = id("u");
   try {
     await env.DB.prepare(
