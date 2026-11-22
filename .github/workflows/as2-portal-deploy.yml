@@ -69,6 +69,23 @@ jobs:
           URL=$(grep -oE 'https://[a-z0-9-]+\.vitobytestudio\.workers\.dev' deploy.log | head -1)
           [ -n "$URL" ] && echo "::notice::LIVE=$URL" || echo "::notice::تم النشر — راجع السجل"
 
+      - name: قناة Workers AI — تثبيت AI_TOKEN من CF_API_TOKEN (يملك صلاحية Worker AI) + فحص حي
+        if: github.event_name != 'pull_request'
+        working-directory: portal
+        run: |
+          printf '%s' "$CLOUDFLARE_API_TOKEN" | npx wrangler secret put AI_TOKEN
+          echo "::notice::قناة Workers AI مُفعّلة — بلا مفتاح خارجي، حسابنا مباشرة"
+          ST=$(curl -s -m 30 -o /tmp/cfai.json -w '%{http_code}' -X POST \
+            -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'content-type: application/json' \
+            -d '{"messages":[{"role":"user","content":"ping"}],"max_tokens":5}' \
+            "https://api.cloudflare.com/client/v4/accounts/c963e813a0e1a05274746e27c054d782/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast")
+          case "$ST" in
+            200) echo "::notice::Workers AI جاهز — llama-3.3-70b ردت HTTP 200 ✓";;
+            401|403) echo "::warning::توكن كلاودفلير بلا صلاحية Worker AI فعلياً (HTTP $ST) — أضف Worker AI من لوحة التوكنات";;
+            429) echo "::warning::حصة Workers AI اليومية مستهلكة (429) — تعود تلقائياً";;
+            *) echo "::warning::حالة Workers AI: HTTP $ST — $(head -c 160 /tmp/cfai.json)";;
+          esac
+
       - name: مفتاح الوكيل الحي — من حزمة AI_KEYS (أسرار GitHub) إلى سر العامل — لا يُطبع أبداً
         if: github.event_name != 'pull_request'
         working-directory: portal

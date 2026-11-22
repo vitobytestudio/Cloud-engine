@@ -1,10 +1,10 @@
 /* ————————————————————————————————————————————————————————————————
    AS2 PORTAL — بوابة استشارة فريق AS2 — Vito Byte Studio
    العامل: يخدم الموقع عبر [assets] + واجهة الوكيل الذكي /api/chat
-   الوكيل الحي حصراً عبر OpenRouter بنماذجنا المجانية — بلا قاعدة معرفة، ويرد كإنسان طبيعي
+   الوكيل الحي: Workers AI بحسابنا (CF_API_TOKEN بصلاحية Worker AI) ثم OpenRouter :free احتياطاً
    ———————————————————————————————————————————————————————————————— */
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const APP = "as2-portal";
 const RATE_LIMIT = 60;
 const RATE_WINDOW = 60_000;
@@ -19,7 +19,56 @@ const json = (data, status = 200) =>
     },
   });
 
-/* ————— وضع الوكيل الحي (اختياري — OpenRouter) ————— */
+/* ————— بناء رسائل المحادثة (مشترك بين القناتين) ————— */
+function buildMessages(q, lang, history) {
+  const messages = [
+    {
+      role: "system",
+      content:
+        SYSTEM_PROMPT +
+        (lang === "ar" ? "\n\nThe user reads Arabic — reply in Arabic." : "\n\nThe user reads English — reply in English."),
+    },
+  ];
+  for (const m of (history || []).slice(-8)) {
+    if (m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim()) {
+      messages.push({ role: m.role, content: m.content.slice(0, 1500) });
+    }
+  }
+  return messages;
+}
+
+/* ————— القناة الأولى: Workers AI بحسابنا — نفس CF_API_TOKEN الذي يملك صلاحيتها، بلا مفتاح خارجي ————— */
+const CF_ACCOUNT_ID = "c963e813a0e1a05274746e27c054d782";
+const CF_MODELS = ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct-fast"];
+
+async function askWorkersAI(q, lang, token, history, env) {
+  const messages = buildMessages(q, lang, history);
+  let lastErr = null;
+  for (const model of CF_MODELS) {
+    try {
+      const r = await fetch(
+        "https://api.cloudflare.com/client/v4/accounts/" + CF_ACCOUNT_ID + "/ai/run/" + model,
+        {
+          method: "POST",
+          headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          body: JSON.stringify({ messages, max_tokens: 700, temperature: 0.7 }),
+          signal: AbortSignal.timeout(25_000),
+        }
+      );
+      if (!r.ok) throw new Error("cf_" + r.status);
+      const d = await r.json();
+      const res = d && d.result && d.result.response;
+      const text = typeof res === "string" ? res : res && res.response;
+      if (!text || !text.trim()) throw new Error("cf_empty");
+      return { text: text.trim(), model };
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error("cf_exhausted");
+}
+
+/* ————— وضع الوكيل الحي (الاحتياط — OpenRouter) ————— */
 const SYSTEM_PROMPT = `You are the official consultation agent of AS2 — the guided AI-work team inside Vito Byte Studio. You advise new developers joining the team about two AI-training platforms and how to succeed on them.
 
 VERIFIED BRIEFING (October 2026):
@@ -71,19 +120,7 @@ async function pickFreeModels() {
 }
 
 async function askLLM(q, lang, key, history, env) {
-  const messages = [
-    {
-      role: "system",
-      content:
-        SYSTEM_PROMPT +
-        (lang === "ar" ? "\n\nThe user reads Arabic — reply in Arabic." : "\n\nThe user reads English — reply in English."),
-    },
-  ];
-  for (const m of (history || []).slice(-8)) {
-    if (m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim()) {
-      messages.push({ role: m.role, content: m.content.slice(0, 1500) });
-    }
-  }
+  const messages = buildMessages(q, lang, history);
   messages.push({ role: "user", content: q.slice(0, 2000) });
 
   /* تسابق متوازٍ على نماذجنا المجانية — أول رد صحيح يفوز (حصص الـ:free تنفد بالتناوب) */
@@ -136,8 +173,9 @@ export default {
     }
 
     if (path === "/api/health" && request.method === "GET") {
-      const live = !!((env.OPENROUTER_API_KEY || "").trim());
-      return json({ ok: true, v: VERSION, app: APP, agent: "llm", models: "free-tier", live, updated: "2026-10" });
+      const cfLive = !!((env.AI_TOKEN || "").trim());
+      const orLive = !!((env.OPENROUTER_API_KEY || "").trim());
+      return json({ ok: true, v: VERSION, app: APP, agent: "llm", models: "free-tier", channels: { workers_ai: cfLive, openrouter: orLive }, live: cfLive || orLive, updated: "2026-10" });
     }
 
     if (path === "/api/chat") {
@@ -152,16 +190,30 @@ export default {
         if (!q) return json({ ok: false, error: "empty_q" }, 400);
         if (q.length > 2000) return json({ ok: false, error: "q_too_long" }, 413);
 
-        /* الوكيل الحي حصراً — نماذجنا المجانية عبر سر الاستوديو؛ لا قاعدة معرفة ولا نماذج مستخدمين */
-        const key = (env.OPENROUTER_API_KEY || "").trim();
-        if (!key) return json({ ok: false, error: "agent_unavailable" }, 503);
-        try {
-          const { text, model } = await askLLM(q, lang, key, history, env);
-          return json({ ok: true, mode: "llm", model, text });
-        } catch (e) {
-          const codes = e && e.errors ? e.errors.map((x) => (x && x.message) || "?").join(",").slice(0, 120) : "";
-          return json({ ok: false, error: "agent_unavailable", detail: codes }, 503);
+        /* الوكيل الحي حصراً — لا قاعدة معرفة ولا نماذج مستخدمين.
+           القناة الأولى: Workers AI بحسابنا (AI_TOKEN = CF_API_TOKEN بصلاحية Worker AI).
+           الاحتياط: OpenRouter بالنماذج :free الحية إن وُجد مفتاحها في AI_KEYS. */
+        const details = [];
+        const cfTok = (env.AI_TOKEN || "").trim();
+        if (cfTok) {
+          try {
+            const { text, model } = await askWorkersAI(q, lang, cfTok, history, env);
+            return json({ ok: true, mode: "llm", model, text });
+          } catch (e) {
+            details.push("cf:" + String((e && e.message) || e).slice(0, 60));
+          }
         }
+        const key = (env.OPENROUTER_API_KEY || "").trim();
+        if (key) {
+          try {
+            const { text, model } = await askLLM(q, lang, key, history, env);
+            return json({ ok: true, mode: "llm", model, text });
+          } catch (e) {
+            const codes = e && e.errors ? e.errors.map((x) => (x && x.message) || "?").join(",").slice(0, 120) : "";
+            details.push("or:" + (codes || String((e && e.message) || e).slice(0, 60)));
+          }
+        }
+        return json({ ok: false, error: "agent_unavailable", detail: details.join(" | ").slice(0, 160) }, 503);
       }
 
       return json({ ok: false, error: "method_not_allowed" }, 405);
