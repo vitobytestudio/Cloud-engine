@@ -17,7 +17,9 @@ const gh = (args) =>
 let pending = new Map(); // name -> runId
 for (const w of WANT) {
   try {
-    const runs = JSON.parse(gh(["run", "list", "--repo", REPO, "--commit", SHA, "--workflow", w, "--limit", "5", "--json", "databaseId,status,conclusion"]));
+    /* --commit غير مدعومة في gh run list — نجلب الأخيرة ونفلتر بالـSHA يدوياً */
+    const runs = JSON.parse(gh(["run", "list", "--repo", REPO, "--workflow", w, "--limit", "15", "--json", "databaseId,headSha,status,conclusion"]))
+      .filter((r) => r.headSha === SHA);
     if (runs.length) pending.set(w, runs[0]);
   } catch (e) {
     console.log("::warning::تعذر جلب دورات " + w + ": " + String(e).slice(0, 120));
