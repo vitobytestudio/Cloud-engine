@@ -58,25 +58,7 @@ en: {
   published_t: "Published",
   dash_sub_admin: "Platform control.", dash_sub_freelancer: "Your professional presence and pipeline.", dash_sub_client: "Your projects and requests.",
   st_how: "How it works — three taps, that's all",
-vbs_nav: "Studio", vbs_t: "VITO BYTE Studio", vbs_s: "AI image & video generation studio — from your browser, on your own Google Flow account, at zero cost.",
-st_hero_tag: "By VITO BYTE studio", st_hero_t2: "Image & video studio", st_hero_b2: "generates and edits with AI",
-st_one_line: "Sign in with your Google account and use your free credits to generate images and videos right here",
-st_m_t2i: "Image from text", st_m_edit: "Edit image", st_m_t2v: "Video from text", st_m_i2v: "Animate image",
-st_up: "Upload your image (previews on your device)", st_up_note: "Preview lives on your device only — attach it inside Flow when generating. Zero storage on our side.",
-st_idea_t2i: "Scene or service description (one line is enough)", st_idea_ph: "e.g. brand identity with Algerian clay tones",
-st_cam: "Camera motion", st_cam_hold: "Static", st_cam_push: "Slow push-in", st_cam_orbit: "Orbit the work", st_cam_slide: "Side slide", st_cam_top: "Top-down",
-st_copy_open: "Copy prompt & open Flow", st_copied_toast: "Prompt copied — paste it in Flow",
-st_paste: "Paste result from Flow", st_paste_ph: "Paste the result link here (https://…)", st_add_url: "Add",
-st_paste_manual: "Browser blocked auto-paste — paste the link in the field", st_bad_url: "Invalid link — copy the result link from Flow",
-st_gal: "Studio gallery (on your device only)", st_gal_empty: "No results yet — generate in Flow then paste the result link here", st_dl: "Download", st_del: "Delete", st_added_video: "Video added to gallery", st_added_image: "Image added to gallery",
-st_h1t: "Connect with one tap", st_h1d: "Sign in to Google Flow with your Google account — once, on your own device.",
-st_h2t: "Pick a mode, write your idea", st_h2d: "Image, edit, video or animation — one line is enough; the studio crafts it into a full cinematic prompt and copies it for you.",
-st_h3t: "Generate in Flow, paste the result", st_h3d: "Flow generates on your free credits on your device — copy the result link and paste it here to land in your gallery instantly.",
-st_f1t: "Automatic cinematic scene", st_f1d: "Hidden professional prompt engineering — you write the idea, the studio writes the cinema.",
-st_f2t: "Zero cost", st_f2d: "Flow's daily free credits run inside your own account — no GPUs, no billing, no keys.",
-st_f3t: "Absolute privacy", st_f3d: "No passwords or sessions ever reach us — your images preview on your device and results live in your gallery only.",
-st_f4t: "Publish-ready", st_f4d: "Arabic-first, your brand on screen (Veo 3.1: 4/6/8s, 16:9, 9:16, 1:1).",
-st_band_t: "AI image & video studio", st_band_s: "Generate and edit in one tap — from your browser, on your own account, free", st_band_go: "Try the studio free", tab_profile: "Profile", tab_services: "My services", tab_open: "Open requests", tab_proposals: "My proposals", tab_requests: "My requests", tab_portfolio: "Portfolio", tab_projects: "Projects",
+  tab_profile: "Profile", tab_services: "My services", tab_open: "Open requests", tab_proposals: "My proposals", tab_requests: "My requests", tab_portfolio: "Portfolio", tab_projects: "Projects",
   headline: "Headline", country: "Country", bio: "Bio",
   cats_hint: "Categories (comma-separated slugs)", skills_hint: "Skills (comma-separated)",
   avatar_url: "Avatar URL (https://)", status: "Status", avail_work: "Available for work",
@@ -261,25 +243,7 @@ ar: {
   published_t: "تم النشر",
   dash_sub_admin: "تحكم بالمنصة.", dash_sub_freelancer: "حضورك المهني وخط أعمالك.", dash_sub_client: "مشاريعك وطلباتك.",
   st_how: "كيف يعمل؟ ثلاث نقطات وفقط",
-vbs_nav: "الاستوديو", vbs_t: "استوديو VITO BYTE", vbs_s: "استوديو توليد وتعديل الصور والفيديو بالذكاء الاصطناعي — من متصفحك وبحسابك أنت في Google Flow، وصفر تكلفة.",
-st_hero_tag: "من استوديو VITO BYTE", st_hero_t2: "استوديو الصور والفيديو", st_hero_b2: "يولّد ويعدّل بالذكاء الاصطناعي",
-st_one_line: "سجّل دخولك بحسابك في جوجل واستخدم رصيدك المجاني في توليد الصور والفيديوهات مباشرة هنا",
-st_m_t2i: "صورة من وصف", st_m_edit: "تعديل صورة", st_m_t2v: "فيديو من وصف", st_m_i2v: "تحريك صورة",
-st_up: "ارفع صورتك (تعاين على جهازك)", st_up_note: "المعاينة على جهازك حصراً — ارفع الصورة داخل Flow عند التوليد. صفر تخزين عندنا.",
-st_idea_t2i: "وصف المشهد أو الخدمة (سطر يكفي)", st_idea_ph: "مثال: هوية بصرية بروح جزائرية بألوان الطين",
-st_cam: "حركة الكاميرا", st_cam_hold: "ثابت", st_cam_push: "تقريب بطيء", st_cam_orbit: "دوران حول العمل", st_cam_slide: "انزلاق جانبي", st_cam_top: "من الأعلى",
-st_copy_open: "انسخ البرومبت وافتح Flow", st_copied_toast: "نُسخ البرومبت — الصقه في Flow",
-st_paste: "لصق النتيجة من Flow", st_paste_ph: "الصق رابط النتيجة هنا (https://…)", st_add_url: "إضافة",
-st_paste_manual: "المتصفح منع اللصق التلقائي — الصق الرابط في الحقل", st_bad_url: "رابط غير صالح — انسخ رابط النتيجة من Flow",
-st_gal: "معرض الاستوديو (على جهازك فقط)", st_gal_empty: "لا نتائج بعد — ولّد في Flow ثم الصق رابط النتيجة هنا", st_dl: "تنزيل", st_del: "حذف", st_added_video: "الفيديو في المعرض", st_added_image: "الصورة في المعرض",
-st_h1t: "اربط حسابك بنقرة", st_h1d: "سجّل دخولك إلى Google Flow بحسابك في جوجل — مرة واحدة على جهازك.",
-st_h2t: "اختر الوضع واكتب فكرتك", st_h2d: "صورة أو تعديل أو فيديو أو تحريك — سطر واحد يكفي والاستوديو يصوغه برومبتاً سينمائياً كاملاً وينسخه لك.",
-st_h3t: "ولّد في Flow والصق النتيجة", st_h3d: "Flow يولّد برصيدك المجاني على جهازك — انسخ رابط النتيجة والصقه هنا ليظهر في معرضك فوراً.",
-st_f1t: "مشهد سينمائي تلقائي", st_f1d: "هندسة أوامر احترافية مخفية — أنت تكتب الفكرة والاستوديو يكتب السينما.",
-st_f2t: "صفر تكلفة", st_f2d: "الرصيد المجاني اليومي في Flow يشتغل بحسابك أنت — لا GPU ولا فوترة ولا مفاتيح.",
-st_f3t: "خصوصية مطلقة", st_f3d: "لا كلمات سر ولا جلسات تصلنا — صورك تعاين على جهازك ونتائجك في معرضك حصراً.",
-st_f4t: "جاهز للنشر", st_f4d: "عربي أولاً وهويتك على الشاشة (Veo 3.1: مدد 4/6/8ث وأبعاد 16:9 و9:16 و1:1).",
-st_band_t: "استوديو الصور والفيديو بالذكاء الاصطناعي", st_band_s: "ولّد وعدّل بضغطة — من متصفحك وبحسابك أنت، مجاناً", st_band_go: "جرّب الاستوديو مجاناً", tab_profile: "الملف", tab_services: "خدماتي", tab_open: "الطلبات المفتوحة", tab_proposals: "عروضي", tab_requests: "طلباتي", tab_portfolio: "أعمالي", tab_projects: "المشاريع",
+  tab_profile: "الملف", tab_services: "خدماتي", tab_open: "الطلبات المفتوحة", tab_proposals: "عروضي", tab_requests: "طلباتي", tab_portfolio: "أعمالي", tab_projects: "المشاريع",
   headline: "العنوان المهني", country: "البلد", bio: "نبذة",
   cats_hint: "التصنيفات (مفصولة بفواصل)", skills_hint: "المهارات (مفصولة بفواصل)",
   avatar_url: "رابط الصورة (https://)", status: "الحالة", avail_work: "متاح للعمل",
@@ -494,7 +458,6 @@ function shell(content, active = "") {
     ["#/talent", T.browse_talent, "talent"],
     ["#/services", T.services, "services"],
     ["#/discover", T.discover, "discover"],
-      ["#/studio", T.vbs_nav, "studio"],
     ["#/pricing", T.pricing, "pricing"],
   ];
   $app.innerHTML = `
@@ -546,7 +509,7 @@ function footerHtml() {
         <a href="#/talent">${T.f_talent}</a><a href="#/services">${T.services}</a><a href="#/discover">${T.discover}</a><a href="#/request/new">${T.f_post}</a>
       </div>
       <div class="foot-col"><h4>${T.foot_account}</h4>
-        <a href="#/studio">${T.vbs_nav}</a><a href="#/dashboard">${T.f_dash}</a><a href="#" data-auth="register">${T.f_join}</a><a href="#" data-auth="register">${T.f_hire}</a>
+        <a href="#/dashboard">${T.f_dash}</a><a href="#" data-auth="register">${T.f_join}</a><a href="#" data-auth="register">${T.f_hire}</a>
       </div>
       <div class="foot-col"><h4>${T.foot_platform}</h4>
         <a href="#/ads">${T.f_ads}</a><a href="#/pricing">${T.pricing}</a><a href="#/about">${T.f_about}</a><a href="#/about">${T.f_trust}</a>
@@ -661,16 +624,7 @@ async function viewHome() {
     </div>
   </section>
 
-  <section class="sec" style="padding-top:0">
-    <div class="wrap">
-      <a class="st-band" href="#/studio">
-        <span class="vbs-mark"><svg width="13" height="13" viewBox="0 0 64 64" fill="none" aria-hidden="true"><defs><linearGradient id="vbsg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b7cff"/><stop offset="1" stop-color="#00d4ff"/></linearGradient></defs><path d="M14 50V14l18 22V14h18v36h-9V28L23 50z" stroke="url(#vbsg2)" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg> VITO BYTE STUDIO</span>
-        <b class="st-band-t">${T.st_band_t}</b>
-        <span class="st-band-s">${T.st_band_s}</span>
-        <span class="st-band-go">${T.st_band_go} →</span>
-      </a>
-    </div>
-  </section>
+
 
   <section class="marquee-sec">
     <div class="wrap"><div class="marquee-label">${T.built_on}</div>
@@ -1377,226 +1331,6 @@ async function viewProject(id) {
 }
 
 // ═══════════ ADS ═══════════
-/* ═══ استوديو VITO BYTE — توليد وتعديل الصور والفيديو (هجين: عقلنا يصوغ، Flow على جهاز الزبون ينفذ) ═══ */
-const VBS_FLOW = "https://labs.google/fx/tools/flow";
-const VBS_GAL = [];
-function vbsGalItem(kind, url) { return { kind, url, id: "g" + Math.random().toString(36).slice(2, 9) }; }
-function vbsCapture(txt) {
-  const t0 = String(txt || "").trim();
-  const m = t0.match(/https?:\/\/[^\s"'<>]+/);
-  if (!m) return null;
-  const url = m[0];
-  const kind = /\.(mp4|webm|mov)(\?|$)/i.test(url) || /(googleusercontent|storage\.googleapis)\.com\/.*(video|videoview)/i.test(url) ? "video"
-    : /\.(jpe?g|png|webp)(\?|$)/i.test(url) || /(googleusercontent|storage\.googleapis)\.com\//i.test(url) ? "image" : null;
-  if (!kind) return null;
-  const it = vbsGalItem(kind, url);
-  VBS_GAL.unshift(it);
-  if (document.getElementById("vbs-gal")) vbsRenderGal();
-  return it;
-}
-function vbsRenderGal() {
-  const g = document.getElementById("vbs-gal");
-  if (!g) return;
-  g.innerHTML = VBS_GAL.length ? VBS_GAL.map((it) => `<div class="st-gi">
-      ${it.kind === "video" ? `<video src="${esc(it.url)}" controls playsinline preload="metadata"></video>` : `<img src="${esc(it.url)}" alt="studio result" loading="lazy"/>`}
-      <div class="st-acts"><a class="chip" href="${esc(it.url)}" download target="_blank" rel="noopener">${T.st_dl}</a><button type="button" class="chip" data-gdel="${esc(it.id)}">${T.st_del}</button></div>
-    </div>`).join("") : `<p class="tiny muted">${T.st_gal_empty}</p>`;
-  $$("#vbs-gal [data-gdel]").forEach((b) => (b.onclick = () => { const i = VBS_GAL.findIndex((x) => x.id === b.dataset.gdel); if (i > -1) { VBS_GAL.splice(i, 1); vbsRenderGal(); } }));
-}
-function vbsCompose(mode, o) {
-  const ar = S.lang === "ar";
-  const name = (o.name || "").trim() || (ar ? "الخدمة" : "the service");
-  const priceTag = o.price ? (ar ? " ابتداءً من " + money(o.price) : " starting at " + money(o.price)) : "";
-  const idea = (o.idea || "").trim();
-  const dur = o.dur || 8, asp = o.asp || "9:16";
-  const IMG_LIGHT = ar ? "إضاءة استوديو ناعمة مع حواف بنفسجية سماوية، عمق ميدان ضحل" : "soft studio lighting with violet-cyan edges, shallow depth of field";
-  const PAL = ar ? "الألوان: هوية بنفسجي-سماوي (#8B7CFF → #00D4FF) بتدرج سينمائي متوازن" : "palette: violet-cyan brand identity (#8B7CFF → #00D4FF), balanced cinematic grade";
-  if (mode === "t2i") return ar ?
-`صورة احترافية بنسبة ${asp} لعرض الخدمة: ${name}${priceTag}.
-الفكرة: ${idea || "مشهد تجاري لافت يوقف التمرير ويشرح الخدمة بنظرة"}.
-التكوين نظيف ومركز، بلا زحام، يبرز الجودة والاحتراف.
-الإضاءة: ${IMG_LIGHT}.
-${PAL}.
-جودة عالية واقعية، بلا نصوص داخل الصورة.` :
-`A professional ${asp} image presenting the service: ${name}${priceTag}.
-Idea: ${idea || "a scroll-stopping commercial scene that explains the service at a glance"}.
-Clean centered composition, no clutter, quality-first.
-Lighting: ${IMG_LIGHT}.
-${PAL}.
-Photorealistic, no text inside the image.`;
-  if (mode === "edit") return ar ?
-`عدّل الصورة المرفقة: احتفظ بالعناصر الأساسية كما هي بلا أي تغيير في الهوية، ثم:
-${idea || "حسّن الإضاءة وضعه في مشهد جديد يعكس احترافية الخدمة"}.
-الإضاءة: ${IMG_LIGHT}.
-${PAL}.
-النتيجة واقعية بجودة عالية وحواف نظيفة.` :
-`Edit the attached image: keep the core elements unchanged (identity intact), then:
-${idea || "improve the lighting and place it in a new scene reflecting the service's professionalism"}.
-Lighting: ${IMG_LIGHT}.
-${PAL}.
-Photorealistic high quality with clean edges.`;
-  if (mode === "i2v") { const cam = o.cam || (ar ? "تقريب بطيء نحو العمل" : "slow push-in toward the work"); return ar ?
-`حرّك الصورة المرفقة في مقطع ${dur} ثانية بنسبة ${asp} (صوت محيط فقط).
-حركة الكاميرا: ${cam}.
-الحركة في المشهد: ${idea || "عناصر الخدمة تحيط المشهد بحركة خفيفة حية"}.
-الإضاءة: ${IMG_LIGHT}.
-${PAL}.
-الصوت: أجواء محيطة هادئة بلا كلام منطوق.` :
-`Animate the attached image into a ${dur}-second ${asp} clip (ambient audio only).
-Camera motion: ${cam}.
-Scene motion: ${idea || "service elements surround the scene with subtle living motion"}.
-Lighting: ${IMG_LIGHT}.
-${PAL}.
-Audio: quiet ambient, no spoken words.`; }
-  const STYLE = ar ? {
-    quick: ["تقديم الخدمة بإيقاع واثق", "لقطة افتتاحية بعنوان الخدمة|عرض النقاط الأساسية بخط متحرك|لقطة ختامية بالسعر والتواصل"],
-    lifestyle: ["الخدمة تعيش عند زبون حقيقي", "لحظة قبل التسليم|لحظة التسليم والانبهار|تقييم خمس نجوم"],
-    sale: ["عرض محدود بإحكام قصير", "السعر القديم ينكسر|المزايا تنبثق واحداً واحداً|عد تنازلي وإغلاق حاد"],
-    lux: ["فخامة مهنية بحركة انسيابية", "انزلاق بطيء على عناصر الهوية|لمعان ذهبي على الحواف|ختام مهيب بالاسم والسعر"]
-  } : {
-    quick: ["confident fast-paced service intro", "opening title|animated key points|price and contact ending"],
-    lifestyle: ["the service landing with a real client", "the moment before delivery|the wow handover|five-star review"],
-    sale: ["limited offer, tight cut", "old price cracks|benefits pop one by one|countdown and hard close"],
-    lux: ["professional luxury in fluid motion", "slow glide over brand elements|golden edge glints|majestic name and price ending"]
-  };
-  const stl = STYLE[o.style] || STYLE.quick;
-  const shots = stl[1].split("|").map((x, i) => `${ar ? "لقطة" : "Shot"} ${i + 1}: ${x}`).join("\n");
-  const mood = ar ? (o.style === "lux" ? "الفخامة المهنية" : o.style === "sale" ? "حدة العرض" : "روح الخدمة") : (o.style === "lux" ? "professional luxury" : o.style === "sale" ? "sale energy" : "the service mood");
-  return ar ?
-`فيديو Veo 3.1 مدته ${dur} ثانية بنسبة ${asp} للخدمة: ${name}${priceTag}.
-الفكرة: ${idea || stl[0]}.
-${shots}
-الكاميرا: عدسة 35mm، عمق ميدان ضحل، حركة انسيابية بطيئة.
-الإضاءة: ${IMG_LIGHT}.
-${PAL}.
-نص الشاشة: اسم الخدمة والسعر بخط عربي عريض، ختام بشعار VITO BYTE STUDIO.
-الصوت: موسيقى تصويرية وأجواء تناسب ${mood} — بلا كلام منطوق.` :
-`A ${dur}-second ${asp} Veo 3.1 video for the service: ${name}${priceTag}.
-Idea: ${idea || stl[0]}.
-${shots}
-Camera: 35mm lens, shallow depth of field, slow fluid motion.
-Lighting: ${IMG_LIGHT}.
-${PAL}.
-On-screen text: service name and price in bold, closing with the VITO BYTE STUDIO wordmark.
-Audio: score and ambience matching ${mood} — no spoken words.`;
-}
-async function viewStudio() {
-  shell(`<div class="wrap page-head"><h1>${T.vbs_t}</h1><p>${T.st_one_line}</p></div>
-  <div class="wrap" style="max-width:760px">
-    <div class="st-hero2">
-      <span class="vbs-mark"><svg width="15" height="15" viewBox="0 0 64 64" fill="none" aria-hidden="true"><defs><linearGradient id="vbsg3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b7cff"/><stop offset="1" stop-color="#00d4ff"/></linearGradient></defs><path d="M14 50V14l18 22V14h18v36h-9V28L23 50z" stroke="url(#vbsg3)" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg> ${T.st_hero_tag}</span>
-      <h2 style="font-size:20px;margin:10px 0 6px">${T.st_hero_t2} <b style="background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent">${T.st_hero_b2}</b></h2>
-    </div>
-    <h3 style="font-size:15px;margin:16px 0 10px">${T.st_how}</h3>
-    <div class="st-steps">
-      <div class="stp"><b>1</b><span><b class="stt">${T.st_h1t}</b>${T.st_h1d}</span></div>
-      <div class="stp"><b>2</b><span><b class="stt">${T.st_h2t}</b>${T.st_h2d}</span></div>
-      <div class="stp"><b>3</b><span><b class="stt">${T.st_h3t}</b>${T.st_h3d}</span></div>
-    </div>
-    <div class="st-feats">
-      ${[1, 2, 3, 4].map((n) => `<div class="st-feat"><b>${T["st_f" + n + "t"]}</b><span>${T["st_f" + n + "d"]}</span></div>`).join("")}
-    </div>
-  </div>
-  <div class="wrap" style="max-width:760px;padding-bottom:60px">
-    <div class="panel st-ws">
-      <div class="st-tabs">${["t2i", "edit", "t2v", "i2v"].map((m, i) => `<button type="button" class="st-tab${i === 0 ? " on" : ""}" data-m="${m}">${T["st_m_" + m]}</button>`).join("")}</div>
-      <div class="field" id="vbs-up-w" hidden><label>${T.st_up}</label><input type="file" id="vbs-up" accept="image/*"/>
-        <img class="st-up-prev" id="vbs-up-prev" hidden alt="device-only preview"/>
-        <p class="tiny muted">${T.st_up_note}</p></div>
-      <div class="field"><label>${T.st_idea_t2i}</label><input id="vbs-idea" placeholder="${T.st_idea_ph}"/></div>
-      <div class="field" id="vbs-cam-w" hidden><label>${T.st_cam}</label><div class="chips" id="vbs-cams">${["hold", "push", "orbit", "slide", "top"].map((c, i) => `<button type="button" class="chip${i === 1 ? " on" : ""}" data-c="${c}">${T["st_cam_" + c]}</button>`).join("")}</div></div>
-      <div class="field" id="vbs-style-w" hidden><label>${T.vbs_style}</label><div class="chips" id="vbs-styles">${["quick", "lifestyle", "sale", "lux"].map((k, i) => `<button type="button" class="chip${i === 0 ? " on" : ""}" data-st="${k}">${T["s_" + k] || k}</button>`).join("")}</div></div>
-      <div style="display:flex;gap:12px;flex-wrap:wrap" id="vbs-dur-w" hidden>
-        <div class="field"><label>${T.vbs_dur}</label><div class="chips" id="vbs-durs">${[4, 6, 8].map((n, i) => `<button type="button" class="chip${i === 2 ? " on" : ""}" data-d="${n}">${n}s</button>`).join("")}</div></div>
-        <div class="field"><label>${T.vbs_aspect}</label><div class="chips" id="vbs-ars">${["9:16", "16:9", "1:1"].map((a, i) => `<button type="button" class="chip${i === 0 ? " on" : ""}" data-a="${a}" dir="ltr">${a}</button>`).join("")}</div></div>
-      </div>
-      <div class="field"><label>${T.vbs_scene}</label><textarea id="vbs-prompt" rows="7"></textarea>
-        <div style="display:flex;gap:8px;margin-top:6px">
-          <button class="btn ghost sm" id="vbs-recraft" type="button">${T.vbs_recraft}</button>
-          <button class="btn ghost sm" id="vbs-copy2" type="button">${T.vbs_copy}</button>
-        </div></div>
-      <button class="btn primary" id="vbs-go">${T.st_copy_open}</button>
-      <p class="tiny muted" style="margin-top:8px">${T.st_up_note}</p>
-      <div class="st-result">
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button class="btn ghost sm" id="vbs-paste">${T.st_paste}</button>
-          <input id="vbs-url" dir="ltr" placeholder="${T.st_paste_ph}" style="flex:2;min-width:160px"/>
-          <button class="btn sm" id="vbs-add" type="button">${T.st_add_url}</button>
-        </div>
-      </div>
-      <h3 style="font-size:15px;margin:16px 0 10px">${T.st_gal}</h3>
-      <div class="st-gal" id="vbs-gal"></div>
-    </div>
-  </div>`, "studio");
-  const cur = { mode: "t2i", style: "quick", dur: 8, asp: "9:16", cam: "push", svc: null };
-  let services = [];
-  try { if (S.user && S.user.username) { const r = await api("/api/u/" + encodeURIComponent(S.user.username)); services = (r.data.services || []); } } catch {}
-  const selSvc = document.createElement("select");
-  if (services.length) {
-    selSvc.id = "vbs-svc";
-    selSvc.innerHTML = services.map((sv) => `<option value="${esc(sv.id)}">${esc(sv.title)}</option>`).join("");
-    const w = document.getElementById("vbs-up-w");
-    w.parentNode.insertBefore(w, document.createComment("svc"));
-    const f = document.createElement("div");
-    f.className = "field";
-    f.innerHTML = `<label>${T.vbs_pick || "اختر خدمتك"}</label>`;
-    f.appendChild(selSvc);
-    document.querySelector(".st-ws .st-tabs").parentNode.insertBefore(f, document.querySelector("#vbs-up-w"));
-    cur.svc = services[0];
-    selSvc.onchange = () => { cur.svc = services.find((x) => x.id === selSvc.value) || null; compose(); };
-  }
-  const compose = () => {
-    const el = document.getElementById("vbs-prompt");
-    if (el) el.value = vbsCompose(cur.mode, { name: cur.svc && cur.svc.title, price: cur.svc && cur.svc.price_min, idea: document.getElementById("vbs-idea").value, style: cur.style, dur: cur.dur, asp: cur.asp, cam: cur.cam });
-  };
-  const show = (id, on) => { const el = document.getElementById(id); if (el) el.hidden = !on; };
-  const applyMode = (m) => {
-    cur.mode = m;
-    $$(".st-tab").forEach((x) => x.classList.toggle("on", x.dataset.m === m));
-    show("vbs-up-w", m === "edit" || m === "i2v");
-    show("vbs-cam-w", m === "i2v");
-    show("vbs-style-w", m === "t2v");
-    show("vbs-dur-w", m === "t2v" || m === "i2v");
-    compose();
-  };
-  $$(".st-tab").forEach((b) => (b.onclick = () => applyMode(b.dataset.m)));
-  const chipPick = (id, attr, fn) => $$("#" + id + " .chip").forEach((c) => c.onclick = () => { $$("#" + id + " .chip").forEach((x) => x.classList.remove("on")); c.classList.add("on"); fn(c.dataset[attr]); compose(); });
-  chipPick("vbs-styles", "st", (x) => (cur.style = x));
-  chipPick("vbs-durs", "d", (x) => (cur.dur = Number(x)));
-  chipPick("vbs-ars", "a", (x) => (cur.asp = x));
-  chipPick("vbs-cams", "c", (x) => (cur.cam = x));
-  document.getElementById("vbs-idea").oninput = () => { clearTimeout(viewStudio._iv); viewStudio._iv = setTimeout(compose, 400); };
-  document.getElementById("vbs-up").onchange = (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (!f || !/^image\//.test(f.type)) return;
-    const pr = document.getElementById("vbs-up-prev");
-    pr.src = URL.createObjectURL(f);
-    pr.hidden = false;
-  };
-  document.getElementById("vbs-recraft").onclick = compose;
-  const copyPrompt = async () => {
-    const txt = document.getElementById("vbs-prompt").value;
-    try { await navigator.clipboard.writeText(txt); toast(T.st_copied_toast); }
-    catch { const ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); toast(T.st_copied_toast); } catch {} ta.remove(); }
-    return txt;
-  };
-  document.getElementById("vbs-copy2").onclick = copyPrompt;
-  document.getElementById("vbs-go").onclick = async () => { await copyPrompt(); window.open(VBS_FLOW, "_blank", "noopener"); };
-  const addFrom = async (txt) => {
-    const it = vbsCapture(txt);
-    if (!it) { toast(T.st_bad_url); return; }
-    vbsRenderGal();
-    toast(T["st_added_" + it.kind]);
-  };
-  document.getElementById("vbs-add").onclick = () => addFrom(document.getElementById("vbs-url").value);
-  document.getElementById("vbs-paste").onclick = async () => {
-    try { const txt = await navigator.clipboard.readText(); await addFrom(txt); }
-    catch { toast(T.st_paste_manual); document.getElementById("vbs-url").focus(); }
-  };
-  window.VBS = { compose: vbsCompose, capture: vbsCapture, gal: VBS_GAL, cur };
-  compose();
-  vbsRenderGal();
-}
 async function viewAds() {
   const r = await api("/api/ads/approved");
   shell(`<div class="wrap page-head"><h1>${T.ads_h}</h1><p>${T.ads_sub}</p></div>
@@ -1933,8 +1667,7 @@ async function route() {
     if (parts[0] === "dashboard") return viewDashboard();
     if (parts[0] === "request") return parts[1] === "new" ? viewRequestNew() : viewRequest(parts[1]);
     if (parts[0] === "project" || parts[0] === "projects") return parts[1] ? viewProject(parts[1]) : viewDashboard(); /* المفرد: أزرار القبول وفتح الغرفة ولوحة المشاريع كلها تنقّل إليه */
-    if (parts[0] === "studio") return viewStudio();
-    if (parts[0] === "ads") return viewAds();
+        if (parts[0] === "ads") return viewAds();
     if (parts[0] === "wallet") return viewWallet();
     if (parts[0] === "pricing") return viewPricing();
     if (parts[0] === "setup") return viewSetup();

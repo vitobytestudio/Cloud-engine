@@ -1,0 +1,51 @@
+name: "الحصن — دورة مستخدمين كاملة + ضغط + اختراق (نكسوس أولاً ثم ناكساب)"
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fortress
+  cancel-in-progress: false
+
+jobs:
+  fortress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: انتظار اكتمال دورتي نشر هذا الالتزام (لا ضرب على منصة غير منشورة)
+        run: node .github/scripts/fortress-wait.mjs
+
+      - name: نكسوس أولاً — دورة مستخدمين كاملة + ضغط + اختراق
+        run: node .github/scripts/fortress-nexus.mjs
+
+      - name: ناكساب — دورة مستخدمين كاملة + ضغط + اختراق
+        run: node .github/scripts/fortress-naksab.mjs
+
+      - name: أرشفة تقرير الحصن في المستودع
+        if: always()
+        run: |
+          if [ -f docs/security/fortress-report.md ]; then
+            git config user.name "vito-fortress"
+            git config user.email "fortress@vitobytestudio.dev"
+            git add docs/security/fortress-report.md
+            git commit -m "تقرير الحصن $(date -u +%FT%TZ) [fortress]" || true
+            git push || true
+          fi

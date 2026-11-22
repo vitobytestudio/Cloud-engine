@@ -46,19 +46,6 @@ function secure(res: Response, csp?: string): Response {
   return new Response(res.body, { status: res.status, headers: h });
 }
 
-/* مصدر رابط عقدة الأتمتة: السر الثابت يتفوق (نفق ثابت) — وإلا الرابط الديناميكي من KV الذي تُحدّثه العقدة عند كل إقلاع (نفق سريع متجدد على GitHub Actions) */
-async function vbsOrigin(env: Env): Promise<string> {
-  if (env.VBS_RELAY_ORIGIN) return String(env.VBS_RELAY_ORIGIN).replace(/\/+$/, "");
-  const dyn = await env.CACHE_KV.get("vbs_cfg:relay_origin");
-  return dyn ? String(dyn).replace(/\/+$/, "") : "";
-}
-
-/* CSP صفحة نافذة الربط التفاعلية: script من ملفنا الثابت فقط + إطار عقدة الترحيل حصراً */
-async function linkCsp(env: Env): Promise<string> {
-  const ro = await vbsOrigin(env);
-  return "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; frame-src 'self'" + (ro ? " " + ro : "") + "; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
-}
-
 // ═══ الإشعارات ═══
 async function notify(env: Env, userId: string, type: string, title: string, body: string): Promise<void> {
   await env.DB.prepare("INSERT INTO notifications (id, user_id, type, title, body, read, created_at) VALUES (?,?,?,?,?,0,?)")
@@ -93,177 +80,7 @@ async function getUser(env: Env, sessionId: string): Promise<UserRow | null> {
 }
 
 // ═══ الصحة ═══
-route("GET", "/api/health", async (_r, e) => json({ ok: true, v: "2.2.9", app: "nexus", env: e.ENVIRONMENT }) /* 2.1.7: الوكيل — توثيق جوجل بالترويسة، مهلة 15 ثانية، برود مصنَّف، وكتالوج أوبنراوتر الحي */); /* 2.0.1: استعادة بعد تداخل نشر خارجي باسم العامل */
-
-/* ═══ استوديو VITO BYTE — الجلسة السحابية المعزولة (قرار المالك) ═══
-   الربط: توكن لمرة واحدة → نافذة عقدة الأتمتة (دخول جوجل الرسمي — وإن لم يكن له حساب أنشئه) →
-   الجلسة تعود مشفرة AES-GCM ومرتبطة بحسابه في KV — لا تُقرأ إلا عند تنفيذ مهمته.
-   التوليد: مهمة في الطابور → عقدة الأتمتة تسحبها بجلسته وينفذها على حسابه → الرابط يعود للمشغل.
-   صفر تخزين للفيديو: النتيجة رابط حي من خوادم جوجل لمشغله حصراً. */
-const vbsKey = async (env: any) => {
-  const raw = new Uint8Array((env.VBS_SESSION_KEY || "").match(/../g)?.map((h: string) => parseInt(h, 16)) || []);
-  if (raw.length !== 32) throw new Error("no_session_key");
-  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
-};
-const vbsEnc = async (env: any, obj: any) => {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const b = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await vbsKey(env), new TextEncoder().encode(JSON.stringify(obj))));
-  return { iv: [...iv].map((x) => x.toString(16).padStart(2, "0")).join(""), b: [...b].map((x) => x.toString(16).padStart(2, "0")).join("") };
-};
-const vbsDec = async (env: any, o: any) => {
-  const iv = new Uint8Array((o.iv.match(/../g) || []).map((h: string) => parseInt(h, 16)));
-  const b = new Uint8Array((o.b.match(/../g) || []).map((h: string) => parseInt(h, 16)));
-  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, await vbsKey(env), b)));
-};
-const vbsRelay = (req: any, env: any) => !!env.VBS_RELAY_TOKEN && ctEqual((req.headers.get("x-relay-token") || "").trim(), String(env.VBS_RELAY_TOKEN).trim());
-const vbsSess = (env: any, uid: string) => env.CACHE_KV.get("vbs_sess:" + uid);
-
-route("POST", "/api/studio/link", async (req, env, s) => {
-  if (!s) return bad("auth_required", 401);
-  const tok = hex(12);
-  await env.CACHE_KV.put("vbs_link:" + tok, JSON.stringify({ uid: s.userId, ts: Date.now() }), { expirationTtl: 900 });
-  const origin = new URL(req.url).origin;
-  return json({ ok: true, url: origin + "/studio/link/" + tok, token: tok });
-}, { auth: true, csrf: true });
-
-route("POST", "/api/studio/relay/origin", async (req, env) => {
-  if (!vbsRelay(req, env)) return bad("not_found", 404);
-  const b: any = await req.json().catch(() => null);
-  const o = String(b?.origin || "").replace(/\/+$/, "");
-  const pat = env.ENVIRONMENT === "production" ? /^https:\/\/[a-z0-9.-]+(:\d+)?$/ : /^https?:\/\/[a-z0-9.-]+(:\d+)?$/;
-  if (!pat.test(o)) return bad("invalid", 400);
-  await env.CACHE_KV.put("vbs_cfg:relay_origin", o, { expirationTtl: 23400 });
-  return json({ ok: true, origin: o });
-});
-
-route("GET", "/api/studio/link-info", async (req, env, s) => {
-  if (!s) return bad("auth_required", 401);
-  const tok = new URL(req.url).searchParams.get("token") || "";
-  const raw = await env.CACHE_KV.get("vbs_link:" + tok);
-  if (!raw) return bad("not_found", 404);
-  const li = JSON.parse(raw);
-  if (li.uid !== s.userId) return bad("not_found", 404);
-  const ro = await vbsOrigin(env);
-  if (!ro) return bad("relay_down", 503);
-  return json({ ok: true, relay: ro + "/login/" + tok });
-}, { auth: true });
-
-route("GET", "/studio/link/:token", async (req, env, _s, _p) => {
-  /* القشرة ترسم دائماً بلا أي بوابة KV — التحقق في link-info مع استطلاع صبور يغطي تأخر انتشار KV، والنافذة التفاعلية تُعرض داخل منصتنا بإطار عقدة الترحيل حصراً */
-  const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ربط حساب Google Flow — VITO BYTE STUDIO</title><style>
-body{background:#05060a;color:#eef0f6;font-family:system-ui,'IBM Plex Sans Arabic',sans-serif;margin:0;height:100vh;overflow:hidden}
-#bar{position:fixed;top:0;right:0;left:0;height:42px;display:flex;align-items:center;justify-content:center;gap:12px;background:linear-gradient(180deg,#0b0a14,#05060a);border-bottom:1px solid #1c1930;z-index:3}
-.m{font-weight:700;letter-spacing:.26em;font-size:11px;color:#cdbaff}
-#st{font-size:12.5px;color:#939ab1}
-#ri{position:fixed;top:42px;right:0;left:0;bottom:0;width:100%;border:0;display:none;background:#05060a}
-#ri.on{display:block}
-.card{position:fixed;inset:42px;display:grid;place-items:center;text-align:center;padding:26px;z-index:2;background:#05060a}
-.card h1{font-size:18px}.card p{color:#939ab1;line-height:2;font-size:14px;max-width:430px}
-.card a{color:#2ad4f6}
-#wait p{color:#8a90a6}
-</style></head><body>
-<div id="bar"><span class="m">VITO BYTE STUDIO</span><span id="st">جارٍ تجهيز نافذة الربط الآمنة…</span></div>
-<iframe id="ri" title="نافذة الدخول التفاعلية لجوجل"></iframe>
-<div class="card" id="wait"><div><h1>نافذة دخول تفاعلية حية</h1><p>ستفتح صفحة جوجل الرسمية هنا داخل منصتنا — اكتب بريدك وكلمة السر بنفسك وأكّد التحقق بخطوتين بيديك وبرضاه الكامل.<br>نحن لا نلمس كلمة السر في أي حقل لدينا — ما يمر عبرنا بكسلات الصفحة ولمساتك فقط.</p></div></div>
-<div class="card" id="expired" hidden><div><h1>انتهت صلاحية رابط الربط</h1><p>أعد الضغط على زر «ربط حساب Google Flow بضغطة واحدة» في المنصة ثم أكمل من النافذة الجديدة.</p></div></div>
-<div class="card" id="slow" hidden><div><h1>عقدة الربط بطيئة الاستجابة</h1><p>يمكنك المتابعة عبر فتح نافذة الدخول مباشرة:</p><p><a id="fb-a" href="#">افتح نافذة الدخول التفاعلية ←</a></p></div></div>
-<script src="/studio-link.js?v=224"></script></body></html>`;
-  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
-});
-
-route("POST", "/api/studio/session", async (req, env) => {
-  if (!vbsRelay(req, env)) return bad("not_found", 404);
-  const b: any = await req.json().catch(() => null);
-  if (!b?.token || !b?.session) return bad("invalid", 400);
-  const raw = await env.CACHE_KV.get("vbs_link:" + b.token);
-  if (!raw) return bad("not_found", 404);
-  const li = JSON.parse(raw);
-  await env.CACHE_KV.put("vbs_sess:" + li.uid, JSON.stringify(await vbsEnc(env, { ...b.session, ts: Date.now() })));
-  await env.CACHE_KV.delete("vbs_link:" + b.token);
-  return json({ ok: true });
-});
-
-route("GET", "/api/studio/conn", async (_r, env, s) => {
-  if (!s) return bad("auth_required", 401);
-  return json({ ok: true, connected: !!(await vbsSess(env, s.userId)) });
-}, { auth: true });
-
-route("POST", "/api/studio/unlink", async (_r, env, s) => {
-  if (!s) return bad("auth_required", 401);
-  await env.CACHE_KV.delete("vbs_sess:" + s.userId);
-  return json({ ok: true });
-}, { auth: true, csrf: true });
-
-route("POST", "/api/studio/generate", async (req, env, s) => {
-  if (!s) return bad("auth_required", 401);
-  if (!(await vbsSess(env, s.userId))) return bad("not_linked", 409);
-  const b: any = await req.json().catch(() => null);
-  const mode = String(b?.mode || "");
-  if (!["t2i", "edit", "t2v", "i2v"].includes(mode)) return bad("invalid_type", 400);
-  const prompt = clip(String(b?.prompt || "").trim(), 6000);
-  if (prompt.length < 8) return bad("invalid_message", 400);
-  const kq = "vbs_g:" + s.userId + ":" + new Date().toISOString().slice(0, 10);
-  const used = Number((await env.CACHE_KV.get(kq)) ?? "0");
-  if (used >= 24) return bad("too_many", 429);
-  const id = "vb_" + hex(8);
-  const job = { id, uid: s.userId, state: "queued", spec: { mode, prompt, dur: [4, 6, 8].includes(Number(b?.dur)) ? Number(b.dur) : 8, asp: ["9:16", "16:9", "1:1"].includes(String(b?.asp)) ? String(b.asp) : "9:16", image_url: isHttpsUrl(String(b?.image_url || "")) ? String(b.image_url) : null, ts: Date.now() } };
-  await env.CACHE_KV.put("vbs_job:" + id, JSON.stringify(job));
-  await env.CACHE_KV.put("vbs_q:" + String(Date.now()).padStart(15, "0") + ":" + id, id);
-  /* مؤشر الرأس: الطابور يُدار بهذه المفتاح الواحد — صفر عمليات list في الاستطلاع
-     (جرح الإنتاج 2026-11-21: مسح vbs_q: كل 2.5ث أفاد حصة 1,000 list يومية كاملة فحُجبت KV حتى منتصف الليل) */
-  const hRaw = await env.CACHE_KV.get("vbs_q:head");
-  const head: string[] = hRaw ? JSON.parse(hRaw) : [];
-  head.push(id);
-  await env.CACHE_KV.put("vbs_q:head", JSON.stringify(head.slice(-64)), { expirationTtl: 86400 });
-  await env.CACHE_KV.put(kq, String(used + 1), { expirationTtl: 86400 });
-  return json({ ok: true, job_id: id }, 202);
-}, { auth: true, csrf: true });
-
-route("GET", "/api/studio/job/:id", async (_r, env, s, p) => {
-  if (!s) return bad("auth_required", 401);
-  const raw = await env.CACHE_KV.get("vbs_job:" + p.id);
-  if (!raw) return bad("not_found", 404);
-  const j = JSON.parse(raw);
-  if (j.uid !== s.userId) return bad("not_found", 404);
-  return json({ ok: true, state: j.state, url: j.url || null, error: j.error || null });
-}, { auth: true });
-
-route("POST", "/api/studio/relay/next", async (req, env) => {
-  if (!vbsRelay(req, env)) return bad("not_found", 404);
-  /* الطابور بمؤشر الرأس حصراً — لا list هنا أبداً؛ الاستطلاع الفارغ قراءة واحدة بلا أي كتابة */
-  const hRaw = await env.CACHE_KV.get("vbs_q:head");
-  const head: string[] = hRaw ? JSON.parse(hRaw) : [];
-  let claimed: { id: string; j: any } | null = null;
-  while (!claimed) {
-    const id = head.shift();
-    if (!id) break;
-    const raw = await env.CACHE_KV.get("vbs_job:" + id);
-    if (!raw) continue; /* مهمة انقضت — تُسقط من الرأس */
-    const j = JSON.parse(raw);
-    if (j.state !== "queued") continue; /* مُطالَبة سابقاً (تسابق نادر مع توليد متلاحق) — تُتخطى */
-    await env.CACHE_KV.put("vbs_q:head", JSON.stringify(head.slice(-64)), { expirationTtl: 86400 });
-    j.state = "running";
-    await env.CACHE_KV.put("vbs_job:" + id, JSON.stringify(j));
-    claimed = { id, j };
-  }
-  if (!claimed) return json({ ok: true, job: null });
-  const enc = await vbsSess(env, claimed.j.uid);
-  if (!enc) return json({ ok: true, job: null });
-  return json({ ok: true, job: { id: claimed.j.id, spec: claimed.j.spec }, session: await vbsDec(env, JSON.parse(enc)) });
-});
-
-route("POST", "/api/studio/relay/result", async (req, env) => {
-  if (!vbsRelay(req, env)) return bad("not_found", 404);
-  const b: any = await req.json().catch(() => null);
-  if (!b?.id) return bad("invalid", 400);
-  const raw = await env.CACHE_KV.get("vbs_job:" + b.id);
-  if (!raw) return bad("not_found", 404);
-  const j = JSON.parse(raw);
-  if (b.url && isHttpsUrl(String(b.url))) { j.state = "done"; j.url = String(b.url); }
-  else { j.state = "failed"; j.error = clip(String(b?.error || "relay_failed"), 200); }
-  await env.CACHE_KV.put("vbs_job:" + b.id, JSON.stringify(j));
-  return json({ ok: true });
-});
+route("GET", "/api/health", async (_r, e) => json({ ok: true, v: "2.3.0", app: "nexus", env: e.ENVIRONMENT }) /* 2.1.7: الوكيل — توثيق جوجل بالترويسة، مهلة 15 ثانية، برود مصنَّف، وكتالوج أوبنراوتر الحي */); /* 2.0.1: استعادة بعد تداخل نشر خارجي باسم العامل */
 
 // ═══ المصادقة ═══
 route("POST", "/api/auth/register", async (req, env) => {
@@ -1400,7 +1217,7 @@ export default {
       const ct = m[2] === "jpg" ? "image/jpeg" : m[2] === "png" ? "image/png" : "image/webp";
       return secure(new Response(obj, { headers: { "content-type": ct, "cache-control": "public, max-age=31536000, immutable" } }));
     }
-    if (path.startsWith("/api/") || path.startsWith("/studio/link/")) {
+    if (path.startsWith("/api/")) {
       // بوابة الإدارة المركزية: جهاز مدير صالح + ترويسة الرابط السري — وإلا 404 صامت
       if (path.startsWith("/api/adm/") && path !== "/api/adm/setup" && path !== "/api/adm/setup-status" && path !== "/api/adm/login") {
         const ph = await admMeta(env, "panel_hash");
@@ -1438,8 +1255,7 @@ export default {
         }
         try {
           const rr = await r.h(req, env, s, params);
-          const csp = req.url.includes("/studio/link/") ? await linkCsp(env) : undefined;
-          return secure(rr, csp);
+          return secure(rr);
         } catch (e) {
           return secure(json({ error: "server", detail: String(e).slice(0, 200) }, 500));
         }

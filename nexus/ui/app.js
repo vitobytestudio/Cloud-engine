@@ -70,34 +70,7 @@ const T = {
     ai_desc: "صياغة الوصف بالوكيل", ai_descing: "الوكيل يصيغ…", ai_desc_fail: "الوكيل غير متاح الآن", ai_desc_ok: "الوصف جاهز",
     notif: "الإشعارات", notif_empty: "لا إشعارات بعد", notif_mark: "تعليم الكل كمقروء",
     n_order: "طلبية جديدة", n_agent: "جلسة وكيل جديدة", n_grant: "تحديث باقتك", need_keys: "الوكيل ينتظر مفاتيح المالك",
-    vbs_t: "استوديو VITO BYTE", vbs_s: "استوديو توليد وتعديل الصور والفيديو بالذكاء الاصطناعي — من متصفحك وبحسابك أنت في Google Flow، وصفر تكلفة.",
-st_hero_tag: "من استوديو VITO BYTE", st_hero_t2: "استوديو الصور والفيديو", st_hero_b2: "يولّد ويعدّل بالذكاء الاصطناعي",
-st_one_line: "سجّل دخولك بحسابك في جوجل واستخدم رصيدك المجاني في توليد الصور والفيديوهات مباشرة هنا",
-st_m_t2i: "صورة من وصف", st_m_edit: "تعديل صورة", st_m_t2v: "فيديو من وصف", st_m_i2v: "تحريك صورة",
-st_up: "ارفع صورتك (تعاين على جهازك)", st_up_note: "المعاينة على جهازك حصراً — ارفع الصورة داخل Flow عند التوليد. صفر تخزين عندنا.",
-st_idea_t2i: "وصف المشهد أو المنتج (سطر يكفي)", st_idea_ph: "مثال: عطر للمناسبات على رخام أسود بإضاءة ذهبية",
-st_cam: "حركة الكاميرا", st_cam_hold: "ثابت", st_cam_push: "تقريب بطيء", st_cam_orbit: "دوران حول المنتج", st_cam_slide: "انزلاق جانبي", st_cam_top: "من الأعلى",
-st_copy_open: "انسخ البرومبت وافتح Flow", st_copied_toast: "نُسخ البرومبت — الصقه في Flow",
-st_paste: "لصق النتيجة من Flow", st_paste_ph: "الصق رابط النتيجة هنا (https://…)", st_add_url: "إضافة",
-st_paste_manual: "المتصفح منع اللصق التلقائي — الصق الرابط في الحقل", st_bad_url: "رابط غير صالح — انسخ رابط النتيجة من Flow",
-st_gal: "معرض الاستوديو (على جهازك فقط)", st_gal_empty: "لا نتائج بعد — ولّد في Flow ثم الصق رابط النتيجة هنا", st_dl: "تنزيل", st_del: "حذف", st_added_video: "الفيديو في المعرض", st_added_image: "الصورة في المعرض",
-st_how: "كيف يعمل؟ ثلاث نقطات وفقط",
-st_h1t: "اربط حسابك بنقرة", st_h1d: "سجّل دخولك إلى Google Flow بحسابك في جوجل — مرة واحدة على جهازك.",
-st_h2t: "اختر الوضع واكتب فكرتك", st_h2d: "صورة أو تعديل أو فيديو أو تحريك — سطر واحد يكفي والاستوديو يصوغه برومبتاً سينمائياً كاملاً وينسخه لك.",
-st_h3t: "ولّد في Flow والصق النتيجة", st_h3d: "Flow يولّد برصيدك المجاني على جهازك — انسخ رابط النتيجة والصقه هنا ليظهر في معرضك فوراً.",
-st_f1t: "مشهد سينمائي تلقائي", st_f1d: "هندسة أوامر احترافية مخفية — أنت تكتب الفكرة والاستوديو يكتب السينما.",
-st_f2t: "صفر تكلفة عليك وعلينا", st_f2d: "الرصيد المجاني اليومي في Flow يشتغل بحسابك أنت — لا GPU ولا فوترة ولا مفاتيح.",
-st_f3t: "خصوصية مطلقة", st_f3d: "لا كلمات سر ولا جلسات تصلنا — صورك تعاين على جهازك ونتائجك في معرضك حصراً.",
-st_f4t: "جاهز للنشر", st_f4d: "عربي أولاً، شعارك وسعارك، بأبعاد فيسبوك وإنستغرام وتيك توك (Veo 3.1: مدد 4/6/8ث وأبعاد 16:9 و9:16 و1:1).",
-st_human_t: "تحتاج لمسة بشرية سينمائية؟", st_human_s: "فريق VITO BYTE ينتج لك لقطات احترافية بالطرق التقليدية — للمنتجات الغالية والحملات الكبيرة.",
-st_human_go: "خدمات الاستوديو البشري", vbs_link_btn: "ربط حساب Google Flow بضغطة واحدة",
-vbs_link_line: "سجّل دخولك بحسابك في جوجل — أو أنشئ حساباً جديداً في نفس النافذة — لاستخدام رصيدك المجاني في توليد الصور والفيديوهات مباشرة هنا",
-vbs_link_open: "فُتحت نافذة الربط — أكمل الدخول هناك وسنتصل تلقائياً…",
-vbs_linked: "تم الربط بنجاح", vbs_conn_on: "مرتبط بحسابك في Google Flow ✓", vbs_unlink: "إلغاء الربط", vbs_unlinked: "أُلغي الربط", vbs_state_off2: "الحساب غير مرتبط بعد",
-vbs_signin_need: "سجّل الدخول إلى منصتك أولاً لربط حساب Google Flow",
-st_run: "توليد", st_q: "المهمة في الطابور…", st_running: "جارٍ الرندر على حسابك في Flow…", st_done: "جاهز — النتيجة في معرضك",
-st_need_img: "ارفع صورتك أولاً لهذا الوضع", st_uping: "نجهز صورتك للتنفيذ…", st_need_idea: "اكتب وصفاً أولاً (8 أحرف فأكثر)",
-st_band_t: "استوديو الصور والفيديو بالذكاء الاصطناعي", st_band_s: "ولّد وعدّل بضغطة — من متصفحك وبحسابك أنت، مجاناً", st_band_go: "جرّب الاستوديو مجاناً", vbs_result: "جاهز — الفيديو في مشغلك الآن",  ads_tab: "الفيديوهات", ads_hero_t: "فيديوهات إعلانية تبيع عنك", ads_hero_s: "من استوديو VITO BYTE — لقطات سينمائية لمنتجاتك جاهزة لفيسبوك وإنستغرام وتيك توك.",
+  ads_tab: "الفيديوهات", ads_hero_t: "فيديوهات إعلانية تبيع عنك", ads_hero_s: "من استوديو VITO BYTE — لقطات سينمائية لمنتجاتك جاهزة لفيسبوك وإنستغرام وتيك توك.",
     your_disc: "خصم باقتك", order_vid: "اطلب الفيديو", vid_note: "ملاحظات للاستوديو (اختياري)", vid_product: "المنتج المميز (اختياري)",
     send_order: "إرسال عبر واتساب", my_vids: "طلباتي", no_vids: "لا طلبات بعد", order_ok: "طلبك سجل — أكمل المحادثة في واتساب",
     wa_ask: "استفسر عن الفيديوهات على واتساب", wa_open_fail: "افتح واتساب ومراسلة: 0777 84 56 35",
@@ -110,7 +83,7 @@ st_band_t: "استوديو الصور والفيديو بالذكاء الاصط
     ready: "جاهزية النشر", pro_tab: "المحترفون", pro_hero: "محترفو ناكساب في خدمة متجرك",
     pro_sub: "كتالوج موثّق من ناكساب: هويات ومواقع ومونتاج — الطلب والدفع عبر محفظة ناكساب المؤتمتة.",
     pro_open: "اطلب من ناكساب", pro_empty: "لا خدمات منشورة بعد — كل جديد من موثقي ناكساب يظهر هنا",
-    nk_field: "اسمك في ناكساب (لخصم العضوية)", nk_check: "تحقق", nk_ok: "خصم العضوية مطبق", nk_no: "لا عضوية نشطة بهذا الاسم", apply_org: "طبّق الاقتراحات", err_generic: "حدث خطأ غير متوقع — حاول مجدداً", err_auth_required: "جلستك منتهية — سجّل دخولك من جديد", err_banned: "الحساب محظور — تواصل مع الاستوديو", err_csrf: "انتهت صلاحية الصفحة — حدّثها وحاول مجدداً", err_exists: "البريد أو رابط المتجر مستعمل مسبقاً", err_gone: "هذا العنصر لم يعد متوفراً", err_invalid: "المعلومات غير صحيحة — تحقق من الحقول", err_invalid_credentials: "البريد أو كلمة السر غير صحيحة", err_invalid_email: "البريد الإلكتروني غير صحيح", err_invalid_name: "الاسم غير صحيح — 3 أحرف على الأقل", err_invalid_slug: "رابط المتجر: أحرف إنجليزية صغيرة وأرقام و- فقط", err_invalid_title: "اسم المنتج: 3 أحرف على الأقل", err_invalid_price: "السعر غير صحيح — رقم من 1 إلى 99,000,000", err_invalid_compare: "«السعر قبل التخفيض» يجب أن يكون أعلى من السعر الحالي — أو اتركه فارغاً", err_invalid_image: "صورة المنتج غير صالحة — ارفع صورة من هاتفك أو ضع رابط https", err_invalid_category: "اختر صنفاً من القائمة", err_invalid_stock: "الكمية غير صحيحة — رقم أو اتركها فارغة", err_invalid_color: "اللون غير مدعوم", err_invalid_logo: "الشعار غير صالح — رابط https أو صورة مرفوعة", err_invalid_banner: "الغلاف غير صالح — رابط https أو صورة مرفوعة", err_invalid_phone: "رقم الهاتف غير صحيح — مثال: 0555123456", err_invalid_wilaya: "اختر الولاية", err_invalid_commune: "اختر البلدية", err_invalid_address: "العنوان غير صحيح — اكتبه بالتفصيل", err_invalid_label: "بيان المصروف غير صحيح", err_invalid_amount: "المبلغ غير صحيح", err_invalid_message: "الرسالة غير صحيحة", err_invalid_type: "نوع غير مدعوم", err_invalid_style: "اختر نمط الفيديو", err_invalid_url: "الرابط غير صالح — يجب أن يبدأ بـ https", err_invalid_plan: "الباقة غير معروفة", err_invalid_status: "حالة غير معروفة", err_invalid_product: "منتج غير صالح", err_invalid_setup: "بيانات الإعداد غير صالحة", err_not_found: "غير موجود", err_out_of_stock: "الكمية نفدت", err_product_unavailable: "المنتج غير متاح حالياً", err_plan_limit: "وصلت حد باقتك — أضف رصيداً أو رقِّ باقتك", err_too_large: "الملف كبير جداً — الحد 550KB", err_too_many: "طلبات كثيرة — انتظر قليلاً ثم حاول", err_too_small: "القيمة أصغر من الحد المسموح", err_quota_exhausted: "وصلت حد باقتك — أضف رصيداً أو رقِّ باقتك", err_agent_disabled: "الوكيل ينتظر مفاتيح المالك", err_fleet_down: "الوكيل غير متاح الآن — حاول لاحقاً", err_relay_down: "خدمة الربط السحابية تُجهَّز الآن — عد بعد دقائق وأعد المحاولة", err_server: "خطأ في الخادم — حاول مجدداً", 
+    nk_field: "اسمك في ناكساب (لخصم العضوية)", nk_check: "تحقق", nk_ok: "خصم العضوية مطبق", nk_no: "لا عضوية نشطة بهذا الاسم", apply_org: "طبّق الاقتراحات", err_generic: "حدث خطأ غير متوقع — حاول مجدداً", err_auth_required: "جلستك منتهية — سجّل دخولك من جديد", err_banned: "الحساب محظور — تواصل مع الاستوديو", err_csrf: "انتهت صلاحية الصفحة — حدّثها وحاول مجدداً", err_exists: "البريد أو رابط المتجر مستعمل مسبقاً", err_gone: "هذا العنصر لم يعد متوفراً", err_invalid: "المعلومات غير صحيحة — تحقق من الحقول", err_invalid_credentials: "البريد أو كلمة السر غير صحيحة", err_invalid_email: "البريد الإلكتروني غير صحيح", err_invalid_name: "الاسم غير صحيح — 3 أحرف على الأقل", err_invalid_slug: "رابط المتجر: أحرف إنجليزية صغيرة وأرقام و- فقط", err_invalid_title: "اسم المنتج: 3 أحرف على الأقل", err_invalid_price: "السعر غير صحيح — رقم من 1 إلى 99,000,000", err_invalid_compare: "«السعر قبل التخفيض» يجب أن يكون أعلى من السعر الحالي — أو اتركه فارغاً", err_invalid_image: "صورة المنتج غير صالحة — ارفع صورة من هاتفك أو ضع رابط https", err_invalid_category: "اختر صنفاً من القائمة", err_invalid_stock: "الكمية غير صحيحة — رقم أو اتركها فارغة", err_invalid_color: "اللون غير مدعوم", err_invalid_logo: "الشعار غير صالح — رابط https أو صورة مرفوعة", err_invalid_banner: "الغلاف غير صالح — رابط https أو صورة مرفوعة", err_invalid_phone: "رقم الهاتف غير صحيح — مثال: 0555123456", err_invalid_wilaya: "اختر الولاية", err_invalid_commune: "اختر البلدية", err_invalid_address: "العنوان غير صحيح — اكتبه بالتفصيل", err_invalid_label: "بيان المصروف غير صحيح", err_invalid_amount: "المبلغ غير صحيح", err_invalid_message: "الرسالة غير صحيحة", err_invalid_type: "نوع غير مدعوم", err_invalid_style: "اختر نمط الفيديو", err_invalid_url: "الرابط غير صالح — يجب أن يبدأ بـ https", err_invalid_plan: "الباقة غير معروفة", err_invalid_status: "حالة غير معروفة", err_invalid_product: "منتج غير صالح", err_invalid_setup: "بيانات الإعداد غير صالحة", err_not_found: "غير موجود", err_out_of_stock: "الكمية نفدت", err_product_unavailable: "المنتج غير متاح حالياً", err_plan_limit: "وصلت حد باقتك — أضف رصيداً أو رقِّ باقتك", err_too_large: "الملف كبير جداً — الحد 550KB", err_too_many: "طلبات كثيرة — انتظر قليلاً ثم حاول", err_too_small: "القيمة أصغر من الحد المسموح", err_quota_exhausted: "وصلت حد باقتك — أضف رصيداً أو رقِّ باقتك", err_agent_disabled: "الوكيل ينتظر مفاتيح المالك", err_fleet_down: "الوكيل غير متاح الآن — حاول لاحقاً", err_server: "خطأ في الخادم — حاول مجدداً", 
   },
   en: {
     tagline: "Merchant Market", home: "Home", explore: "Explore", mystore: "My Store", account: "Account",
@@ -179,34 +152,7 @@ st_band_t: "استوديو الصور والفيديو بالذكاء الاصط
     ai_desc: "AI write description", ai_descing: "Agent writing…", ai_desc_fail: "Agent unavailable", ai_desc_ok: "Description ready",
     notif: "Notifications", notif_empty: "No notifications yet", notif_mark: "Mark all read",
     n_order: "New order", n_agent: "New agent session", n_grant: "Plan updated", need_keys: "Agent awaits owner keys",
-    vbs_t: "VITO BYTE Studio", vbs_s: "AI image & video generation studio — from your browser, on your own Google Flow account, at zero cost.",
-st_hero_tag: "By VITO BYTE studio", st_hero_t2: "Image & video studio", st_hero_b2: "generates and edits with AI",
-st_one_line: "Sign in with your Google account and use your free credits to generate images and videos right here",
-st_m_t2i: "Image from text", st_m_edit: "Edit image", st_m_t2v: "Video from text", st_m_i2v: "Animate image",
-st_up: "Upload your image (previews on your device)", st_up_note: "Preview lives on your device only — attach it inside Flow when generating. Zero storage on our side.",
-st_idea_t2i: "Scene or product description (one line is enough)", st_idea_ph: "e.g. occasion perfume on black marble with golden light",
-st_cam: "Camera motion", st_cam_hold: "Static", st_cam_push: "Slow push-in", st_cam_orbit: "Orbit the product", st_cam_slide: "Side slide", st_cam_top: "Top-down",
-st_copy_open: "Copy prompt & open Flow", st_copied_toast: "Prompt copied — paste it in Flow",
-st_paste: "Paste result from Flow", st_paste_ph: "Paste the result link here (https://…)", st_add_url: "Add",
-st_paste_manual: "Browser blocked auto-paste — paste the link in the field", st_bad_url: "Invalid link — copy the result link from Flow",
-st_gal: "Studio gallery (on your device only)", st_gal_empty: "No results yet — generate in Flow then paste the result link here", st_dl: "Download", st_del: "Delete", st_added_video: "Video added to gallery", st_added_image: "Image added to gallery",
-st_how: "How it works — three taps, that's all",
-st_h1t: "Connect with one tap", st_h1d: "Sign in to Google Flow with your Google account — once, on your own device.",
-st_h2t: "Pick a mode, write your idea", st_h2d: "Image, edit, video or animation — one line is enough; the studio crafts it into a full cinematic prompt and copies it for you.",
-st_h3t: "Generate in Flow, paste the result", st_h3d: "Flow generates on your free credits on your device — copy the result link and paste it here to land in your gallery instantly.",
-st_f1t: "Automatic cinematic scene", st_f1d: "Hidden professional prompt engineering — you write the idea, the studio writes the cinema.",
-st_f2t: "Zero cost for you and us", st_f2d: "Flow's daily free credits run inside your own account — no GPUs, no billing, no keys.",
-st_f3t: "Absolute privacy", st_f3d: "No passwords or sessions ever reach us — your images preview on your device and results live in your gallery only.",
-st_f4t: "Publish-ready", st_f4d: "Arabic-first, your logo and price, sized for Facebook, Instagram and TikTok (Veo 3.1: 4/6/8s, 16:9, 9:16, 1:1).",
-st_human_t: "Need a human cinematic touch?", st_human_s: "The VITO BYTE team produces professional cuts the classic way — for premium products and big campaigns.",
-st_human_go: "Human studio services", vbs_link_btn: "Connect your Google Flow account — one tap",
-vbs_link_line: "Sign in with your Google account — or create a new one right in the popup — and use your free credits to generate images and videos right here",
-vbs_link_open: "The connect window is open — finish signing in there and we'll connect automatically…",
-vbs_linked: "Connected successfully", vbs_conn_on: "Connected to your Google Flow account ✓", vbs_unlink: "Disconnect", vbs_unlinked: "Disconnected", vbs_state_off2: "Account not connected yet",
-vbs_signin_need: "Sign in to your platform account first to link Google Flow",
-st_run: "Generate", st_q: "Job queued…", st_running: "Rendering on your Flow account…", st_done: "Done — the result is in your gallery",
-st_need_img: "Upload your image first for this mode", st_uping: "Preparing your image…", st_need_idea: "Write a description first (8+ characters)",
-st_band_t: "AI image & video studio", st_band_s: "Generate and edit in one tap — from your browser, on your own account, free", st_band_go: "Try the studio free", vbs_result: "Done — your video is playing now",  ads_tab: "Video ads", ads_hero_t: "Ad videos that sell for you", ads_hero_s: "By VITO BYTE studio — cinematic product cuts ready for Facebook, Instagram & TikTok.",
+  ads_tab: "Video ads", ads_hero_t: "Ad videos that sell for you", ads_hero_s: "By VITO BYTE studio — cinematic product cuts ready for Facebook, Instagram & TikTok.",
     your_disc: "Your plan discount", order_vid: "Order this video", vid_note: "Notes for the studio (optional)", vid_product: "Featured product (optional)",
     send_order: "Send via WhatsApp", my_vids: "My orders", no_vids: "No orders yet", order_ok: "Order saved — continue the chat on WhatsApp",
     wa_ask: "Ask about video ads on WhatsApp", wa_open_fail: "Open WhatsApp and message: 0777 84 56 35",
@@ -219,7 +165,7 @@ st_band_t: "AI image & video studio", st_band_s: "Generate and edit in one tap �
     ready: "Publish readiness", pro_tab: "Pros", pro_hero: "NAKSAB pros for your store",
     pro_sub: "Verified catalog from NAKSAB: branding, websites, video editing — order & pay via the automated NAKSAB wallet.",
     pro_open: "Order on NAKSAB", pro_empty: "No services yet — everything new from verified NAKSAB pros lands here",
-    nk_field: "Your NAKSAB username (member discount)", nk_check: "Check", nk_ok: "Member discount applied", nk_no: "No active membership for this name", apply_org: "Apply suggestions", err_generic: "Unexpected error — try again", err_auth_required: "Session expired — sign in again", err_banned: "Account suspended — contact the studio", err_csrf: "Page expired — refresh and try again", err_exists: "Email or store link already used", err_gone: "This item is no longer available", err_invalid: "Invalid details — check the fields", err_invalid_credentials: "Wrong email or password", err_invalid_email: "Invalid email address", err_invalid_name: "Invalid name — at least 3 characters", err_invalid_slug: "Store link: lowercase letters, numbers and - only", err_invalid_title: "Product name: at least 3 characters", err_invalid_price: "Invalid price — number from 1 to 99,000,000", err_invalid_compare: "Compare-at price must be higher than the current price — or leave it empty", err_invalid_image: "Invalid product image — upload from your phone or use an https link", err_invalid_category: "Pick a category from the list", err_invalid_stock: "Invalid quantity — a number, or leave empty", err_invalid_color: "Unsupported color", err_invalid_logo: "Invalid logo — https link or uploaded image", err_invalid_banner: "Invalid banner — https link or uploaded image", err_invalid_phone: "Invalid phone — e.g. 0555123456", err_invalid_wilaya: "Pick a wilaya", err_invalid_commune: "Pick a commune", err_invalid_address: "Invalid address — write it in detail", err_invalid_label: "Invalid expense label", err_invalid_amount: "Invalid amount", err_invalid_message: "Invalid message", err_invalid_type: "Unsupported type", err_invalid_style: "Pick a video style", err_invalid_url: "Invalid link — must start with https", err_invalid_plan: "Unknown plan", err_invalid_status: "Unknown status", err_invalid_product: "Invalid product", err_invalid_setup: "Invalid setup data", err_not_found: "Not found", err_out_of_stock: "Out of stock", err_product_unavailable: "Product unavailable right now", err_plan_limit: "Plan limit reached — add credits or upgrade", err_too_large: "File too large — limit 550KB", err_too_many: "Too many requests — wait a moment and try again", err_too_small: "Value below the allowed minimum", err_quota_exhausted: "Plan limit reached — add credits or upgrade", err_agent_disabled: "Agent awaits owner keys", err_fleet_down: "Agent unavailable — try later", err_relay_down: "Cloud connect is being set up — check back in a few minutes", err_server: "Server error — try again", 
+    nk_field: "Your NAKSAB username (member discount)", nk_check: "Check", nk_ok: "Member discount applied", nk_no: "No active membership for this name", apply_org: "Apply suggestions", err_generic: "Unexpected error — try again", err_auth_required: "Session expired — sign in again", err_banned: "Account suspended — contact the studio", err_csrf: "Page expired — refresh and try again", err_exists: "Email or store link already used", err_gone: "This item is no longer available", err_invalid: "Invalid details — check the fields", err_invalid_credentials: "Wrong email or password", err_invalid_email: "Invalid email address", err_invalid_name: "Invalid name — at least 3 characters", err_invalid_slug: "Store link: lowercase letters, numbers and - only", err_invalid_title: "Product name: at least 3 characters", err_invalid_price: "Invalid price — number from 1 to 99,000,000", err_invalid_compare: "Compare-at price must be higher than the current price — or leave it empty", err_invalid_image: "Invalid product image — upload from your phone or use an https link", err_invalid_category: "Pick a category from the list", err_invalid_stock: "Invalid quantity — a number, or leave empty", err_invalid_color: "Unsupported color", err_invalid_logo: "Invalid logo — https link or uploaded image", err_invalid_banner: "Invalid banner — https link or uploaded image", err_invalid_phone: "Invalid phone — e.g. 0555123456", err_invalid_wilaya: "Pick a wilaya", err_invalid_commune: "Pick a commune", err_invalid_address: "Invalid address — write it in detail", err_invalid_label: "Invalid expense label", err_invalid_amount: "Invalid amount", err_invalid_message: "Invalid message", err_invalid_type: "Unsupported type", err_invalid_style: "Pick a video style", err_invalid_url: "Invalid link — must start with https", err_invalid_plan: "Unknown plan", err_invalid_status: "Unknown status", err_invalid_product: "Invalid product", err_invalid_setup: "Invalid setup data", err_not_found: "Not found", err_out_of_stock: "Out of stock", err_product_unavailable: "Product unavailable right now", err_plan_limit: "Plan limit reached — add credits or upgrade", err_too_large: "File too large — limit 550KB", err_too_many: "Too many requests — wait a moment and try again", err_too_small: "Value below the allowed minimum", err_quota_exhausted: "Plan limit reached — add credits or upgrade", err_agent_disabled: "Agent awaits owner keys", err_fleet_down: "Agent unavailable — try later", err_server: "Server error — try again", 
   },
 };
 
@@ -560,14 +506,6 @@ function recepChat() {
   $("#rec-in", sh.wrap).onkeydown = (e) => { if (e.key === "Enter") { const i = $("#rec-in", sh.wrap); send(i.value); i.value = ""; } };
   $$(".qchip", sh.wrap).forEach((c) => (c.onclick = () => send(c.dataset.q)));
 }
-function vbsBand() {
-  return `<a class="st-band" href="#/studio">
-    <span class="vbs-mark"><svg width="13" height="13" viewBox="0 0 64 64" fill="none" aria-hidden="true"><defs><linearGradient id="vbsg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a5cff"/><stop offset="1" stop-color="#2ad4f6"/></linearGradient></defs><path d="M14 50V14l18 22V14h18v36h-9V28L23 50z" stroke="url(#vbsg2)" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg> VITO BYTE STUDIO</span>
-    <b class="st-band-t">${esc(t("st_band_t"))}</b>
-    <span class="st-band-s">${esc(t("st_band_s"))}</span>
-    <span class="st-band-go">${esc(t("st_band_go"))} ←</span>
-  </a>`;
-}
 function heroHtml() {
   return `<section class="hero-nx">
     <div class="hero-orbs"><i></i><i></i><i></i></div>
@@ -585,7 +523,6 @@ rr("/", async (v) => {
   resetFeed();
   v.innerHTML = `${topbar()}
     ${heroHtml()}
-    ${vbsBand()}
     <div class="chips-row" id="feed-cats" style="padding-top:12px"></div>
     <div id="feed-list"></div>`;
   renderCats();
@@ -1069,291 +1006,6 @@ async function openAdsOrder(style, price) {
     }
   };
 }
-/* ═══ استوديو VITO BYTE — توليد وتعديل الصور والفيديو (هجين: عقلنا يصوغ، Flow على جهاز الزبون ينفذ) ═══
-   أوضاع Flow الحقيقية الموثقة: صور Nano Banana/Imagen — فيديو Veo 3.1 (مدد 4/6/8ث، أبعاد 16:9 و9:16 و1:1)
-   Frames to Video (رفع صورة كإطار أول) — Ingredients to Video (ثلاث صور مرجعية) — كاميرا بالكلمات.
-   صفر تخزين: الصورة المرفوعة تعاين على الجهاز حصراً، والنتائج في معرض جلسة الجهاز فقط. */
-const VBS_FLOW = "https://labs.google/fx/tools/flow";
-const VBS_GAL = [];
-function vbsCard() {
-  return `<div class="vbs-card">
-    <span class="vbs-mark"><svg width="14" height="14" viewBox="0 0 64 64" fill="none" aria-hidden="true"><defs><linearGradient id="vbsg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a5cff"/><stop offset="1" stop-color="#2ad4f6"/></linearGradient></defs><path d="M14 50V14l18 22V14h18v36h-9V28L23 50z" stroke="url(#vbsg)" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg> VITO BYTE STUDIO</span>
-    <div class="vbs-title">${esc(t("vbs_t"))}</div>
-    <div class="vbs-sub">${esc(t("vbs_s"))}</div>
-    <button class="btn primary wide vbs-btn" id="vbs-go">${esc(t("st_band_go"))}</button>
-  </div>`;
-}
-function vbsGalItem(kind, url) { return { kind, url, id: "g" + Math.random().toString(36).slice(2, 9) }; }
-function vbsCapture(txt) {
-  const t0 = String(txt || "").trim();
-  const m = t0.match(/https?:\/\/[^\s"'<>]+/);
-  if (!m) return null;
-  const url = m[0];
-  const kind = /\.(mp4|webm|mov)(\?|$)/i.test(url) || /(googleusercontent|storage\.googleapis)\.com\/.*(video|videoview)/i.test(url) ? "video"
-    : /\.(jpe?g|png|webp)(\?|$)/i.test(url) || /(googleusercontent|storage\.googleapis)\.com\//i.test(url) ? "image" : null;
-  if (!kind) return null;
-  const it = vbsGalItem(kind, url);
-  VBS_GAL.unshift(it);
-  if ($("#vbs-gal")) vbsRenderGal();
-  return it;
-}
-function vbsRenderGal() {
-  const g = $("#vbs-gal");
-  if (!g) return;
-  g.innerHTML = VBS_GAL.length ? VBS_GAL.map((it) => `<div class="st-gi">
-      ${it.kind === "video" ? `<video src="${esc(it.url)}" controls playsinline preload="metadata"></video>` : `<img src="${esc(it.url)}" alt="نتيجة الاستوديو" loading="lazy"/>`}
-      <div class="st-acts"><a class="chip" href="${esc(it.url)}" download target="_blank" rel="noopener">${esc(t("st_dl"))}</a><button type="button" class="chip" data-gdel="${esc(it.id)}">${esc(t("st_del"))}</button></div>
-    </div>`).join("") : `<p class="hint">${esc(t("st_gal_empty"))}</p>`;
-  $$("[data-gdel]", g).forEach((b) => (b.onclick = () => { const i = VBS_GAL.findIndex((x) => x.id === b.dataset.gdel); if (i > -1) { VBS_GAL.splice(i, 1); vbsRenderGal(); } }));
-}
-function vbsCompose(mode, o) {
-  const ar = S.lang === "ar";
-  const name = (o.name || "").trim() || (ar ? "المنتج" : "the product");
-  const priceTag = o.price ? (ar ? " (" + money(o.price) + ")" : " (" + money(o.price) + ")") : "";
-  const idea = (o.idea || "").trim();
-  const dur = o.dur || 8, asp = o.asp || "9:16";
-  const IMG_LIGHT = ar ? "إضاءة استوديو ناعمة مع حواف بنفسجية سماوية، عمق ميدان ضحل" : "soft studio lighting with violet-cyan edges, shallow depth of field";
-  const PAL = ar ? "الألوان: هوية بنفسجي-سماوي (#7A5CFF → #2AD4F6) بتدرج سينمائي متوازن" : "palette: violet-cyan brand identity (#7A5CFF → #2AD4F6), balanced cinematic grade";
-  if (mode === "t2i") return ar ?
-`صورة إعلانية احترافية بنسبة ${asp} للمنتج: ${name}${priceTag}.
-الفكرة: ${idea || "عرض المنتج بأسلوب تجاري لافت يوقف التمرير"}.
-المنتج هو البطل في وسط الكادر، خلفية نظيفة تبرز الخامة والتفاصيل.
-الإضاءة: ${IMG_LIGHT}.
-${PAL}.
-جودة عالية واقعية، بلا نصوص أو شعارات داخل الصورة.` :
-`A professional ${asp} advertising image of: ${name}${priceTag}.
-Idea: ${idea || "a scroll-stopping commercial product shot"}.
-The product is the hero, centered, clean background that highlights texture and detail.
-Lighting: ${IMG_LIGHT}.
-${PAL}.
-Photorealistic quality, no text or logos inside the image.`;
-  if (mode === "edit") return ar ?
-`عدّل الصورة المرفقة: احتفظ بالمنتج كما هو تماماً (شكله وألوانه وشعاره بلا أي تغيير)، ثم:
-${idea || "ضع المنتج في مشهد جديد أنيق مع تحسين الإضاءة"}.
-الإضاءة: ${IMG_LIGHT}.
-${PAL}.
-النتيجة واقعية بجودة إعلانات عالمية، وحافة المنتج نظيفة حادة.` :
-`Edit the attached image: keep the product exactly as-is (shape, colors and logo unchanged), then:
-${idea || "place the product in a new elegant scene with improved lighting"}.
-Lighting: ${IMG_LIGHT}.
-${PAL}.
-Photorealistic world-class ad quality with clean sharp product edges.`;
-  if (mode === "i2v") { const cam = o.cam || (ar ? "تقريب بطيء نحو المنتج" : "slow push-in toward the product"); return ar ?
-`حرّك الصورة المرفقة في مقطع ${dur} ثانية بنسبة ${asp} (صوت محيط فقط).
-حركة الكاميرا: ${cam}.
-الحركة في المشهد: ${idea || "المنتج يظل حاضراً بثبات مع لمسة حياة خفيفة حوله"}.
-الإضاءة: ${IMG_LIGHT}.
-${PAL}.
-الصوت: أجواء محيطة هادئة بلا كلام منطوق.` :
-`Animate the attached image into a ${dur}-second ${asp} clip (ambient audio only).
-Camera motion: ${cam}.
-Scene motion: ${idea || "the product stays steady with a subtle touch of life around it"}.
-Lighting: ${IMG_LIGHT}.
-${PAL}.
-Audio: quiet ambient, no spoken words.`; }
-  const STYLE = ar ? {
-    quick: ["دوران المنتج مع نص متحرك", "لقطة افتتاحية من عتمة أنيقة|دوران بطيء يبرز الخامة|لقطة ختامية قريبة بالسعر"],
-    lifestyle: ["المنتج في يوميات حقيقية يبيع إحساساً", "يد واثقة ترفع المنتج|تفاصيل قريبة أثناء الاستعمال|لقطة رضا مع السعر"],
-    sale: ["نداء بيع حاد بإيقاع سريع", "انكشاف بصري صادم|شارة التخفيض تطير للشاشة|عد تنازلي بالسعرين"],
-    lux: ["فخامة سينمائية بحركة انسيابية", "انزلاق بطيء على سطح المنتج|بريق ذهبي يعبر الحواف|ختام مهيباً بالاسم والسعر"]
-  } : {
-    quick: ["rotating product with animated text", "opening from elegant darkness|slow texture reveal|close-up ending with the price"],
-    lifestyle: ["the product in real daily life, selling a feeling", "confident hand picks it|close-up in use|satisfied shot with the price"],
-    sale: ["hard-selling beat with fast pace", "punchy visual reveal|discount badge flies on|countdown with both prices"],
-    lux: ["cinematic luxury with fluid motion", "slow glide over the surface|golden glints across edges|majestic name-and-price ending"]
-  };
-  const stl = STYLE[o.style] || STYLE.quick;
-  const shots = stl[1].split("|").map((x, i) => `${ar ? "لقطة" : "Shot"} ${i + 1}: ${x}`).join("\n");
-  const mood = ar ? (o.style === "lux" ? "الفخامة" : o.style === "sale" ? "حدة العرض" : "روح المنتج") : (o.style === "lux" ? "luxury" : o.style === "sale" ? "sale energy" : "the product mood");
-  return ar ?
-`فيديو Veo 3.1 مدته ${dur} ثانية بنسبة ${asp} للمنتج: ${name}${priceTag}.
-الفكرة: ${idea || stl[0]}.
-${shots}
-الكاميرا: عدسة 35mm، عمق ميدان ضحل، حركة انسيابية بطيئة.
-الإضاءة: ${IMG_LIGHT}.
-${PAL}.
-نص الشاشة: اسم المنتج${o.price ? " والسعر" : ""} بخط عربي عريض، ختام بشعار VITO BYTE STUDIO.
-الصوت: موسيقى تصويرية وأجواء تناسب ${mood} — بلا كلام منطوق.` :
-`A ${dur}-second ${asp} Veo 3.1 video for: ${name}${priceTag}.
-Idea: ${idea || stl[0]}.
-${shots}
-Camera: 35mm lens, shallow depth of field, slow fluid motion.
-Lighting: ${IMG_LIGHT}.
-${PAL}.
-On-screen text: product name${o.price ? " and price" : ""} in bold, closing with the VITO BYTE STUDIO wordmark.
-Audio: score and ambience matching ${mood} — no spoken words.`;
-}
-function vbsStudioBody() {
-  const modes = ["t2i", "edit", "t2v", "i2v"];
-  return `<div class="st-ws">
-    <div class="st-tabs">${modes.map((m, i) => `<button type="button" class="st-tab${i === 0 ? " on" : ""}" data-m="${m}">${esc(t("st_m_" + m))}</button>`).join("")}</div>
-    <div class="field" id="vbs-up-w" hidden><label>${esc(t("st_up"))}</label><input class="input" type="file" id="vbs-up" accept="image/*"/>
-      <img class="st-up-prev hidden" id="vbs-up-prev" alt="معاينة على جهازك فقط"/>
-      <p class="hint">${esc(t("st_up_note"))}</p></div>
-    <div class="field"><label>${esc(t("st_idea_t2i"))}</label><input class="input" id="vbs-idea" placeholder="${esc(t("st_idea_ph"))}"/></div>
-    <div class="field" id="vbs-cam-w" hidden><label>${esc(t("st_cam"))}</label><div class="chips" id="vbs-cams">${["hold", "push", "orbit", "slide", "top"].map((c, i) => `<button type="button" class="chip${i === 1 ? " on" : ""}" data-c="${c}">${esc(t("st_cam_" + c))}</button>`).join("")}</div></div>
-    <div class="field" id="vbs-style-w" hidden><label>${esc(t("vbs_style"))}</label><div class="chips" id="vbs-styles">${["quick", "lifestyle", "sale", "lux"].map((k, i) => `<button type="button" class="chip${i === 0 ? " on" : ""}" data-st="${k}">${esc(t("s_" + k))}</button>`).join("")}</div></div>
-    <div style="display:flex;gap:10px" id="vbs-dur-w" hidden>
-      <div class="field" style="flex:1"><label>${esc(t("vbs_dur"))}</label><div class="chips" id="vbs-durs">${[4, 6, 8].map((n, i) => `<button type="button" class="chip${i === 2 ? " on" : ""}" data-d="${n}">${n}s</button>`).join("")}</div></div>
-      <div class="field" style="flex:1"><label>${esc(t("vbs_aspect"))}</label><div class="chips" id="vbs-ars">${["9:16", "16:9", "1:1"].map((a, i) => `<button type="button" class="chip${i === 0 ? " on" : ""}" data-a="${a}" dir="ltr">${a}</button>`).join("")}</div></div>
-    </div>
-    <div class="field"><label>${esc(t("vbs_scene"))}</label><textarea class="input" id="vbs-prompt" rows="7" style="font-size:12.5px;line-height:1.9"></textarea>
-      <div style="display:flex;gap:8px;margin-top:6px">
-        <button class="btn ghost" id="vbs-recraft" type="button" style="flex:1">${esc(t("vbs_recraft"))}</button>
-        <button class="btn ghost" id="vbs-copy2" type="button" style="flex:1">${esc(t("vbs_copy"))}</button>
-      </div></div>
-    <div class="vbs-bar hidden" id="vbs-bar"><i></i></div>
-    <div class="vbs-msg" id="vbs-msg"></div>
-    <button class="btn primary wide" id="vbs-run">${esc(t("st_run"))}</button>
-    <video class="vbs-player hidden" id="vbs-play" playsinline controls></video>
-    <h3 class="st-h3">${esc(t("st_gal"))}</h3>
-    <div class="st-gal" id="vbs-gal"></div>
-  </div>`;
-}
-function vbsConnectUI() {
-  return `<div class="st-connect">
-    <button class="btn primary wide" id="vbs-link">${esc(t("vbs_link_btn"))}</button>
-    <p class="st-line">${esc(t("vbs_link_line"))}</p>
-    <div class="vbs-st"><span class="vbs-dot"></span><span>${esc(t("vbs_state_off2"))}</span></div>
-  </div>`;
-}
-function vbsWire(v, connected) {
-  const cur = { mode: "t2i", style: "quick", dur: 8, asp: "9:16", cam: "push", imgFile: null };
-  const prod = (window.VBS_CTX || {}).product || null;
-  const compose = () => { const el = $("#vbs-prompt", v); if (el) el.value = vbsCompose(cur.mode, { name: prod && prod.title, price: prod && prod.price, idea: $("#vbs-idea", v).value, style: cur.style, dur: cur.dur, asp: cur.asp, cam: cur.cam }); };
-  const show = (sel, on) => { const el = $(sel, v); if (el) el.hidden = !on; };
-  const chipPick = (wrap, attr, fn) => $$(wrap + " .chip", v).forEach((c) => c.onclick = () => { $$(wrap + " .chip", v).forEach((x) => x.classList.remove("on")); c.classList.add("on"); fn(c.dataset[attr]); compose(); });
-  const applyMode = (m) => {
-    cur.mode = m;
-    $$(".st-tab", v).forEach((x) => x.classList.toggle("on", x.dataset.m === m));
-    show("#vbs-up-w", m === "edit" || m === "i2v");
-    show("#vbs-cam-w", m === "i2v");
-    show("#vbs-style-w", m === "t2v");
-    show("#vbs-dur-w", m === "t2v" || m === "i2v");
-    compose();
-  };
-  const copyPrompt = async () => {
-    const txt = $("#vbs-prompt", v).value;
-    try { await navigator.clipboard.writeText(txt); toast(t("st_copied_toast")); }
-    catch { const ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); toast(t("st_copied_toast")); } catch {} ta.remove(); }
-    return txt;
-  };
-  if (!connected) {
-    /* مسار الربط: زر واحد → نافذة الدخول الرسمية → الجلسة تعود مشفرة → الاتصال يكتشف تلقائياً */
-    const link = $("#vbs-link", v);
-    if (!link) return;
-    link.onclick = async () => {
-      link.disabled = true;
-      try {
-        const r = await api("/api/studio/link", { method: "POST", body: {} });
-        $("#vbs-msg") || (v.querySelector(".st-connect").insertAdjacentHTML("beforeend", `<div class="vbs-msg" id="vbs-msg"></div>`));
-        const msg = $("#vbs-msg", v);
-        if (msg) msg.textContent = t("vbs_link_open");
-        window.open(r.url, "vbs_link", "width=480,height=700,noopener");
-        const t0 = Date.now();
-        const iv = setInterval(async () => {
-          if (Date.now() - t0 > 6 * 60000) { clearInterval(iv); if (link.isConnected) link.disabled = false; return; }
-          try {
-            const c = await api("/api/studio/conn");
-            if (c.connected) {
-              clearInterval(iv);
-              toast(t("vbs_linked"));
-              vibrate([10, 40, 10]);
-              go("#/studio");
-            }
-          } catch {}
-        }, 2000);
-      } catch (e) {
-        link.disabled = false;
-        toast(emsg(e), "err");
-      }
-    };
-    return;
-  }
-  /* مسار العمل: الأوضاع الأربعة + توليد تلقائي بلا نسخ ولا لصق */
-  $$(".st-tab", v).forEach((b) => (b.onclick = () => applyMode(b.dataset.m)));
-  chipPick("#vbs-styles", "st", (x) => (cur.style = x));
-  chipPick("#vbs-durs", "d", (x) => (cur.dur = Number(x)));
-  chipPick("#vbs-ars", "a", (x) => (cur.asp = x));
-  chipPick("#vbs-cams", "c", (x) => (cur.cam = x));
-  $("#vbs-idea", v).oninput = () => { clearTimeout(v._iv); v._iv = setTimeout(compose, 400); };
-  $("#vbs-up", v).onchange = (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (!f || !/^image\//.test(f.type)) return;
-    cur.imgFile = f;
-    const pr = $("#vbs-up-prev", v);
-    pr.src = URL.createObjectURL(f);
-    pr.classList.remove("hidden");
-  };
-  $("#vbs-recraft", v).onclick = compose;
-  $("#vbs-copy2", v).onclick = copyPrompt;
-  compose();
-  vbsRenderGal();
-  const un = $("#vbs-unlink", v);
-  if (un) un.onclick = async () => {
-    try { await api("/api/studio/unlink", { method: "POST", body: {} }); toast(t("vbs_unlinked")); go("#/studio"); } catch (e) { toast(emsg(e), "err"); }
-  };
-  const run = $("#vbs-run", v), bar = $("#vbs-bar", v), barI = bar && bar.querySelector("i"), msg = $("#vbs-msg", v);
-  if (!run) return;
-  run.onclick = async () => {
-    const promptTxt = $("#vbs-prompt", v).value.trim();
-    if (promptTxt.length < 8) { toast(t("st_need_idea"), "err"); return; }
-    if ((cur.mode === "edit" || cur.mode === "i2v") && !cur.imgFile) { toast(t("st_need_img"), "err"); return; }
-    run.disabled = true;
-    bar.classList.remove("hidden"); barI.style.width = "3%"; msg.textContent = t("st_q");
-    try {
-      let image_url = null;
-      if (cur.imgFile) { msg.textContent = t("st_uping"); image_url = await uploadImage(cur.imgFile); }
-      const g = await api("/api/studio/generate", { method: "POST", body: { mode: cur.mode, prompt: promptTxt, dur: cur.dur, asp: cur.asp, image_url } });
-      barI.style.width = "18%";
-      let result = null;
-      for (let i = 0; i < 240; i++) {
-        await new Promise((r) => setTimeout(r, 2000));
-        const j = await api("/api/studio/job/" + encodeURIComponent(g.job_id));
-        if (j.state === "running") { barI.style.width = "55%"; msg.textContent = t("st_running"); }
-        else if (j.state === "done") { result = { url: j.url }; break; }
-        else if (j.state === "failed") throw new Error(j.error || "relay_failed");
-      }
-      if (!result) throw new Error("timeout");
-      barI.style.width = "100%";
-      msg.textContent = t("st_done");
-      vibrate([10, 40, 10]);
-      const it = vbsCapture(result.url);
-      if (it && it.kind === "video") {
-        const pl = $("#vbs-play", v);
-        pl.src = result.url;
-        pl.classList.remove("hidden");
-        const pp = pl.play();
-        if (pp && pp.catch) pp.catch(() => {});
-      }
-      run.disabled = false;
-    } catch (e) {
-      bar.classList.add("hidden");
-      msg.textContent = String((e && e.message) || t("ai_desc_fail"));
-      run.disabled = false;
-    }
-  };
-  window.VBS = { compose: vbsCompose, capture: vbsCapture, gal: VBS_GAL, cur };
-}
-rr("/studio", async (v) => {
-  buildTabbar(true);
-  const logged = !!S.user;
-  let connected = false;
-  if (logged) { try { connected = (await api("/api/studio/conn")).connected; } catch {} }
-  v.innerHTML = `${topbar(t("vbs_t"))}
-    <div class="page" style="padding-top:6px">
-      <div class="st-hero">
-        <span class="vbs-mark"><svg width="15" height="15" viewBox="0 0 64 64" fill="none" aria-hidden="true"><defs><linearGradient id="vbsg3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a5cff"/><stop offset="1" stop-color="#2ad4f6"/></linearGradient></defs><path d="M14 50V14l18 22V14h18v36h-9V28L23 50z" stroke="url(#vbsg3)" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg> ${esc(t("st_hero_tag"))}</span>
-        <h1 class="st-h1">${esc(t("st_hero_t2"))} <b>${esc(t("st_hero_b2"))}</b></h1>
-        <p class="st-sub">${esc(t("st_one_line"))}</p>
-      </div>
-      ${!logged ? `<div class="st-connect"><p class="st-line">${esc(t("vbs_signin_need"))}</p><a class="btn primary wide" href="#/auth">${esc(t("login"))}</a></div>`
-        : !connected ? vbsConnectUI() + `<p class="hint" style="margin-top:10px">${esc(t("vbs_note"))}</p>`
-        : `<div class="st-conn-row"><span class="st-conn">${esc(t("vbs_conn_on"))}</span><button class="chip" id="vbs-unlink">${esc(t("vbs_unlink"))}</button></div>` + vbsStudioBody()}
-    </div>`;
-  vbsWire(v, logged && connected);
-});
-
 rr("/ads", async (v) => {
   buildTabbar(true);
   if (!S.user) { const m = await me(); if (!m) { location.hash = "#/auth"; return; } }
@@ -1370,8 +1022,7 @@ rr("/ads", async (v) => {
       <span class="price-now">${fmt.format(o.price)}</span>
       ${o.video_url ? `<a class="chip on" href="${esc(o.video_url)}" target="_blank" rel="noopener">${esc(t("watch_vid"))}</a>` : ""}
     </div>`).join("");
-  $("#ads-body").innerHTML = `${vbsCard()}
-    <div class="ad-hero">
+  $("#ads-body").innerHTML = `    <div class="ad-hero">
       <b style="font-size:16px;display:block">${esc(t("ads_hero_t"))}</b>
       <p style="font-size:12.5px;margin:4px 0 8px;opacity:.92;line-height:1.8">${esc(t("ads_hero_s"))}</p>
       <span class="disc-chip">${esc(t("your_disc"))}: ${Math.round((d.discount || 0) * 100)}%</span>
@@ -1391,8 +1042,6 @@ rr("/ads", async (v) => {
     <h3 style="margin:16px 0 4px;font-size:14px">${esc(t("my_vids"))}</h3>
     ${stOrders || `<p class="hint">${esc(t("no_vids"))}</p>`}`;
   $$("#ads-body [data-adstyle]").forEach((b) => (b.onclick = () => openAdsOrder(b.dataset.adstyle, Number(b.dataset.adprice))));
-  const gb = $("#vbs-go");
-  if (gb) gb.onclick = () => { location.hash = "#/studio"; };
 });
 
 let nkUser = "", nkExtra = 0;

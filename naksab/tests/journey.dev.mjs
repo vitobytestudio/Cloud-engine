@@ -51,18 +51,10 @@ for (const cmd of [
 ]) { try { execSync(cmd, { cwd: CWD, stdio: "pipe" }); } catch { /* ALTER متسامح */ } }
 
 // خادم الرحلة الذاتي
-const srv = spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--local", "--ip", "0.0.0.0", "--var", "ADMIN_SETUP_TOKEN:nk-drill-token", "--var", "VBS_RELAY_TOKEN:nk-relay-token"], { cwd: CWD, stdio: "pipe" });
+const srv = spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--local", "--ip", "0.0.0.0", "--var", "ADMIN_SETUP_TOKEN:nk-drill-token"], { cwd: CWD, stdio: "pipe" });
 let up = false;
 for (let i = 0; i < 120 && !up; i++) { await sleep(500); up = await fetch(`${BASE}/api/health`).then((r) => r.ok).catch(() => false); }
 if (!up) { console.error("✗ خادم الرحلة لم يقلع"); srv.kill("SIGKILL"); process.exit(2); }
-
-/* أساس الجلسة السحابية: نقطة الرابط الديناميكي — توكن العقدة حصراً والقيمة تعود مؤكدة */
-const orgBad = await fetch(`${BASE}/api/studio/relay/origin`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ origin: "http://127.0.0.1:9901" }) });
-ok("نقطة رابط العقدة الديناميكي بلا توكن → 404 صامت", orgBad.status === 404, String(orgBad.status));
-const orgOk = await fetch(`${BASE}/api/studio/relay/origin`, { method: "POST", headers: { "x-relay-token": "nk-relay-token", "content-type": "application/json" }, body: JSON.stringify({ origin: "https://vbs-relay-demo.trycloudflare.com" }) }).then((r) => r.json()).catch(() => null);
-ok("عقدة الأتمتة تحدّث رابطها الحي في KV المنصة والقيمة تعود مؤكدة", !!(orgOk && orgOk.ok && orgOk.origin === "https://vbs-relay-demo.trycloudflare.com"), JSON.stringify(orgOk || {}).slice(0, 60));
-const orgInv = await fetch(`${BASE}/api/studio/relay/origin`, { method: "POST", headers: { "x-relay-token": "nk-relay-token", "content-type": "application/json" }, body: JSON.stringify({ origin: "ftp://evil" }) });
-ok("أصل شاذ يُرفض صراحة", orgInv.status === 400, String(orgInv.status));
 
 const STAMP = Date.now().toString(36);
 const waitUntil = async (fn, ms = 6000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { if (await fn()) return true; } catch {} await sleep(250); } return false; }; /* await: تدعم الشروط async */
@@ -197,19 +189,6 @@ try {
   ok("تأكيد الزبون أكمل المشروع (الحالة completed)", ps2?.project?.status === "completed", `st=${JSON.stringify(ps2?.project?.status)} fc=${JSON.stringify(ps2?.project?.freelancer_confirmed)} cc=${JSON.stringify(ps2?.project?.client_confirmed)}`);
   const doneShown = await waitUntil(() => C.d.body.textContent.includes("اكتمل") || C.d.body.textContent.toLowerCase().includes("completed"), 6000);
   ok("الغرفة تعرض شارة الاكتمال", doneShown);
-
-  // ═══ استوديو VITO BYTE — أربعة أوضاع وصفر إضافات والشريط ═══
-  await nav(C, "#/studio");
-  await sleep(700);
-  ok("صفحة الاستوديو الرسمية بأربعة أوضاع وخطواتها", C.d.querySelectorAll(".st-tab").length === 4 && C.d.querySelectorAll(".st-steps .stp").length === 3, "tabs=" + C.d.querySelectorAll(".st-tab").length);
-  ok("صفر ذكر للإضافات في الاستوديو", !C.d.body.textContent.includes("chrome://extensions") && !C.d.body.textContent.includes("وضع المطوّر"));
-  const t2vP = (C.w.VBS || {}).compose ? C.w.VBS.compose("t2v", { name: "هوية بصرية", price: 15000, idea: "", style: "lux", dur: 8, asp: "16:9" }) : "";
-  ok("المركّب يصوغ برومبت Veo 3.1 بالهوية", t2vP.includes("Veo 3.1") && t2vP.includes("VITO BYTE STUDIO"), t2vP.slice(0, 60));
-  const capV = (C.w.VBS || {}).capture ? C.w.VBS.capture("https://storage.googleapis.com/x/y.mp4") : null;
-  ok("التقاط النتيجة يبني المعرض محلياً", capV && capV.kind === "video" && !!C.d.querySelector("#vbs-gal .st-gi video"), "gal=" + ((C.w.VBS.gal || []).length));
-  await nav(C, "#/");
-  await sleep(600);
-  ok("شريط الاستوديو على الواجهة الرسمية بجانب هيرو السوق", !!C.d.querySelector(".st-band") && (C.d.body.textContent.includes("استوديو الصور والفيديو") || C.d.body.textContent.includes("AI image & video studio")));
 
   // ═══════════ الحكم الأخير: صفر أخطاء في كل الجلسات ═══════════
   // ═══════════ الحكم الأخير: صفر أخطاء في كل الجلسات ═══════════
