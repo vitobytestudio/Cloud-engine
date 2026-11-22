@@ -83,7 +83,7 @@ const T = {
     ready: "جاهزية النشر", pro_tab: "المحترفون", pro_hero: "محترفو ناكساب في خدمة متجرك",
     pro_sub: "كتالوج موثّق من ناكساب: هويات ومواقع ومونتاج — الطلب والدفع عبر محفظة ناكساب المؤتمتة.",
     pro_open: "اطلب من ناكساب", pro_empty: "لا خدمات منشورة بعد — كل جديد من موثقي ناكساب يظهر هنا",
-    nk_field: "اسمك في ناكساب (لخصم العضوية)", nk_check: "تحقق", nk_ok: "خصم العضوية مطبق", nk_no: "لا عضوية نشطة بهذا الاسم", apply_org: "طبّق الاقتراحات", err_generic: "حدث خطأ غير متوقع — حاول مجدداً", err_auth_required: "جلستك منتهية — سجّل دخولك من جديد", err_banned: "الحساب محظور — تواصل مع الاستوديو", err_csrf: "انتهت صلاحية الصفحة — حدّثها وحاول مجدداً", err_exists: "البريد أو رابط المتجر مستعمل مسبقاً", err_gone: "هذا العنصر لم يعد متوفراً", err_invalid: "المعلومات غير صحيحة — تحقق من الحقول", err_invalid_credentials: "البريد أو كلمة السر غير صحيحة", err_invalid_email: "البريد الإلكتروني غير صحيح", err_invalid_name: "الاسم غير صحيح — 3 أحرف على الأقل", err_invalid_slug: "رابط المتجر: أحرف إنجليزية صغيرة وأرقام و- فقط", err_invalid_title: "اسم المنتج: 3 أحرف على الأقل", err_invalid_price: "السعر غير صحيح — رقم من 1 إلى 99,000,000", err_invalid_compare: "«السعر قبل التخفيض» يجب أن يكون أعلى من السعر الحالي — أو اتركه فارغاً", err_invalid_image: "صورة المنتج غير صالحة — ارفع صورة من هاتفك أو ضع رابط https", err_invalid_category: "اختر صنفاً من القائمة", err_invalid_stock: "الكمية غير صحيحة — رقم أو اتركها فارغة", err_invalid_color: "اللون غير مدعوم", err_invalid_logo: "الشعار غير صالح — رابط https أو صورة مرفوعة", err_invalid_banner: "الغلاف غير صالح — رابط https أو صورة مرفوعة", err_invalid_phone: "رقم الهاتف غير صحيح — مثال: 0555123456", err_invalid_wilaya: "اختر الولاية", err_invalid_commune: "اختر البلدية", err_invalid_address: "العنوان غير صحيح — اكتبه بالتفصيل", err_invalid_label: "بيان المصروف غير صحيح", err_invalid_amount: "المبلغ غير صحيح", err_invalid_message: "الرسالة غير صحيحة", err_invalid_type: "نوع غير مدعوم", err_invalid_style: "اختر نمط الفيديو", err_invalid_url: "الرابط غير صالح — يجب أن يبدأ بـ https", err_invalid_plan: "الباقة غير معروفة", err_invalid_status: "حالة غير معروفة", err_invalid_product: "منتج غير صالح", err_invalid_setup: "بيانات الإعداد غير صالحة", err_not_found: "غير موجود", err_out_of_stock: "الكمية نفدت", err_product_unavailable: "المنتج غير متاح حالياً", err_plan_limit: "وصلت حد باقتك — أضف رصيداً أو رقِّ باقتك", err_too_large: "الملف كبير جداً — الحد 550KB", err_too_many: "طلبات كثيرة — انتظر قليلاً ثم حاول", err_too_small: "القيمة أصغر من الحد المسموح", err_quota_exhausted: "وصلت حد باقتك — أضف رصيداً أو رقِّ باقتك", err_agent_disabled: "الوكيل ينتظر مفاتيح المالك", err_fleet_down: "الوكيل غير متاح الآن — حاول لاحقاً", err_server: "خطأ في الخادم — حاول مجدداً", 
+    nk_field: "اسمك في ناكساب (لخصم العضوية)", nk_check: "تحقق", nk_ok: "خصم العضوية مطبق", nk_no: "لا عضوية نشطة بهذا الاسم", apply_org: "طبّق الاقتراحات", err_generic: "حدث خطأ غير متوقع — حاول مجدداً", err_auth_required: "جلستك منتهية — سجّل دخولك من جديد", err_banned: "الحساب محظور — تواصل مع الاستوديو", err_csrf: "انتهت صلاحية الصفحة — حدّثها وحاول مجدداً", err_exists: "البريد أو رابط المتجر مستعمل مسبقاً", err_gone: "هذا العنصر لم يعد متوفراً", err_invalid: "المعلومات غير صحيحة — تحقق من الحقول", err_invalid_credentials: "البريد أو كلمة السر غير صحيحة", err_invalid_email: "البريد الإلكتروني غير صحيح", err_invalid_name: "الاسم غير صحيح — 3 أحرف على الأقل", err_invalid_slug: "رابط المتجر: أحرف إنجليزية صغيرة وأرقام و- فقط", err_invalid_title: "اسم المنتج: 3 أحرف على الأقل", err_invalid_price: "السعر غير صحيح — رقم من 1 إلى 99,000,000", err_invalid_compare: "«السعر قبل التخفيض» يجب أن يكون أعلى من السعر الحالي — أو اتركه فارغاً", err_invalid_image: "صورة المنتج غير صالحة — ارفع صورة من هاتفك أو ضع رابط https", err_invalid_category: "اختر صنفاً من القائمة", err_invalid_stock: "الكمية غير صحيحة — رقم أو اتركها فارغة", err_invalid_color: "اللون غير مدعوم", err_invalid_logo: "الشعار غير صالح — رابط https أو صورة مرفوعة", err_invalid_banner: "الغلاف غير صالح — رابط https أو صورة مرفوعة", err_invalid_phone: "رقم الهاتف غير صحيح — مثال: 0555123456", err_invalid_wilaya: "اختر الولاية", err_invalid_commune: "اختر البلدية", err_invalid_address: "العنوان غير صحيح — اكتبه بالتفصيل", err_invalid_label: "بيان المصروف غير صحيح", err_invalid_amount: "المبلغ غير صحيح", err_invalid_message: "الرسالة غير صحيحة", err_invalid_type: "نوع غير مدعوم", err_invalid_style: "اختر نمط الفيديو", err_invalid_url: "الرابط غير صالح — يجب أن يبدأ بـ https", err_invalid_plan: "الباقة غير معروفة", err_invalid_status: "حالة غير معروفة", err_invalid_product: "منتج غير صالح", err_invalid_setup: "بيانات الإعداد غير صالحة", err_not_found: "غير موجود", err_out_of_stock: "الكمية نفدت", err_product_unavailable: "المنتج غير متاح حالياً", err_plan_limit: "وصلت حد باقتك — أضف رصيداً أو رقِّ باقتك", err_too_large: "الملف كبير جداً — الحد 550KB", err_too_many: "طلبات كثيرة — انتظر قليلاً ثم حاول", err_too_many_reg: "محاولات إنشاء الحساب انتهت لهذا اليوم — عد غداً أو راسل واتساب الاستوديو", err_too_small: "القيمة أصغر من الحد المسموح", err_quota_exhausted: "وصلت حد باقتك — أضف رصيداً أو رقِّ باقتك", err_agent_disabled: "الوكيل ينتظر مفاتيح المالك", err_fleet_down: "الوكيل غير متاح الآن — حاول لاحقاً", err_server: "خطأ في الخادم — حاول مجدداً", 
   },
   en: {
     tagline: "Merchant Market", home: "Home", explore: "Explore", mystore: "My Store", account: "Account",
@@ -165,7 +165,7 @@ const T = {
     ready: "Publish readiness", pro_tab: "Pros", pro_hero: "NAKSAB pros for your store",
     pro_sub: "Verified catalog from NAKSAB: branding, websites, video editing — order & pay via the automated NAKSAB wallet.",
     pro_open: "Order on NAKSAB", pro_empty: "No services yet — everything new from verified NAKSAB pros lands here",
-    nk_field: "Your NAKSAB username (member discount)", nk_check: "Check", nk_ok: "Member discount applied", nk_no: "No active membership for this name", apply_org: "Apply suggestions", err_generic: "Unexpected error — try again", err_auth_required: "Session expired — sign in again", err_banned: "Account suspended — contact the studio", err_csrf: "Page expired — refresh and try again", err_exists: "Email or store link already used", err_gone: "This item is no longer available", err_invalid: "Invalid details — check the fields", err_invalid_credentials: "Wrong email or password", err_invalid_email: "Invalid email address", err_invalid_name: "Invalid name — at least 3 characters", err_invalid_slug: "Store link: lowercase letters, numbers and - only", err_invalid_title: "Product name: at least 3 characters", err_invalid_price: "Invalid price — number from 1 to 99,000,000", err_invalid_compare: "Compare-at price must be higher than the current price — or leave it empty", err_invalid_image: "Invalid product image — upload from your phone or use an https link", err_invalid_category: "Pick a category from the list", err_invalid_stock: "Invalid quantity — a number, or leave empty", err_invalid_color: "Unsupported color", err_invalid_logo: "Invalid logo — https link or uploaded image", err_invalid_banner: "Invalid banner — https link or uploaded image", err_invalid_phone: "Invalid phone — e.g. 0555123456", err_invalid_wilaya: "Pick a wilaya", err_invalid_commune: "Pick a commune", err_invalid_address: "Invalid address — write it in detail", err_invalid_label: "Invalid expense label", err_invalid_amount: "Invalid amount", err_invalid_message: "Invalid message", err_invalid_type: "Unsupported type", err_invalid_style: "Pick a video style", err_invalid_url: "Invalid link — must start with https", err_invalid_plan: "Unknown plan", err_invalid_status: "Unknown status", err_invalid_product: "Invalid product", err_invalid_setup: "Invalid setup data", err_not_found: "Not found", err_out_of_stock: "Out of stock", err_product_unavailable: "Product unavailable right now", err_plan_limit: "Plan limit reached — add credits or upgrade", err_too_large: "File too large — limit 550KB", err_too_many: "Too many requests — wait a moment and try again", err_too_small: "Value below the allowed minimum", err_quota_exhausted: "Plan limit reached — add credits or upgrade", err_agent_disabled: "Agent awaits owner keys", err_fleet_down: "Agent unavailable — try later", err_server: "Server error — try again", 
+    nk_field: "Your NAKSAB username (member discount)", nk_check: "Check", nk_ok: "Member discount applied", nk_no: "No active membership for this name", apply_org: "Apply suggestions", err_generic: "Unexpected error — try again", err_auth_required: "Session expired — sign in again", err_banned: "Account suspended — contact the studio", err_csrf: "Page expired — refresh and try again", err_exists: "Email or store link already used", err_gone: "This item is no longer available", err_invalid: "Invalid details — check the fields", err_invalid_credentials: "Wrong email or password", err_invalid_email: "Invalid email address", err_invalid_name: "Invalid name — at least 3 characters", err_invalid_slug: "Store link: lowercase letters, numbers and - only", err_invalid_title: "Product name: at least 3 characters", err_invalid_price: "Invalid price — number from 1 to 99,000,000", err_invalid_compare: "Compare-at price must be higher than the current price — or leave it empty", err_invalid_image: "Invalid product image — upload from your phone or use an https link", err_invalid_category: "Pick a category from the list", err_invalid_stock: "Invalid quantity — a number, or leave empty", err_invalid_color: "Unsupported color", err_invalid_logo: "Invalid logo — https link or uploaded image", err_invalid_banner: "Invalid banner — https link or uploaded image", err_invalid_phone: "Invalid phone — e.g. 0555123456", err_invalid_wilaya: "Pick a wilaya", err_invalid_commune: "Pick a commune", err_invalid_address: "Invalid address — write it in detail", err_invalid_label: "Invalid expense label", err_invalid_amount: "Invalid amount", err_invalid_message: "Invalid message", err_invalid_type: "Unsupported type", err_invalid_style: "Pick a video style", err_invalid_url: "Invalid link — must start with https", err_invalid_plan: "Unknown plan", err_invalid_status: "Unknown status", err_invalid_product: "Invalid product", err_invalid_setup: "Invalid setup data", err_not_found: "Not found", err_out_of_stock: "Out of stock", err_product_unavailable: "Product unavailable right now", err_plan_limit: "Plan limit reached — add credits or upgrade", err_too_large: "File too large — limit 550KB", err_too_many: "Too many requests — wait a moment and try again", err_too_many_reg: "Daily sign-up attempts used up — come back tomorrow or message the studio on WhatsApp", err_too_small: "Value below the allowed minimum", err_quota_exhausted: "Plan limit reached — add credits or upgrade", err_agent_disabled: "Agent awaits owner keys", err_fleet_down: "Agent unavailable — try later", err_server: "Server error — try again", 
   },
 };
 
@@ -325,7 +325,21 @@ function sheet(html, { onOpen } = {}) {
 /* صورة فارغة = مقبض بهوية NEXUS بدل img مكسور — البطاقات بلا صورة تظهر أنيقة وكاملة */
 const phEmpty = `<div class="ph-empty"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="M3 15.5l4.6-4.6a1.8 1.8 0 0 1 2.5 0l4.4 4.4"/><circle cx="15.5" cy="9" r="1.6"/></svg><i class="meta">NEXUS</i></div>`;
 const imgTag = (src, cls = "", alt = "") =>
-  src ? `<img ${cls} src="${esc(src)}" alt="${esc(alt)}" loading="lazy" onload="this.classList.add('ld')" onerror="this.src='/icon.png'">` : phEmpty;
+  src ? `<img ${cls} src="${esc(src)}" alt="${esc(alt)}" loading="lazy" data-fallback="/icon.png">` : phEmpty;
+
+/* تفويض الأحداث العالمي — CSP يمنع المعالجات المضمنة فأزلناها كلها وربطنا بالمستند مرة واحدة:
+   الشعار يرجع للرئيسية، أزرار الإضافة تفتح المحرر، الصور تفقد الفلتر وتسقط على الأيقونة عند الكسر. */
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  if (t.closest("[data-home]")) { go("#/"); return; }
+  if (t.closest('[data-act="pe"]')) productEditor();
+});
+document.addEventListener("error", (e) => {
+  const t = e.target;
+  if (t && t.tagName === "IMG" && t.dataset.fallback && !t.dataset.fbDone) { t.dataset.fbDone = "1"; t.src = t.dataset.fallback; }
+}, true);
+document.addEventListener("load", (e) => { const t = e.target; if (t && t.tagName === "IMG") t.classList.add("ld"); }, true);
 
 /* ───────── الراوتر ───────── */
 const routes = [];
@@ -397,7 +411,7 @@ function updateTabbar(section) {
 /* ───────── القاعدة المشتركة ───────── */
 function topbar(title, right = "") {
   return `<header class="top">
-    <span class="brand" onclick="go('#/')">NEXUS</span>
+    <span class="brand" data-home>NEXUS</span>
     <span class="sp"></span>${title ? `<span class="title">${esc(title)}</span><span class="sp"></span>` : ""}${right}
   </header>`;
 }
@@ -926,13 +940,15 @@ rr("/auth", async (v) => {
           S.csrf = r.csrf; sessionStorage.setItem("nx_csrf", r.csrf);
           toast(t("logged_in")); vibrate([10, 30, 10]);
           await me(); location.hash = "#/dash";
-        } catch (ex) { aerr(ex.error === "exists" ? t("exists") : emsg(ex)); busy($("#r-go", form), false); }
+        } catch (ex) { aerr(ex.error === "exists" ? t("exists") : ex.error === "too_many" ? t("err_too_many_reg") : emsg(ex)); busy($("#r-go", form), false); }
       };
     }
   };
   const aerr = (m) => { $("#a-err", box).innerHTML = `<span class="err-text">${esc(m)}</span>`; vibrate([8, 30, 8]); };
   const busy = (b, on) => { b.disabled = on; if (on) b.style.opacity = ".6"; };
   draw();
+  /* أول حرف يعدّله المستخدم يمسح الخطأ العالق — رسالة قديمة لا تبقى تحت نموذج صحيح */
+  box.addEventListener("input", () => { const el = box.querySelector("#a-err"); if (el && el.innerHTML) el.innerHTML = ""; });
   /* تفويض نقر واحد على الحاوية: التبديل يعمل للأبد مهما أعيد رسم النموذج */
   box.onclick = (e) => {
     const b = e.target.closest("[data-m]");
@@ -1193,10 +1209,10 @@ rr("/dash/products", async (v) => {
   $("#dash-body").innerHTML = list.length
     ? `<div class="grid">${list.map((p, i) => dashCard(p, i)).join("")}</div>`
     : `<div class="empty"><div class="orb"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="url(#xg)" stroke-width="1.6"><defs><linearGradient id="xg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a5cff"/><stop offset="1" stop-color="#2ad4f6"/></linearGradient></defs><path d="M3 9 5 3h14l2 6M3 9v11a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V9M3 9h18"/></svg></div><h3>${esc(t("no_products"))}</h3><p>${esc(t("no_products_sub"))}</p>
-      <button class="btn primary" style="margin-top:18px" onclick="productEditor()">${esc(t("add_product"))}</button></div>`;
+      <button class="btn primary" style="margin-top:18px" data-act="pe">${esc(t("add_product"))}</button></div>`;
   $$("[data-edit]", v).forEach((b) => (b.onclick = () => productEditor(list.find((x) => x.id === b.dataset.edit))));
   if (list.length) {
-    v.insertAdjacentHTML("beforeend", `<div style="padding:6px 16px 20px"><button class="btn wide ghost" onclick="productEditor()">+ ${esc(t("add_product"))}</button></div>`);
+    v.insertAdjacentHTML("beforeend", `<div style="padding:6px 16px 20px"><button class="btn wide ghost" data-act="pe">+ ${esc(t("add_product"))}</button></div>`);
   }
 });
 

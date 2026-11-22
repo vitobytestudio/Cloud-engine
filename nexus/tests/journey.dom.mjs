@@ -58,7 +58,8 @@ const setVFire = (sel, v) => { setV(sel, v); $(sel).dispatchEvent(new w.Event("i
 const click = (sel) => { const el = $(sel); if (!el) throw new Error("missing " + sel); el.click(); };
 const bodyTxt = () => d.body.textContent.replace(/\s+/g, " ");
 const slug2 = () => { try { const u = JSON.parse(w.sessionStorage.getItem("nx_user") || "null"); if (u?.slug) return u.slug; } catch {} return d.body.querySelector('a[href^="#/s/"]')?.getAttribute("href")?.slice(4) || ""; };
-const wireInline = () => d.querySelectorAll('button[onclick="productEditor()"]').forEach(b => { b.onclick = () => w.productEditor(); });
+/* الربط الحقيقي بالتفويض يعمل الآن حتى في jsdom — لا إعادة ربط يدوية بعد إزالة المعالجات المضمنة (CSP) */
+const wireInline = () => {};
 const noRawKeys = () => !/(invalid_|auth_required|too_many|too_large|quota_exhausted|plan_limit|fleet_down)/.test(bodyTxt());
 
 /* 0) الإقلاع والتخطي */
@@ -84,7 +85,7 @@ ok("متجري: نظرة عامة مرسومة برحلة واحدة", bodyTxt()
 await nav("#/dash/products");
 await sleep(400);
 wireInline();
-const addBtn = d.querySelector('button[onclick="productEditor()"]');
+const addBtn = d.querySelector('[data-act="pe"]');
 ok("زر إضافة منتج موجود", !!addBtn);
 addBtn.click(); await sleep(350);
 setV("#e-title", "قميص صيفي بريميوم");
@@ -115,7 +116,7 @@ ok("التعديل حُفظ", bodyTxt().includes("بريميوم V2"));
 /* 4.5) منتج بلا صورة ووصف برموز مخربة — البطاقة أنيقة والوصف حي وكامل */
 await nav("#/dash/products"); await sleep(400);
 wireInline();
-(d.querySelector('button[onclick="productEditor()"]') || d.body).click();
+(d.querySelector('[data-act="pe"]') || d.body).click();
 await sleep(350);
 setV("#e-title", "عطر فاخر من ثواني");
 setVFire("#e-price", "4900");
