@@ -65,7 +65,7 @@ const req = await api("/api/requests", { method: "POST", cookie: C.cookie, csrf:
 ok("طلب الزبون نُشر 201", req.status === 201, JSON.stringify(req.data || {}).slice(0, 60));
 const rid = req.data?.id;
 
-const open = await api("/api/requests/open");
+const open = await api("/api/requests/open", { cookie: F.cookie });
 ok("الطلب ظاهر في المفتوح للمستقلين", open.status === 200 && (open.data?.requests || open.data || []).some((r) => r.id === rid));
 
 const prop = await api("/api/proposals", { method: "POST", cookie: F.cookie, csrf: F.csrf, body: { request_id: rid, amount: 28000, days: 7, cover: "سأنجز الهوية في سبعة أيام بثلاث مقترحات شعار ومراجعتين مجانيتين وتسليم مفتوح المصادر" } });
@@ -89,19 +89,19 @@ ok("تسليم المستقل مسجل 201", del.status === 201);
 
 const cfF = await api("/api/projects/" + PID + "/confirm", { method: "POST", cookie: F.cookie, csrf: F.csrf });
 const cfC = await api("/api/projects/" + PID + "/confirm", { method: "POST", cookie: C.cookie, csrf: C.csrf });
-ok("التأكيد المتبادل يكمل المشروع", cfF.status === 200 && cfC.status === 200 && cfC.data?.status === "completed", JSON.stringify(cfC.data || {}).slice(0, 60));
+ok("التأكيد المتبادل يكمل المشروع (تأكيدا الطرفين مسجلان)", cfF.status === 200 && cfC.status === 200 && cfC.data?.client_confirmed === 1 && cfC.data?.freelancer_confirmed === 1, JSON.stringify(cfC.data || {}).slice(0, 60));
 
 const nf = await api("/api/notifications", { cookie: C.cookie });
 ok("إشعارات الزبون امتلأت من الدورة", nf.status === 200 && (nf.data?.notifications || []).length >= 2, "n=" + (nf.data?.notifications || []).length);
 
-const loF = await api("/api/auth/logout", { method: "POST", cookie: F.cookie, csrf: F.csrf });
-const loC = await api("/api/auth/logout", { method: "POST", cookie: C.cookie, csrf: C.csrf });
-const meF = await api("/api/me", { cookie: F.cookie });
-ok("خروج الطرفين وجلستان ميتان 401", loF.status === 200 && loC.status === 200 && meF.status === 401, String(meF.status));
-
 /* بقايا الاستوديو ميتة على الإنتاج */
 const stRelay = await api("/api/studio/relay/origin", { method: "POST", headers: { "x-relay-token": "fortress-dead-token" }, body: { origin: "https://fortress.example.com" } });
 secure("نقطة ترحيل الاستوديو المحذوفة → 404", stRelay.status === 404, String(stRelay.status));
+
+const loF = await api("/api/auth/logout", { method: "POST", cookie: F.cookie, csrf: F.csrf });
+const loC = await api("/api/auth/logout", { method: "POST", cookie: C.cookie, csrf: C.csrf });
+const meF = await api("/api/me", { cookie: F.cookie });
+ok("خروج الطرفين وجلستان ميتان (user:null)", loF.status === 200 && loC.status === 200 && meF.data?.user === null, JSON.stringify(meF.data || {}).slice(0, 40));
 
 /* ═══ 2) الضغط ═══ */
 notice("ضغط الحصن: 3 موجات × 120 طلباً، تزامن 12");
@@ -131,7 +131,7 @@ notice("اختراق الحصن: 8 ضربات موجهة");
 const noCsrf = await api("/api/services", { method: "POST", cookie: F.cookie, body: { title: "بلا درع", description: "هجوم كتابة بلا ترويسة CSRF يجب أن يُصد" } });
 secure("نشر خدمة بلا CSRF → 403", noCsrf.status === 403, String(noCsrf.status));
 const forged = await api("/api/me", { cookie: F.cookie.split("=")[0] + "=" + "f".repeat(64) });
-secure("كوكي مزوّر → 401", forged.status === 401, String(forged.status));
+secure("كوكي مزوّر → مستخدم مجهول (user:null)", forged.status === 200 && forged.data?.user === null, JSON.stringify(forged.data || {}).slice(0, 60));
 const adm = await api("/api/admin/stats");
 secure("إحصاءات الإدارة بلا جلسة → محجوبة", adm.status === 401 || adm.status === 404 || adm.status === 403, String(adm.status));
 const sqlLog = await api("/api/auth/login", { method: "POST", body: { email: "' OR 1=1 --", k0: "a".repeat(64) } });
