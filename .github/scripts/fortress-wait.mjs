@@ -35,7 +35,7 @@ console.log("::notice::في انتظار دورات النشر: " + [...pending.
 while (pending.size && Date.now() < DEADLINE) {
   for (const [w, r] of [...pending]) {
     try {
-      const [run] = JSON.parse(gh(["run", "view", String(r.databaseId), "--repo", REPO, "--json", "status,conclusion"]));
+      const run = JSON.parse(gh(["run", "view", String(r.databaseId), "--repo", REPO, "--json", "status,conclusion"])); /* run view يعيد كائناً لا مصفوفة */
       if (run.status === "completed") {
         if (run.conclusion !== "success") {
           console.log("::error::دورة النشر " + w + " انتهت بـ" + run.conclusion + " — الحصن لا يضرب منصة غير منشورة");
