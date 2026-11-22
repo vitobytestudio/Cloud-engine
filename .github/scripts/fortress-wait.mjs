@@ -12,7 +12,7 @@ const WANT = [
 const DEADLINE = Date.now() + 35 * 60_000;
 
 const gh = (args) =>
-  execFileSync("gh", args, { encoding: "utf8", env: { ...process.env, GH_TOKEN: process.env.GH_TOKEN || process.env.GITHUB_TOKEN } });
+  execFileSync("gh", args, { encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GH_TOKEN: process.env.GH_TOKEN || process.env.GITHUB_TOKEN } });
 
 let pending = new Map(); // name -> runId
 for (const w of WANT) {
