@@ -23,12 +23,13 @@ jobs:
         with:
           node-version: 22
 
+      - name: تثبيت عدة المنصتين (esbuild للبوابة + wrangler للأرشفة — التثبيت قبل أي بوابة)
+        run: |
+          npm install --no-audit --no-fund --prefix nexus
+          npm install --no-audit --no-fund --prefix naksab
+
       - name: بوابة المحرك قبل أي لمسة
         run: node vdb/tests/engine.dev.mjs
-
-      - name: تثبيت عدة الأقراص الحارة
-        working-directory: nexus
-        run: npm install --no-audit --no-fund
 
       - name: أرشفة أجيال نكسوس وفحص سلامة الأرشيف
         env:
