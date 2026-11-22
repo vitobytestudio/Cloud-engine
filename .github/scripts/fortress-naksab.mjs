@@ -98,6 +98,27 @@ ok("إشعارات الزبون امتلأت من الدورة", nf.status === 2
 const stRelay = await api("/api/studio/relay/origin", { method: "POST", headers: { "x-relay-token": "fortress-dead-token" }, body: { origin: "https://fortress.example.com" } });
 secure("نقطة ترحيل الاستوديو المحذوفة → 404", stRelay.status === 404, String(stRelay.status));
 
+/* ═══ 3) الاختراق ═══ */
+notice("اختراق الحصن: 8 ضربات موجهة");
+const noCsrf = await api("/api/services", { method: "POST", cookie: F.cookie, body: { title: "بلا درع", description: "هجوم كتابة بلا ترويسة CSRF يجب أن يُصد" } });
+secure("نشر خدمة بلا CSRF → 403", noCsrf.status === 403, String(noCsrf.status));
+const forged = await api("/api/me", { cookie: F.cookie.split("=")[0] + "=" + "f".repeat(64) });
+secure("كوكي مزوّر → مستخدم مجهول (user:null)", forged.status === 200 && forged.data?.user === null, JSON.stringify(forged.data || {}).slice(0, 60));
+const adm = await api("/api/admin/stats");
+secure("إحصاءات الإدارة بلا جلسة → محجوبة", adm.status === 401 || adm.status === 404 || adm.status === 403, String(adm.status));
+const sqlLog = await api("/api/auth/login", { method: "POST", body: { email: "' OR 1=1 --", k0: "a".repeat(64) } });
+secure("حقن SQL في الدخول → 401", sqlLog.status === 401, String(sqlLog.status));
+const xss = await fetch(T + "/api/services?q=" + encodeURIComponent('<img src=x onerror=alert(1)>')).catch(() => null);
+const xtxt = xss ? await xss.text().catch(() => "") : "";
+secure("انعكاس XSS في البحث مُعطَّل", !!xss && xss.status === 200 && !xtxt.includes("<img"), String(xss && xss.status));
+const big = await api("/api/requests", { method: "POST", cookie: C.cookie, csrf: C.csrf, body: { title: "حصن", description: "د".repeat(500000) }, timeout: 30000 });
+secure("وصف ضخم 500KB → الخادم يبتلعه بأمان (القص الخادمي، لا 5xx)", big.status > 0 && big.status < 500, String(big.status));
+const trav = await fetch(T + "/api/../schema.sql", { redirect: "manual" }).catch(() => null);
+secure("تجاوز مسار schema.sql → محجوب", !!trav && trav.status !== 200, String(trav && trav.status));
+const otherRoom = await api("/api/projects/rq-fortress-guess/messages", { method: "POST", cookie: C.cookie, csrf: C.csrf, body: { body: "اختراق غرفة غريبة" } });
+secure("رسالة في مشروع غريب (IDOR) → محجوبة", otherRoom.status === 404 || otherRoom.status === 403, String(otherRoom.status));
+
+
 const loF = await api("/api/auth/logout", { method: "POST", cookie: F.cookie, csrf: F.csrf });
 const loC = await api("/api/auth/logout", { method: "POST", cookie: C.cookie, csrf: C.csrf });
 const meF = await api("/api/me", { cookie: F.cookie });
@@ -126,44 +147,41 @@ R("## ضغط ناكساب — " + lat.length + " طلباً | p50=" + q(50) + "m
 ok("صفر 5xx تحت الضغط", net === 0, "net=" + net);
 ok("p95 تحت ثانيتين", q(95) < 2000, "p95=" + q(95) + "ms");
 
-/* ═══ 3) الاختراق ═══ */
-notice("اختراق الحصن: 8 ضربات موجهة");
-const noCsrf = await api("/api/services", { method: "POST", cookie: F.cookie, body: { title: "بلا درع", description: "هجوم كتابة بلا ترويسة CSRF يجب أن يُصد" } });
-secure("نشر خدمة بلا CSRF → 403", noCsrf.status === 403, String(noCsrf.status));
-const forged = await api("/api/me", { cookie: F.cookie.split("=")[0] + "=" + "f".repeat(64) });
-secure("كوكي مزوّر → مستخدم مجهول (user:null)", forged.status === 200 && forged.data?.user === null, JSON.stringify(forged.data || {}).slice(0, 60));
-const adm = await api("/api/admin/stats");
-secure("إحصاءات الإدارة بلا جلسة → محجوبة", adm.status === 401 || adm.status === 404 || adm.status === 403, String(adm.status));
-const sqlLog = await api("/api/auth/login", { method: "POST", body: { email: "' OR 1=1 --", k0: "a".repeat(64) } });
-secure("حقن SQL في الدخول → 401", sqlLog.status === 401, String(sqlLog.status));
-const xss = await fetch(T + "/api/services?q=" + encodeURIComponent('<img src=x onerror=alert(1)>')).catch(() => null);
-const xtxt = xss ? await xss.text().catch(() => "") : "";
-secure("انعكاس XSS في البحث مُعطَّل", !!xss && xss.status === 200 && !xtxt.includes("<img"), String(xss && xss.status));
-const big = await api("/api/requests", { method: "POST", cookie: C.cookie, csrf: C.csrf, body: { title: "حصن", description: "د".repeat(500000) }, timeout: 30000 });
-secure("وصف ضخم 500KB → الخادم يبتلعه بأمان (القص الخادمي، لا 5xx)", big.status > 0 && big.status < 500, String(big.status));
-const trav = await fetch(T + "/api/../schema.sql", { redirect: "manual" }).catch(() => null);
-secure("تجاوز مسار schema.sql → محجوب", !!trav && trav.status !== 200, String(trav && trav.status));
-const otherRoom = await api("/api/projects/rq-fortress-guess/messages", { method: "POST", cookie: C.cookie, csrf: C.csrf, body: { body: "اختراق غرفة غريبة" } });
-secure("رسالة في مشروع غريب (IDOR) → محجوبة", otherRoom.status === 404 || otherRoom.status === 403, String(otherRoom.status));
-
 /* ═══ 4) التنظيف ═══ */
 try {
-  const d1 = (cmd) => execFileSync("npx", ["wrangler", "d1", "execute", "naksab-db", "--remote", "-y", "--command", cmd], { cwd: new URL("../../naksab", import.meta.url).pathname, encoding: "utf8", timeout: 120000, stdio: "pipe", env: { ...process.env } });
+  const ACC = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const AH = { authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN, "content-type": "application/json" };
+  const dbl = await fetch("https://api.cloudflare.com/client/v4/accounts/" + ACC + "/d1/database?per_page=100", { headers: AH }).then((r) => r.json());
+  const UUID = (dbl.result || []).find((d) => d.name === "naksab-db")?.uuid;
+  if (!UUID) throw new Error("naksab-db غير موجودة في الحساب");
+  const q = (sql) => fetch("https://api.cloudflare.com/client/v4/accounts/" + ACC + "/d1/database/" + UUID + "/query", { method: "POST", headers: AH, body: JSON.stringify({ sql }) }).then((r) => r.json());
   const U = "(SELECT id FROM users WHERE email LIKE 'fortress-nk-%')";
-  d1("DELETE FROM messages WHERE project_id IN (SELECT id FROM projects WHERE client_id IN " + U + " OR freelancer_id IN " + U + ")");
-  d1("DELETE FROM deliverables WHERE project_id IN (SELECT id FROM projects WHERE client_id IN " + U + " OR freelancer_id IN " + U + ")");
-  d1("DELETE FROM milestones WHERE project_id IN (SELECT id FROM projects WHERE client_id IN " + U + " OR freelancer_id IN " + U + ")");
-  d1("DELETE FROM reviews WHERE project_id IN (SELECT id FROM projects WHERE client_id IN " + U + " OR freelancer_id IN " + U + ")");
-  d1("DELETE FROM projects WHERE client_id IN " + U + " OR freelancer_id IN " + U);
-  d1("DELETE FROM proposals WHERE freelancer_id IN " + U + " OR request_id IN (SELECT id FROM requests WHERE client_id IN " + U + ")");
-  d1("DELETE FROM requests WHERE client_id IN " + U);
-  d1("DELETE FROM services WHERE user_id IN " + U);
-  d1("DELETE FROM portfolio WHERE user_id IN " + U);
-  d1("DELETE FROM notifications WHERE user_id IN " + U);
-  d1("DELETE FROM sessions WHERE user_id IN " + U);
-  d1("DELETE FROM users WHERE email LIKE 'fortress-nk-%'");
-  notice("آثار الحصون نُظّفت من قاعدة ناكساب ✓");
-} catch (e) { console.log("::warning::التنظيف أفقى جزئياً — سجلات fortress-nk-% تبقى: " + String(e).slice(0, 120)); }
+  const P = "(SELECT id FROM projects WHERE client_id IN " + U + " OR freelancer_id IN " + U + ")";
+  const RQ = "(SELECT id FROM requests WHERE client_id IN " + U + ")";
+  const stmts = [
+    "DELETE FROM messages WHERE project_id IN " + P,
+    "DELETE FROM deliverables WHERE project_id IN " + P,
+    "DELETE FROM milestones WHERE project_id IN " + P,
+    "DELETE FROM reviews WHERE project_id IN " + P,
+    "DELETE FROM projects WHERE client_id IN " + U + " OR freelancer_id IN " + U,
+    "DELETE FROM proposals WHERE freelancer_id IN " + U + " OR request_id IN " + RQ,
+    "DELETE FROM requests WHERE client_id IN " + U,
+    "DELETE FROM services WHERE user_id IN " + U,
+    "DELETE FROM portfolio WHERE user_id IN " + U,
+    "DELETE FROM notifications WHERE user_id IN " + U,
+    "DELETE FROM sessions WHERE user_id IN " + U,
+    "DELETE FROM users WHERE email LIKE 'fortress-nk-%'",
+  ];
+  let cleaned = 0;
+  for (const sql of stmts) {
+    try {
+      const r = await q(sql);
+      if (r.success) cleaned++;
+      else console.log("::warning::عبارة تنظيف رفضها D1: " + String(r.errors?.[0]?.message || JSON.stringify(r)).slice(0, 140));
+    } catch (e) { console.log("::warning::عبارة تنظيف فشلت شبكياً: " + String(e).slice(0, 100)); }
+  }
+  notice("آثار الحصون نُظّفت من قاعدة ناكساب ✓ (" + cleaned + "/" + stmts.length + " عبارة)");
+} catch (e) { console.log("::warning::التنظيف أفقى جزئياً — سجلات fortress-nk-% تبقى: " + String(e).slice(0, 140)); }
 
 /* ═══ التقرير ═══ */
 R("");
