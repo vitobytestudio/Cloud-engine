@@ -17,7 +17,7 @@ const d1 = (sql) =>
   JSON.parse(
     execFileSync(
       "npx",
-      ["wrangler", "d1", "execute", "DB", "--remote", "--json", "--command", sql],
+      ["wrangler", "d1", "execute", process.env.DB_NAME || "nexus_db", "--remote", "--json", "--command", sql],
       { env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID }, stdio: ["ignore", "pipe", "pipe"], cwd: PLATFORM },
     ).toString().split("\n").filter((l) => l.startsWith("[") || l.startsWith("{")).join("\n") || "{}",
   )[0]?.results ?? [];
