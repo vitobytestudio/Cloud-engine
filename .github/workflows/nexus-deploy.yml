@@ -253,7 +253,8 @@ jobs:
           git config user.email "pen@vitobytestudio.dev"
           git add docs/security/pen-report.md
           git commit -m "تقرير الهجوم الفعلي $(date -u +%FT%TZ)" || true
-          git push
+          git pull --rebase --autostash origin main >/dev/null 2>&1 || true
+          git push || echo "::warning::دفع تقرير الهجوم تزامن مع دمج آخر — التقرير محفوظ في السجل والدورة الخامسة تُلحقه"
           if [ "$RC" -eq 0 ]; then echo "::notice::الهجوم الفعلي: الدفاعات صدت كل شيء"; exit 0; fi
           if [ "$RC" -eq 3 ]; then echo "::warning::تعذر الوصول للهدف — انظر التقرير"; exit 0; fi
           echo "::error::اختراق ناجح على الإنتاج — التقرير في docs/security/pen-report.md"
