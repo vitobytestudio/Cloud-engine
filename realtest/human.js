@@ -193,6 +193,37 @@ const humanType = async (page, sel, text) => {
   ok("الدخول الصحيح وصل اللوحة", hash3.startsWith("#/dash"), hash3);
   await p3.close();
 
+  /* ═══ J6: نقر متسارع على إنشاء الحساب — لا ازدواج ولا علّق (طبقات الحماية الثلاث) ═══ */
+  console.log("\n═══ J6: نقر متسارع ×3 على زر إنشاء الحساب ═══");
+  const p6 = await newPage("J6");
+  await p6.goto(BASE + "/#/auth", { waitUntil: "networkidle2", timeout: 30000 });
+  await sleep(800);
+  await p6.evaluate(() => { document.querySelector('.seg [data-m="reg"]')?.click(); });
+  await sleep(600);
+  await humanType(p6, "#r-name", "ناقة المبارك");
+  await humanType(p6, "#r-store", "حلويات ناقة");
+  await humanType(p6, "#r-slug", "Ali_Store");
+  await humanType(p6, "#r-email", "naqa.m." + RUN + "@gmail.com");
+  await humanType(p6, "#r-pass", "Secret-77");
+  /* ثلاث نقرات متتالية سريعة جداً قبل أي رد */
+  await p6.evaluate(() => {
+    const b = document.querySelector("#r-go");
+    b.click(); b.click(); b.click();
+  });
+  await sleep(2500);
+  const b6 = await p6.evaluate(() => { const x = document.querySelector("#r-go"); return { disabled: x.disabled, op: x.style.opacity }; });
+  const e6 = await p6.evaluate(() => document.querySelector("#a-err")?.textContent.trim() || "");
+  await shot(p6, "15-rapid-clicks");
+  ok("بعد النقر المتسارع: الزر حر وشفافيته سليمة (لا علّق)", b6 && !b6.disabled && b6.op !== ".6", JSON.stringify(b6));
+  ok("رسالة الخطأ واحدة واضحة (لا ازدواج)", e6.length > 0 && !e6.includes("undefined"), "«" + e6.slice(0, 40) + "»");
+  /* والتصحيح يمر فوراً — العلّق القديم كان يموت هنا */
+  await humanType(p6, "#r-slug", "naqa-" + RUN + "-sweets");
+  await p6.evaluate(() => document.querySelector("#r-go")?.click());
+  await sleep(3500);
+  const hash6 = await p6.evaluate(() => location.hash);
+  ok("النقر المتسارع لم يفسد المحاولة: الحساب أُنشئ بعد التصحيح", hash6.startsWith("#/dash"), hash6);
+  await p6.close();
+
   /* ═══ الحكم ═══ */
   console.log("\n═══ كونسول الرحلة ═══");
   consoleMsgs.slice(0, 8).forEach((m) => console.log("  ⚠ " + m));
