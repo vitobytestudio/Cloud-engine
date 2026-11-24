@@ -195,9 +195,11 @@ const emsg = (e) => { const k = e && e.error ? String(e.error) : ""; if (!k) ret
 async function api(path, opts = {}) {
   const headers = { "content-type": "application/json", ...(opts.headers || {}) };
   if (S.csrf) headers["x-csrf"] = S.csrf;
-  /* مهلة قاطعة: بلا جسم 20ث، وبجسم 60ث (رفع صور) — النداء المعلق يُقتل فلا زر يبقى معطلاً بلا نهاية */
+  /* مهلة قاطعة: بلا جسم 20ث، وبجسم 60ث (رفع صور) — النداء المعلق يُقتل فلا زر يبقى معطلاً بلا نهاية.
+     حارس توافقي: المتصفحات القديمة بلا AbortSignal تعمل بلا مهلة بدل الانهيار. */
   const to = opts.timeout ?? (opts.body ? 60000 : 20000);
-  const res = await fetch(path, { method: opts.method || "GET", headers, body: opts.body ? JSON.stringify(opts.body) : undefined, signal: AbortSignal.timeout(to) });
+  const sig = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(to) : undefined;
+  const res = await fetch(path, { method: opts.method || "GET", headers, body: opts.body ? JSON.stringify(opts.body) : undefined, signal: sig });
   let data = {};
   try { data = await res.json(); } catch {}
   if (res.status === 401) throw { status: res.status, ...data };

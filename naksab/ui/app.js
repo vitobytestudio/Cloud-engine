@@ -409,7 +409,7 @@ async function api(path, method = "GET", body) {
     method,
     headers: { "content-type": "application/json", ...(S.csrf && method !== "GET" ? { "x-csrf": S.csrf } : {}), ...(S.panel ? { "x-panel": S.panel } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(body === undefined ? 20000 : 60000),
+    signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(body === undefined ? 20000 : 60000) : undefined,
   });
   let data = {};
   try { data = await res.json(); } catch {}
