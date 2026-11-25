@@ -52,5 +52,7 @@ jobs:
             git config user.email "fortress@vitobytestudio.dev"
             git add docs/security/fortress-report.md
             git commit -m "تقرير الحصن $(date -u +%FT%TZ) [fortress]" || true
+            # سباق الأرشفة: دورات pen والمنتجات الأخرى تدفع للتقرير أيضاً — أعد التوليد قبل الدفع وإلا ضاع التقرير
+            git pull --rebase origin main || true
             git push || true
           fi
