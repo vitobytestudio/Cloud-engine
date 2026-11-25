@@ -63,7 +63,9 @@ export async function getSession(env: Env, req: Request): Promise<Session | null
 }
 export async function destroySession(env: Env, req: Request): Promise<void> {
   const tok = parseCookies(req)["vs_s"];
-  if (tok) await env.CACHE_KV.delete("sess:" + tok);
+  /* قتل فوري موثوق: DELETE لا يبطل كاش حافة KV — شبه قبر بـ PUT يُرفض فوراً في getSession */
+  if (tok && /^[0-9a-f]{48}$/.test(tok))
+    await env.CACHE_KV.put("sess:" + tok, JSON.stringify({ revoked: true, exp: 0 }), { expirationTtl: 120 });
 }
 
 /* ─── حد المعدل (نمط نكسوس) ─── */

@@ -63,7 +63,10 @@ export async function getSession(env: Env, req: Request): Promise<Session | null
 
 export async function destroySession(env: Env, req: Request): Promise<void> {
   const sid = parseCookies(req)["nx_s"];
-  if (sid) await env.CACHE_KV.delete(`sess:${sid}`);
+  /* قتل فوري موثوق: DELETE في KV لا يبطل كاش الحافة (جلسة تعيش حتى 60ث بعد الخروج) —
+     شبه قبر بـ PUT يُحدَّث في الكاش لحظياً وgetSession يرفضه لغياب userId */
+  if (sid && /^[0-9a-f]{48}$/.test(sid))
+    await env.CACHE_KV.put(`sess:${sid}`, JSON.stringify({ revoked: true, exp: 0 }), { expirationTtl: 120 });
 }
 
 // ——— حدود المعدل (KV عدادات بنوافذ ثوانٍ) ———
