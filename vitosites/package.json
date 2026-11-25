@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "npm run build && wrangler dev --port 8796 --local",
-    "build": "esbuild ui/app.js --minify --charset=utf8 --outfile=public/app.js && esbuild public/styles.css --minify --charset=utf8 --outfile=public/styles.min.css",
+    "build": "esbuild ui/app.js --minify --charset=utf8 --outfile=public/app.js && esbuild ui/site.js --minify --charset=utf8 --outfile=public/site.js && esbuild public/styles.css --minify --charset=utf8 --outfile=public/styles.min.css",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
