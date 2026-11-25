@@ -163,6 +163,7 @@ rr("wizard", async () => {
       <div class="page done">
         <div class="ok">🎉</div>
         <h2>موقعك جاهز بمستوى الشركات العالمية!</h2>
+        ${r.brain === "ai" ? '<p class="hint">✍️ نصوص موقعك كتبها الوكيل بعقله الذكي — لا قوالب جاهزة.</p>' : ""}
         <p class="hint">رابطك الحي — شاركه ويتتباهى أثناء التجربة:</p>
         <div class="linkbox"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a>
         <button class="btn ghost" id="cp">نسخ</button></div>

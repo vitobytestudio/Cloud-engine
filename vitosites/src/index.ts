@@ -4,6 +4,7 @@
    ← عند الصفر قفل خادمي تام ← شاشة واتساب ← المالك يمنح الباقة من لوحته السرية
    ═══════════════════════════════════════════════════════════════════ */
 import type { Env } from "./env";
+import { brainSite } from "./brain";
 import { audit, bad, clip, createSession, ctEqual, destroySession, getSetting, getSession, hex, isCode, isEmail, isHttpsUrl, isK0, isStr, json, now, parseCookies, rl, sessionCookie, clearCookie, sha256hex, type Session } from "./lib";
 import { isPlanActive, isTrialActive, renderLock, renderSite, type SiteData } from "./templates";
 
@@ -243,6 +244,13 @@ route("POST", "/api/wizard/build", async (req, e) => {
     gallery.push(`/m/${key}.${ext}`);
   }
   const { title, data } = composeSite(w.answers, template);
+  /* عقل الوكيل الحقيقي — نصوص الموقع بالأسطول، وأي فشل يركب المبسط فوراً فلا بناء يتعطل */
+  const brain = await brainSite(e, w.answers);
+  if (brain.copy) {
+    data.tagline = clip(brain.copy.tagline, 160);
+    data.about = clip(brain.copy.about, 600);
+    data.services = brain.copy.services.map((s) => clip(s, 48));
+  }
   data.gallery = gallery;
   if (data.instagram && /^https:\/\/(www\.)?(instagram\.com|instagr\.am)\//.test(data.instagram)) data.reels = [data.instagram];
   const tmin = Math.min(Math.max(Number(e.TRIAL_MINUTES || "10") || 10, 1), 60);
@@ -259,8 +267,8 @@ route("POST", "/api/wizard/build", async (req, e) => {
     }
   }
   if (!inserted) return bad("server", 500);
-  await audit(e, "build", `موقع ${finalCode} بُني بالوكيل (${template})`);
-  return json({ ok: true, code: finalCode, url: new URL(req.url).origin + "/s/" + finalCode, trial_minutes: tmin, trial_end: now() + tmin * 60_000 }, 201);
+  await audit(e, "build", `موقع ${finalCode} بُني بالوكيل (${template}) — العقل: ${brain.brain}`);
+  return json({ ok: true, code: finalCode, url: new URL(req.url).origin + "/s/" + finalCode, trial_minutes: tmin, trial_end: now() + tmin * 60_000, brain: brain.brain }, 201);
 });
 
 /* ═══ المواقع — ادّعاء وحفظ وتحرير ═══ */

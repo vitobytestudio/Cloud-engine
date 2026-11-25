@@ -54,6 +54,10 @@ jobs:
         working-directory: vitosites
         run: npm run build
 
+      - name: بوابة عقل الوكيل (أسطول AI_KEYS — تناوب وبرود وتصنيف موت المفاتيح وردّ آمن دائماً)
+        working-directory: vitosites
+        run: npm run gate:brain
+
       - name: بوابة الرحلة الحية محلياً — الوكيل يبني ← موقع حي ← منح ← قفل ← فتح
         working-directory: vitosites
         run: |

@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "npm run build && wrangler dev --port 8796 --local",
     "build": "esbuild ui/app.js --minify --charset=utf8 --outfile=public/app.js && esbuild ui/site.js --minify --charset=utf8 --outfile=public/site.js && esbuild public/styles.css --minify --charset=utf8 --outfile=public/styles.min.css",
+    "gate:brain": "esbuild src/brain.ts --format=esm --charset=utf8 --outfile=tests/_brain.mjs && node tests/brain.dev.mjs",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
