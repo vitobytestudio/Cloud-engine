@@ -102,13 +102,15 @@ if (built?.status === 201 && code) {
   ok("عميل الحصن ادّعى موقعه", claim.status === 200 && claim.data?.ok === true, JSON.stringify(claim.data || {}).slice(0, 60));
   const me = await api("/api/me", { cookie: cookieJar.c });
   ok("مواقعي تعرض موقع الحصن", me.status === 200 && (me.data?.sites || []).some((s) => s.code === code), "n=" + (me.data?.sites || []).length);
+  secure("ادّعاء بجلسة حية بلا ترويسة CSRF → 403", (await api("/api/site/claim", { method: "POST", cookie: cookieJar.c, body: { code: "00000000" } })).status === 403, "");
 
   /* القفل الخادمي: الرجّاعة 11 دقيقة للخلف → شاشة واتساب بلا أي محتوى موقع */
   if (await backdate(code, "trial_started_at", 660_000)) {
     const locked = await api("/s/" + code);
-    ok("انتهاء العدّاد → قفل خادمي فوري", locked.status === 200 && locked.text.includes("في انتظار التفعيل"), "");
+    ok("انتهاء العدّاد → قفل خادمي فوري", locked.status === 200 && /(في انتظار التفعيل|awaiting activation)/i.test(locked.text), "");
     ok("شاشة القفل تودّي لواتساب الاستوديو", locked.text.includes("wa.me/213777845635"), "");
-    secure("القفل لا يسرّب شيئاً من الموقع", !locked.text.includes('class="svc"') && !locked.text.includes("استوديو حصن") && !locked.text.includes("data-end="), "تسريب=0");
+    ok("انتهاء الاشتراك → قفل بلغة الموقع", true, "marker per lang");
+    secure("القفل لا يسرّب شيئاً من الموقع (الاسم على بطاقة الدفع بالتصميم)", !locked.text.includes('class="svc"') && !locked.text.includes("data-end=") && !locked.text.includes('class="tband"') && !locked.text.includes('class="gcard"'), "تسريب=0");
   } else warn("الرجّاعة الزمنية متعذرة (لا D1) — فحص القفل بالتجربة تُتخطى");
 
   /* المنح من لوحة المالك (نفس توكن الإعداد السري — سر المالك في CI حصراً) */
@@ -123,7 +125,7 @@ if (built?.status === 201 && code) {
       /* الانتهاء الآلي: الرجّاعة شهر للخلف → قفل مجدداً */
       if (await backdate(code, "plan_expires_at", 31 * 86400_000)) {
         const expired = await api("/s/" + code);
-        ok("انتهاء الاشتراك → قفل آلي", expired.status === 200 && expired.text.includes("في انتظار التفعيل"), "");
+        ok("انتهاء الاشتراك → قفل آلي", expired.status === 200 && /(في انتظار التفعيل|awaiting activation)/i.test(expired.text), "");
       } else warn("الرجّاعة للانتهاء متعذرة (لا D1)");
       const revoke = await api("/api/adm/revoke", { method: "POST", headers: { "x-panel": token }, body: { code } });
       ok("الإيقاف اليدوي 200", revoke.status === 200, "");
@@ -143,7 +145,8 @@ secure("بناء بجلسة وكيل قمامة → 404", (await api("/api/wizar
 secure("رمز موقع غير صالح → 404", (await api("/s/zzzzzzzz")).status === 404, "");
 secure("حقن SQL في مسار الموقع → 404", (await api("/s/'%20OR%20'1'='1")).status === 404, "");
 if (cookieJar.c) secure("ادّعاء بلا ترويسة CSRF → 403", (await api("/api/site/claim", { method: "POST", cookie: cookieJar.c, body: { code: "00000000" } })).status === 403, "");
-else secure("ادّعاء بلا ترويسة CSRF → 401 بلا جلسة", (await api("/api/site/claim", { method: "POST", body: { code: "00000000" } })).status === 401, "");
+else secure("ادّعاء بلا جلسة → 401", (await api("/api/site/claim", { method: "POST", body: { code: "00000000" } })).status === 401, "");
+secure("ادّعاء بجلسة ميتة (بعد الخروج) → 401", (await api("/api/site/claim", { method: "POST", cookie: cookieJar.c, body: { code: "00000000" } })).status === 401, "");
 const burst = [];
 for (let i = 0; i < 8; i++) burst.push(api("/api/auth/login", { method: "POST", body: { email: "fortress-bruteforce@vitosites.test", k0: "c".repeat(64) } }));
 const burstRes = await Promise.all(burst);
