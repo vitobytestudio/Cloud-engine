@@ -144,8 +144,8 @@ secure("اللوحة بترويسة قمامة → 404 صامت", (await api("/a
 secure("بناء بجلسة وكيل قمامة → 404", (await api("/api/wizard/build", { method: "POST", body: { wid: "00000000", template: "pro" } })).status === 404, "");
 secure("رمز موقع غير صالح → 404", (await api("/s/zzzzzzzz")).status === 404, "");
 secure("حقن SQL في مسار الموقع → 404", (await api("/s/'%20OR%20'1'='1")).status === 404, "");
-if (cookieJar.c) secure("ادّعاء بلا ترويسة CSRF → 403", (await api("/api/site/claim", { method: "POST", cookie: cookieJar.c, body: { code: "00000000" } })).status === 403, "");
-else secure("ادّعاء بلا جلسة → 401", (await api("/api/site/claim", { method: "POST", body: { code: "00000000" } })).status === 401, "");
+/* CSRF الحي فُحص في دورة الحياة قبل الخروج (403) — هنا الجلسة ميتة بعد الخروج (401) */
+secure("ادّعاء بلا جلسة → 401", (await api("/api/site/claim", { method: "POST", body: { code: "00000000" } })).status === 401, "");
 secure("ادّعاء بجلسة ميتة (بعد الخروج) → 401", (await api("/api/site/claim", { method: "POST", cookie: cookieJar.c, body: { code: "00000000" } })).status === 401, "");
 const burst = [];
 for (let i = 0; i < 8; i++) burst.push(api("/api/auth/login", { method: "POST", body: { email: "fortress-bruteforce@vitosites.test", k0: "c".repeat(64) } }));
