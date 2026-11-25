@@ -2,6 +2,7 @@
 /* القفل خادمياً: إن لم تكن الباقة حية ولا التجربة فالزائر يرى شاشة الدفع لا الموقع — لا تلاعب بجهة الزائر يقفلها */
 
 export type SiteData = {
+  lang?: "en" | "ar";
   tagline?: string;
   about?: string;
   services?: string[];
@@ -14,6 +15,28 @@ export type SiteData = {
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
+const LABELS: Record<"en" | "ar", Record<string, string>> = {
+  en: {
+    pill: "\u2726 Premium site by VITO BYTE",
+    about: "Who we are", services: "What we offer", gallery: "Our work",
+    reels: "Instagram reels", contact: "Ready when you are",
+    trial: "\u23f3 LIVE TRIAL \u2014 ends in", activate: "Activate now",
+    waBtn: "WhatsApp us \u2190", igBtn: "Instagram \u2197", waBig: "Message us on WhatsApp \u2190",
+    follow: "Follow us on Instagram \u2197", reelT: "Reel on Instagram", reelS: "Watch it on our profile \u2014 tap to view",
+    lockT: "awaiting activation", lockP: "The free trial has ended and the site is temporarily closed.<br>Message VITO studio on WhatsApp and it will be unlocked for the world right away.",
+    lockBtn: "Activate via WhatsApp \u2190", footer: "designed with a world-class mindset",
+  },
+  ar: {
+    pill: "\u2726 \u0645\u0648\u0642\u0639 \u0628\u0631\u064a\u0645\u064a\u0645 \u0645\u0646 VITO BYTE",
+    about: "\u0645\u0646 \u0646\u062d\u0646", services: "\u0645\u0627\u0630\u0627 \u0646\u0642\u062f\u0645", gallery: "\u0645\u0639\u0631\u0636 \u0623\u0639\u0645\u0627\u0644\u0646\u0627",
+    reels: "\u0631\u064a\u0644\u0632 \u0625\u0646\u0633\u062a\u063a\u0631\u0627\u0645", contact: "\u062c\u0627\u0647\u0632\u0648\u0646 \u0644\u062e\u062f\u0645\u062a\u0643",
+    trial: "\u23f3 \u062a\u062c\u0631\u0628\u0629 \u062d\u064a\u0629 \u2014 \u062a\u0646\u062a\u0647\u064a \u0628\u0639\u062f", activate: "\u0641\u0639\u0651\u0644 \u0627\u0644\u0622\u0646",
+    waBtn: "\u0648\u0627\u062a\u0633\u0627\u0628 \u0645\u0628\u0627\u0634\u0631 \u2190", igBtn: "\u0625\u0646\u0633\u062a\u063a\u0631\u0627\u0645 \u2197", waBig: "\u0631\u0627\u0633\u0644\u0646\u0627 \u0648\u0627\u062a\u0633\u0627\u0628 \u2190",
+    follow: "\u062a\u0627\u0628\u0639\u0646\u0627 \u0639\u0644\u0649 \u0625\u0646\u0633\u062a\u063a\u0631\u0627\u0645 \u2197", reelT: "\u0631\u064a\u0644 \u0639\u0644\u0649 \u0625\u0646\u0633\u062a\u063a\u0631\u0627\u0645", reelS: "\u0634\u0627\u0647\u062f\u0647 \u0639\u0644\u0649 \u062d\u0633\u0627\u0628\u0646\u0627 \u2014 \u0627\u0636\u063a\u0637 \u0644\u0644\u0645\u0634\u0627\u0647\u062f\u0629",
+    lockT: "\u0641\u064a \u0627\u0646\u062a\u0638\u0627\u0631 \u0627\u0644\u062a\u0641\u0639\u064a\u0644", lockP: "\u0627\u0646\u062a\u0647\u062a \u0641\u062a\u0631\u0629 \u0627\u0644\u062a\u062c\u0631\u0628\u0629 \u0627\u0644\u0645\u062c\u0627\u0646\u064a\u0629 \u0648\u062a\u0645 \u0625\u063a\u0644\u0627\u0642 \u0627\u0644\u0645\u0648\u0642\u0639 \u0645\u0624\u0642\u062a\u0627\u064b.<br>\u0631\u0627\u0633\u0644 \u0627\u0633\u062a\u0648\u062f\u064a\u0648 VITO \u0639\u0644\u0649 \u0648\u0627\u062a\u0633\u0627\u0628 \u0644\u064a\u064f\u0641\u0639\u0651\u0644 \u0641\u0648\u0631\u0627\u064b \u0648\u062a\u0641\u062a\u062d \u0623\u0628\u0648\u0627\u0628\u0647 \u0644\u0644\u0639\u0627\u0644\u0645.",
+    lockBtn: "\u0627\u0644\u062a\u0641\u0639\u064a\u0644 \u0639\u0628\u0631 \u0648\u0627\u062a\u0633\u0627\u0628 \u2190", footer: "\u0645\u0635\u0645\u0645 \u0628\u0639\u0642\u0644\u064a\u0629 \u0639\u0627\u0644\u0645\u064a\u0629",
+  },
+};
 const ACCENTS: Record<string, { a1: string; a2: string; name: string }> = {
   essential: { a1: "#0ea5a4", a2: "#22d3ee", name: "Essential" },
   pro: { a1: "#7a5cff", a2: "#2ad4f6", name: "PRO" },
@@ -32,9 +55,10 @@ export function waLink(wa: string, title: string): string {
 }
 
 /* شاشة القفل — بعد انتهاء التجربة أو الاشتراك: كل مسار يرد بها */
-export function renderLock(site: { code: string; title: string }, wa: string): Response {
-  const t = esc(site.title || "موقعك");
-  const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${t} — قيد التفعيل</title>
+export function renderLock(site: { code: string; title: string }, wa: string, lang: "en" | "ar" = "ar"): Response {
+  const L = LABELS[lang] || LABELS.ar;
+  const t = esc(site.title || (lang === "ar" ? "موقعك" : "Your site"));
+  const html = `<!doctype html><html lang="${lang === "ar" ? "ar" : "en"}" dir="${lang === "ar" ? "rtl" : "ltr"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${t} — قيد التفعيل</title>
 <style>
 body{margin:0;height:100vh;display:grid;place-items:center;background:#07080d;color:#f4f6fb;font-family:'IBM Plex Sans Arabic',system-ui,sans-serif;text-align:center;padding:24px}
 .card{max-width:440px}
@@ -48,9 +72,9 @@ p{color:#939ab1;line-height:2;font-size:14.5px;margin:0 0 22px}
 </style></head><body>
 <div class="card">
   <div class="lock">🔒</div>
-  <h1>${t} في انتظار التفعيل</h1>
-  <p>انتهت فترة التجربة المجانية وتم إغلاق الموقع مؤقتاً.<br>راسل استوديو VITO على واتساب ليُفعَّل فوراً وتفتح أبوابه للعالم.</p>
-  <a class="wa" href="${esc(waLink(wa, site.title || "موقعي"))}" target="_blank" rel="noopener">التفعيل عبر واتساب ←</a>
+  <h1>${t} ${L.lockT}</h1>
+  <p>${L.lockP}</p>
+  <a class="wa" href="${esc(waLink(wa, site.title || "موقعي"))}" target="_blank" rel="noopener">${L.lockBtn}</a>
   <div class="brand">VITO BYTE STUDIO</div>
 </div></body></html>`;
   return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
@@ -62,7 +86,8 @@ export function renderSite(site: { code: string; title: string; template: string
   try { d = JSON.parse(site.data || "{}") as SiteData; } catch {}
   const acc = ACCENTS[site.template] || ACCENTS.essential;
   const tpl = ACCENTS[site.template] ? site.template : "essential";
-  const title = site.title || "موقعي";
+  const L = LABELS[d.lang === "ar" ? "ar" : "en"];
+  const title = site.title || (d.lang === "ar" ? "موقعي" : "My site");
   const services = (d.services || []).slice(0, 8).filter(Boolean);
   const gallery = (d.gallery || []).slice(0, 12);
   const reels = (d.reels || []).slice(0, 6).filter((r) => /^https:\/\/(www\.)?(instagram\.com|instagr\.am)\//.test(r));
@@ -71,17 +96,17 @@ export function renderSite(site: { code: string; title: string; template: string
   const waAct = waLink(wa, title);
   const pad = (n: number) => String(n).padStart(2, "0");
 
-  const band = trialEndsAt ? `<div class="tband">⏳ تجربة حية — تنتهي بعد <b id="cd" data-end="${trialEndsAt}">—</b> — <a href="${esc(waAct)}" target="_blank" rel="noopener">فعّل الآن</a></div>` : "";
+  const band = trialEndsAt ? `<div class="tband">${L.trial} <b id="cd" data-end="${trialEndsAt}">—</b> — <a href="${esc(waAct)}" target="_blank" rel="noopener">${L.activate}</a></div>` : "";
 
   const hero = `<header class="hero">
     <div class="orbs" aria-hidden="true"><i class="o1" data-px="0.12"></i><i class="o2" data-px="0.2"></i><i class="o3" data-px="0.07"></i></div>
     <div class="hwrap" data-rvg>
-      <span class="pill" data-rv>✦ موقع بريميم من VITO BYTE</span>
+      <span class="pill" data-rv>${L.pill}</span>
       <h1 data-rv>${esc(title)}</h1>
       ${d.tagline ? `<p class="tg" data-rv>${esc(d.tagline)}</p>` : ""}
       <div class="cta" data-rv>
-        ${waCust ? `<a class="btn-wa" href="${esc(waCust)}" target="_blank" rel="noopener">واتساب مباشر ←</a>` : ""}
-        ${ig ? `<a class="btn-ig" href="${esc(ig)}" target="_blank" rel="noopener">إنستغرام ↗</a>` : ""}
+        ${waCust ? `<a class="btn-wa" href="${esc(waCust)}" target="_blank" rel="noopener">${L.waBtn}</a>` : ""}
+        ${ig ? `<a class="btn-ig" href="${esc(ig)}" target="_blank" rel="noopener">${L.igBtn}</a>` : ""}
       </div>
     </div>
     <div class="chev" aria-hidden="true">⌄</div>
@@ -95,33 +120,33 @@ export function renderSite(site: { code: string; title: string; template: string
 
   const aboutSec = d.about ? `
   <section class="sec"><div class="wrap narrow">
-    <h2 class="st" data-rv><i class="bar"></i>من نحن</h2>
+    <h2 class="st" data-rv><i class="bar"></i>${L.about}</h2>
     <p class="about" data-rv>${esc(d.about)}</p>
   </div></section>` : "";
 
-  const svcSec = services.length ? sec("alt", "ماذا نقدم", services.length, services.map((s, i) => `
+  const svcSec = services.length ? sec("alt", L.services, services.length, services.map((s, i) => `
     <div class="rv" data-rv><div class="card svc" data-tilt><span class="no">${pad(i + 1)}</span><b>${esc(s)}</b></div></div>`).join("")) : "";
 
-  const galSec = gallery.length ? sec("", "معرض أعمالنا", gallery.length, gallery.map((g) => `
+  const galSec = gallery.length ? sec("", L.gallery, gallery.length, gallery.map((g) => `
     <div class="rv" data-rv><figure class="card gcard" data-tilt><img src="${esc(g)}" alt="${esc(title)}" loading="lazy"></figure></div>`).join("")) : "";
 
-  const reelSec = reels.length ? sec("", "ريلز إنستغرام", reels.length, reels.map((r, i) => `
+  const reelSec = reels.length ? sec("", L.reels, reels.length, reels.map((r, i) => `
     <a class="rv" data-rv href="${esc(r)}" target="_blank" rel="noopener"><div class="card reel" data-tilt>
       <span class="play" aria-hidden="true">▶</span>
-      <span class="rt"><b>ريل على إنستغرام</b><span>شاهده على حسابنا — اضغط للمشاهدة</span></span>
+      <span class="rt"><b>${L.reelT}</b><span>${L.reelS}</span></span>
       <span class="rn">${pad(i + 1)}</span>
     </div></a>`).join("")) : "";
 
   const contactSec = (waCust || ig) ? `
   <section class="sec contact"><div class="wrap" data-rvg>
-    <h2 class="st mid" data-rv><i class="bar"></i>جاهزون لخدمتك</h2>
+    <h2 class="st mid" data-rv><i class="bar"></i>${L.contact}</h2>
     <div class="cta mid" data-rv>
-      ${waCust ? `<a class="wa-big" href="${esc(waCust)}" target="_blank" rel="noopener">راسلنا واتساب ←</a>` : ""}
-      ${ig ? `<a class="btn-ig" href="${esc(ig)}" target="_blank" rel="noopener">تابعنا على إنستغرام ↗</a>` : ""}
+      ${waCust ? `<a class="wa-big" href="${esc(waCust)}" target="_blank" rel="noopener">${L.waBig}</a>` : ""}
+      ${ig ? `<a class="btn-ig" href="${esc(ig)}" target="_blank" rel="noopener">${L.follow}</a>` : ""}
     </div>
   </div></section>` : "";
 
-  const html = `<!doctype html><html lang="ar" dir="rtl"><head>
+  const html = `<!doctype html><html lang="${d.lang === "ar" ? "ar" : "en"}" dir="${d.lang === "ar" ? "rtl" : "ltr"}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} — VITO BYTE</title>
 <meta name="description" content="${esc((d.tagline || title).slice(0, 150))}">
@@ -207,7 +232,7 @@ footer{border-top:1px solid var(--line);padding:26px;text-align:center;color:#66
 ${band}
 ${hero}
 <main>${aboutSec}${svcSec}${galSec}${reelSec}${contactSec}</main>
-<footer>VITO BYTE STUDIO — مصمم بعقلية عالمية</footer>
+<footer>VITO BYTE STUDIO — ${L.footer}</footer>
 <script src="/site.js" defer></script>
 </body></html>`;
   return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });

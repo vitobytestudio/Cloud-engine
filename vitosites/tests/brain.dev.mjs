@@ -46,9 +46,14 @@ OK("extractCopy — حدوق أو نصوص مفقودة → null (يركب ال�
   assert.strictEqual(extractCopy('{"tagline":"قصير","about":"ناقصة"}'), null);
   assert.strictEqual(extractCopy('{"tagline":"س","about":"نص قصير جداً","services":[]}'), null);
 });
-OK("buildBrainPrompt — قصير جوهري بالأجوبة الأربع الجوهرية", () => {
-  const p = buildBrainPrompt(["تصوير", "استوديو نبض", "منتجات، بورتريه", "أنقل روح العلامة"]);
-  assert.ok(p.includes("استوديو نبض") && p.includes("JSON") && p.includes("ما يميزه"));
+OK("buildBrainPrompt — قصير جوهري من كامل محادثة العميل بلغته", () => {
+  const p = buildBrainPrompt(["user: I run Nabd Studio — product photography", "A: منتجات، بورتريه", "assistant: Love it! Why should clients choose you?"]);
+  assert.ok(p.includes("Nabd") && p.includes("JSON") && p.includes("services"));
+});
+OK("buildBrainPrompt — سطر الأجوبة يُقص ويُقتصد (14 سطراً أخيراً)", () => {
+  const lines = Array.from({ length: 30 }, (_, i) => "line-" + i);
+  const p = buildBrainPrompt(lines);
+  assert.ok(p.includes("line-29") && !p.includes("line-0"));
 });
 
 /* ── محاكاة الأسطول الحي ── */
@@ -107,7 +112,7 @@ const run = async () => {
     assert.strictEqual(r5.brain, "fail");
   });
 
-  console.log(`\n═══ بوابة العقل: ${passed}/10 ═══`);
-  if (passed !== 10) process.exit(1);
+  console.log(`\n═══ بوابة العقل: ${passed}/11 ═══`);
+  if (passed !== 11) process.exit(1);
 };
 run().catch((e) => { console.log("✗ العقل انهار — " + String(e).slice(0, 200)); process.exit(1); });

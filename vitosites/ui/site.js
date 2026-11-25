@@ -9,11 +9,13 @@
   const cd = document.getElementById("cd");
   if (cd && cd.dataset.end) {
     const end = +cd.dataset.end;
+    const isAr = (document.documentElement.lang || "en") === "ar";
+    const uM = isAr ? " د " : "m ", uS = isAr ? " ث" : "s";
     const tick = () => {
       const ms = end - Date.now();
       if (ms <= 0) { location.reload(); return; }
       const m = Math.floor(ms / 60000), s = Math.floor((ms % 60000) / 1000);
-      cd.textContent = (m ? m + " د " : "") + s + " ث";
+      cd.textContent = (m ? m + uM : "") + s + uS;
     };
     tick();
     setInterval(tick, 1000);

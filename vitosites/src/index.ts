@@ -4,7 +4,7 @@
    ← عند الصفر قفل خادمي تام ← شاشة واتساب ← المالك يمنح الباقة من لوحته السرية
    ═══════════════════════════════════════════════════════════════════ */
 import type { Env } from "./env";
-import { brainSite } from "./brain";
+import { AGENT_SYS, brainSite, fleetChat } from "./brain";
 import { audit, bad, clip, createSession, ctEqual, destroySession, getSetting, getSession, hex, isCode, isEmail, isHttpsUrl, isK0, isStr, json, now, parseCookies, rl, sessionCookie, clearCookie, sha256hex, type Session } from "./lib";
 import { isPlanActive, isTrialActive, renderLock, renderSite, type SiteData } from "./templates";
 
@@ -120,26 +120,38 @@ async function savePrices() {
 load();
 </script></body></html>`;
 
-/* ─── سؤال الوكيل الستة (نبرة بشرية — دروس v1.2.0 المجربة: بلا قوائم ولا ماركداون) ─── */
-const WIZ_QUESTIONS = [
-  "أهلاً أنا الوكيل 👋 من فيتو بيت — شو نشاطك؟ (تصوير، تصميم، برمجة، تجارة…)",
-  "حلو! شو الاسم اللي تريد يظهر فوق موقعك؟",
-  "شو الخدمات اللي تقدمها؟ اكتبها مفصولة بفواصل وأنا أرتبها.",
-  "ليش الزبون يختارك أنت بالذات؟ سطرين يكفوني.",
-  "شو رقم الواتساب اللي يتواصل معك الزبون؟ (بالصيغة الدولية)",
-  "آخر سؤال: رابط حسابك بالإنستغرام إن وجد — أو اكتب «لا».",
-];
+/* ─── أسئلة الوكيل الستة باللغتين — الإنجليزية افتراضية (قرار المالك) ─── */
+const QUESTIONS: Record<"en" | "ar", string[]> = {
+  en: [
+    "Hey, I'm VITO's agent 👋 What's your business? (photography, design, coding, trade…)",
+    "Love it! What name should shine on top of your site?",
+    "What services do you offer? Write them comma-separated and I'll arrange them.",
+    "Why should clients choose you over anyone else? Two lines are enough.",
+    "What's the WhatsApp number your clients reach you on? (international format)",
+    "Last one: your Instagram profile link if you have one — or type \"none\".",
+  ],
+  ar: [
+    "أهلاً أنا الوكيل 👋 من فيتو بيت — شو نشاطك؟ (تصوير، تصميم، برمجة، تجارة…)",
+    "حلو! شو الاسم اللي تريد يظهر فوق موقعك؟",
+    "شو الخدمات اللي تقدمها؟ اكتبها مفصولة بفواصل وأنا أرتبها.",
+    "ليش الزبون يختارك أنت بالذات؟ سطرين يكفوني.",
+    "شو رقم الواتساب اللي يتواصل معك الزبون؟ (بالصيغة الدولية)",
+    "آخر سؤال: رابط حسابك بالإنستغرام إن وجد — أو اكتب «لا».",
+  ],
+};
+const langOf = (l: unknown): "en" | "ar" => (l === "ar" ? "ar" : "en");
 
 /* مركّب المرحلة 1: يبني الموقع من أجوبة الزائر مباشرة (العقل الحقيقي بموجّه AI_KEYS في المرحلة 3) */
-function composeSite(a: string[], template: string): { title: string; data: SiteData } {
+function composeSite(a: string[], template: string, lang: "en" | "ar"): { title: string; data: SiteData } {
   const clean = a.map((x) => x.trim()).filter(Boolean);
-  const title = clip(clean[1] || "موقعي", 60);
+  const title = clip(clean[1] || (lang === "ar" ? "موقعي" : "My site"), 60);
   const services = (clean[2] || "").split(/[،,\n]/).map((s) => clip(s.trim(), 48)).filter((s) => s.length >= 2).slice(0, 6);
   const ig = clean[5] && /^https:\/\//.test(clean[5].trim()) ? clean[5].trim() : "";
   const data: SiteData = {
+    lang,
     tagline: clip((clean[0] || "") + " — " + (clean[2] || "").split(/[،,\n]/)[0], 160),
     about: clip(clean[3] || "", 600),
-    services: services.length ? services : ["خدماتنا المميزة"],
+    services: services.length ? services : lang === "ar" ? ["خدماتنا المميزة"] : ["Our signature services"],
     phone: (clean[4] || "").replace(/[^0-9+]/g, "").slice(0, 15),
     instagram: ig,
     gallery: [],
@@ -204,9 +216,11 @@ route("GET", "/api/me", async (_r, e, s) => {
 route("POST", "/api/wizard/start", async (req, e) => {
   const ip = req.headers.get("cf-connecting-ip") ?? "x";
   if (!(await rl(e, `wiz:${ip}`, 40, DAY_S))) return bad("too_many", 429);
+  const b = await body(req);
+  const lang = langOf(b.lang);
   const wid = hex(8);
-  await e.CACHE_KV.put("wizard:" + wid, JSON.stringify({ answers: [], ts: now() }), { expirationTtl: 7200 });
-  return json({ ok: true, wid, question: WIZ_QUESTIONS[0], total: WIZ_QUESTIONS.length });
+  await e.CACHE_KV.put("wizard:" + wid, JSON.stringify({ answers: [], lang, ts: now() }), { expirationTtl: 7200 });
+  return json({ ok: true, wid, lang, question: QUESTIONS[lang][0], total: QUESTIONS[lang].length });
 });
 route("POST", "/api/wizard/answer", async (req, e) => {
   const b = await body(req);
@@ -215,12 +229,13 @@ route("POST", "/api/wizard/answer", async (req, e) => {
   const raw = await e.CACHE_KV.get("wizard:" + wid);
   if (!raw || !isCode(wid) === false) { /* wid شكله hex8 */ }
   if (!raw) return bad("not_found", 404);
-  const w = JSON.parse(raw) as { answers: string[] };
+  const w = JSON.parse(raw) as { answers: string[]; lang: "en" | "ar" };
+  const lang = langOf(w.lang);
   if (!text) return bad("invalid");
   w.answers.push(text);
   await e.CACHE_KV.put("wizard:" + wid, JSON.stringify({ ...w, ts: now() }), { expirationTtl: 7200 });
   const i = w.answers.length;
-  return json({ ok: true, done: i >= WIZ_QUESTIONS.length, question: i < WIZ_QUESTIONS.length ? WIZ_QUESTIONS[i] : null, progress: i + "/" + WIZ_QUESTIONS.length });
+  return json({ ok: true, done: i >= QUESTIONS[lang].length, question: i < QUESTIONS[lang].length ? QUESTIONS[lang][i] : null, progress: i + "/" + QUESTIONS[lang].length });
 });
 route("POST", "/api/wizard/build", async (req, e) => {
   const ip = req.headers.get("cf-connecting-ip") ?? "x";
@@ -230,8 +245,9 @@ route("POST", "/api/wizard/build", async (req, e) => {
   const template = PLANS.includes(str(b, "template") as any) ? str(b, "template") : "essential";
   const raw = await e.CACHE_KV.get("wizard:" + wid);
   if (!raw) return bad("not_found", 404);
-  const w = JSON.parse(raw) as { answers: string[] };
-  if (w.answers.length < WIZ_QUESTIONS.length) return bad("incomplete", 400);
+  const w = JSON.parse(raw) as { answers: string[]; lang: "en" | "ar" };
+  const lang = langOf(w.lang);
+  if (w.answers.length < QUESTIONS[lang].length) return bad("incomplete", 400);
   /* الصور المرفوعة من الهاتف — ضمن جسم البناء (ضغط الجهاز قبلها) */
   const images = Array.isArray(b.images) ? (b.images as unknown[]).slice(0, 6).filter((x) => typeof x === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(x as string)) : [];
   const gallery: string[] = [];
@@ -243,9 +259,11 @@ route("POST", "/api/wizard/build", async (req, e) => {
     await e.CACHE_KV.put(`img:${key}.${ext}`, Uint8Array.from(atob(m[3] as string), (c) => c.charCodeAt(0)), { expirationTtl: 86400 * 400 });
     gallery.push(`/m/${key}.${ext}`);
   }
-  const { title, data } = composeSite(w.answers, template);
+  /* المحادثة الحرة مع الوكيل تلتحم بأجوبة الأسئلة — العقل يكتب من كلام العميل الحقيقي بلغته */
+  const chatLines = Array.isArray(b.chat) ? (b.chat as unknown[]).slice(-16).filter((x) => typeof x === "string" && x.trim()).map((x) => String(x).slice(0, 300)) : [];
+  const { title, data } = composeSite(w.answers, template, lang);
   /* عقل الوكيل الحقيقي — نصوص الموقع بالأسطول، وأي فشل يركب المبسط فوراً فلا بناء يتعطل */
-  const brain = await brainSite(e, w.answers);
+  const brain = await brainSite(e, [...chatLines, ...w.answers]);
   if (brain.copy) {
     data.tagline = clip(brain.copy.tagline, 160);
     data.about = clip(brain.copy.about, 600);
@@ -269,6 +287,33 @@ route("POST", "/api/wizard/build", async (req, e) => {
   if (!inserted) return bad("server", 500);
   await audit(e, "build", `موقع ${finalCode} بُني بالوكيل (${template}) — العقل: ${brain.brain}`);
   return json({ ok: true, code: finalCode, url: new URL(req.url).origin + "/s/" + finalCode, trial_minutes: tmin, trial_end: now() + tmin * 60_000, brain: brain.brain }, 201);
+});
+
+/* ═══ دردشة الوكيل الحرة — الزائر يدردش بذكاء كالمنصات العالمية، وعند «أنشئ لي» يوجَّه للقوالب ═══ */
+route("POST", "/api/agent/chat", async (req, e) => {
+  const ip = req.headers.get("cf-connecting-ip") ?? "x";
+  if (!(await rl(e, `chat:${ip}`, 150, DAY_S)) || !(await rl(e, `chatm:${ip}`, 25, 3600))) return bad("too_many", 429);
+  const b = await body(req);
+  const text = clip(str(b, "text").trim(), 600);
+  if (!text) return bad("invalid");
+  const lang = langOf(b.lang);
+  let sid = str(b, "sid");
+  if (sid && !/^[0-9a-f]{8}$/.test(sid)) sid = "";
+  let msgs: { role: "user" | "assistant"; content: string }[] = [];
+  if (sid) {
+    const raw = await e.CACHE_KV.get("chat:" + sid);
+    if (raw) { try { msgs = (JSON.parse(raw) as { msgs: typeof msgs }).msgs || []; } catch {} }
+    else sid = "";
+  }
+  if (!sid) sid = hex(8);
+  msgs.push({ role: "user", content: text });
+  const replyRaw = await fleetChat(e, AGENT_SYS, msgs.slice(-12));
+  const reply = replyRaw ? clip(replyRaw.trim(), 700) : lang === "ar"
+    ? "أنا هنا معك! اضغط «أنشئ موقعي» واختر قالبك، وأجهزه لك في دقائق 🚀"
+    : "I'm right here with you! Tap \"Create my website\", pick a template, and I'll build it in minutes 🚀";
+  msgs.push({ role: "assistant", content: reply });
+  await e.CACHE_KV.put("chat:" + sid, JSON.stringify({ msgs: msgs.slice(-30), lang }), { expirationTtl: 7200 });
+  return json({ ok: true, sid, reply, brain: replyRaw ? "ai" : "fallback" });
 });
 
 /* ═══ المواقع — ادّعاء وحفظ وتحرير ═══ */
@@ -331,10 +376,12 @@ route("GET", "/s/:code", async (_r, e, _s, p) => {
   if (!isCode(code)) return bad("not_found", 404);
   const site = await e.DB.prepare("SELECT code, title, template, data, plan_id, plan_expires_at, trial_started_at, published FROM sites WHERE code = ?1").bind(code).first<any>();
   if (!site || !site.published) return bad("not_found", 404);
+  let siteLang: "en" | "ar" = "en";
+  try { siteLang = JSON.parse(site.data || "{}")?.lang === "ar" ? "ar" : "en"; } catch {}
   const wa = await getSetting(e, "wa_number", e.VITO_WA || "213777845635");
   const trialActive = isTrialActive(site, (Math.min(Math.max(Number(e.TRIAL_MINUTES || "10") || 10, 1), 60)) * 60_000);
   const planActive = isPlanActive(site);
-  if (!planActive && !trialActive) return secure(renderLock(site, wa));
+  if (!planActive && !trialActive) return secure(renderLock(site, wa, siteLang));
   /* شريط العدّاد يظهر للتجربة فقط — بمنحة حية يزول */
   const trialEnd = trialActive && !planActive ? site.trial_started_at + Math.min(Math.max(Number(e.TRIAL_MINUTES || "10") || 10, 1), 60) * 60_000 : null;
   return secure(renderSite(site, wa, trialEnd));

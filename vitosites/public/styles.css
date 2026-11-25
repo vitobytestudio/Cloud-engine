@@ -109,3 +109,38 @@ textarea.input { resize: vertical; line-height: 1.8; }
 #toast.on { opacity: 1; transform: translateY(0); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ═══ المرحلة العالمية: دردشة الوكيل + القوالب + اللغة ═══ */
+.lang-sw { display: inline-flex; gap: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
+.lang-sw button { border: 0; background: transparent; color: var(--tx2); font-family: inherit; font-weight: 700; font-size: 12.5px; padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+.lang-sw button.on { background: linear-gradient(135deg, var(--a1), var(--a2)); color: #fff; }
+.chat-hero { min-height: 62vh; padding: 44px 18px 40px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.chatbig { width: min(720px, 94vw); height: 340px; overflow-y: auto; background: rgba(14, 16, 23, .72); border: 1px solid var(--line); border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 10px; backdrop-filter: blur(10px); box-shadow: 0 20px 60px rgba(0, 0, 0, .45); }
+.chatbig .bub { max-width: 82%; padding: 11px 15px; border-radius: 16px; font-size: 14.5px; line-height: 1.85; animation: pop .3s ease; }
+.chatrow { width: min(720px, 94vw); display: flex; gap: 10px; }
+.chatrow .input { flex: 1; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--a2); margin-inline-end: 5px; animation: blink 1.1s infinite; }
+.dot:nth-child(2) { animation-delay: .18s; background: var(--a1); }
+.dot:nth-child(3) { animation-delay: .36s; }
+@keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+.bub.tdots { padding: 13px 17px; }
+.bub.wide { max-width: 94%; }
+.tpl-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 10px; margin-top: 10px; width: 100%; }
+.tpl-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
+.tpl-card ul { margin: 8px 0 12px; padding: 0 0 0 4px; list-style: none; color: var(--tx2); font-size: 12.5px; line-height: 2; }
+[dir="rtl"] .tpl-card ul { padding: 0 4px 0 0; }
+.tpl-card ul li::before { content: "\2713 "; color: var(--ok); }
+.tpl-card b { font-size: 14.5px; letter-spacing: .08em; }
+.tpl-card .btn { width: 100%; padding: 9px 14px; font-size: 13px; }
+.tpl-card.super { border-color: rgba(255, 215, 0, .4); box-shadow: 0 0 24px rgba(255, 215, 0, .09); }
+.mock { height: 74px; border-radius: 10px; margin-bottom: 10px; display: flex; flex-direction: column; justify-content: flex-end; gap: 5px; padding: 10px; }
+.mock .mk { display: block; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, .5); }
+.mock .mk:nth-child(1) { width: 65%; height: 11px; background: rgba(255, 255, 255, .85); }
+.mock .mk:nth-child(2) { width: 85%; }
+.mock .mk:nth-child(3) { width: 45%; }
+.m-essential { background: linear-gradient(135deg, #0ea5a4, #22d3ee); }
+.m-pro { background: linear-gradient(135deg, #7a5cff, #2ad4f6); }
+.m-super { background: linear-gradient(135deg, #b8860b, #ffd700); }
+@media (max-width: 640px) { .chatbig { height: 300px; } .tpl-cards { grid-template-columns: 1fr; } }
+/* فقاعة القوالب تتمدد عريضة كاملة — الشبكة ثلاثة أعمدة كالمنصات العالمية */
+.chatbig .bub.wide { align-self: stretch; width: auto; }

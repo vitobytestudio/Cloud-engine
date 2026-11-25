@@ -129,6 +129,7 @@ async function callOpenAIish(env, url, t, sys, msgs, ms) {
   if (!text) throw new Error(`${t.p}:empty`);
   return text;
 }
+const AGENT_SYS = `You are VITO's website-building agent — warm, world-class, brief (1-3 short sentences). Reply in the visitor's language: English by default; if they write in Arabic, reply in warm simple Arabic. Learn about their business naturally, then invite them to tap the "Create my website" button to pick a template. Never invent prices or features. Never ask for passwords or payment details.`;
 async function fleetChat(env, sys, msgs) {
   const deadline = Date.now() + BUDGET_MS;
   for (const t of parseFleet(env.AI_KEYS)) {
@@ -147,17 +148,14 @@ async function fleetChat(env, sys, msgs) {
   }
   return null;
 }
-const BRAIN_SYS = "أنت كاتب نصوص مواقع بمستوى الشركات العالمية. تكتب بالعربية المبسطة الدافئة — بلا مبالغة وبلا عبارات فارغة.";
-function buildBrainPrompt(a) {
-  const g = (i) => (a[i] || "").slice(0, 220);
-  return `أجوبة صاحب نشاط جديد:
-النشاط: ${g(0)}
-الاسم: ${g(1)}
-خدماته: ${g(2)}
-ما يميزه: ${g(3)}
+const BRAIN_SYS = "You write world-class website copy. Match the client's language (English by default; Arabic if they used Arabic). Simple, warm, no fluff.";
+function buildBrainPrompt(transcript) {
+  const lines = transcript.filter(Boolean).slice(-14).map((l) => "- " + l.slice(0, 220)).join("\n");
+  return `Conversation with a new client:
+${lines || "(silent client)"}
 
-اكتب نصوص موقعه. أعد JSON حصراً بهذا الشكل بلا أي نص خارج:
-{"tagline":"سطر جذاب حتى 12 كلمة يذكر تخصصه","about":"فقرة من نحن من 25 إلى 45 كلمة تبرز ما يميزه","services":["ثلاث إلى ست خدمات، كل واحدة حتى 6 كلمات"]}`;
+Write their website copy. Reply with JSON only, no text outside:
+{"tagline":"catchy line, max 12 words","about":"25-45 words about section highlighting what makes them special","services":["3-6 services, max 6 words each"]}`;
 }
 function extractCopy(text) {
   try {
@@ -183,8 +181,10 @@ async function brainSite(env, answers) {
   return { copy, brain: copy ? "ai" : "fail" };
 }
 export {
+  AGENT_SYS,
   brainSite,
   buildBrainPrompt,
   extractCopy,
+  fleetChat,
   parseFleet
 };

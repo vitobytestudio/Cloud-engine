@@ -1,20 +1,17 @@
-/* ═══ الرحلة البشرية على مواقع VITOSITES — كروم فعلي يجرّب كالمستخدم ═══
-   الفحوص: تحميل بلا أخطاء كونسول (باستثناء جلب الخطوط البيئي) ولا مخالفة CSP /
-   الظهور المتسلسل / العدّادات / التحويم ثلاثي الأبعاد / طوابع القوالب الثلاثة /
-   الريلز / عدّاد التجربة / بلا فيض أفقي على الهاتف / لقطات للمالك */
+/* ═══ الرحلة البشرية على VITOSITES — كروم فعلي يجرّب كالمستخدم ═══
+   تختبر المنصة العالمية: الدردشة الحرة مع الوكيل ← «أنشئ موقعي» ← القوالب الثلاثة ← الأسئلة ←
+   البناء بنصوص العقل ← الموقع الحي بعدّاده ← القفل ← لغة عربية RTL. بلا أخطاء كونسول ولا مخالفة CSP. */
 "use strict";
 const fs = require("fs");
 const puppeteer = require("puppeteer-core");
 const chromium = require("@sparticuz/chromium").default;
 
 const BASE = process.env.VITO_BASE || "http://127.0.0.1:8796";
-const SUPER = process.env.VITO_SUPER || "/s/a5e8a307";   // موقع بقالب THE SUPER
-const PRO = process.env.VITO_PRO || "/s/73ce7f40";        // موقع بقالب PRO
-const TRIAL = process.env.VITO_TRIAL || "/s/7d4668d3";    // موقع بتجربة حية
 const OUT = "/home/user/Cloud-engine/vitosites/docs";
 
 /* إخفاق جلب الخطوط الخارجية خاصية بيئة للساندبوكس — في الإنتاج يجلبها متصفح الزائر */
 const envFail = (url, err) => /fonts\.(googleapis|gstatic)\.com/.test(url) && /ERR_(CONNECTION|NAME|INTERNET|TIMED)/.test(err || "");
+const envConsole = (m) => /Failed to load resource/.test(m.text()) && /fonts\.(googleapis|gstatic)/.test((m.location() && m.location().url) || "");
 
 (async () => {
   const exePath = process.env.CHROME_PATH || (await chromium.executablePath());
@@ -25,7 +22,6 @@ const envFail = (url, err) => /fonts\.(googleapis|gstatic)\.com/.test(url) && /E
     defaultViewport: { width: 1280, height: 800 },
   });
   const page = await browser.newPage();
-  /* headless-shell بلا مؤشر — نكسر matchMedia لنقطة دقيقة كي يُركَّب الميلان ونختبره بيد فعلية */
   await page.evaluateOnNewDocument(() => {
     const orig = window.matchMedia.bind(window);
     window.matchMedia = (q) => q.includes("pointer: fine")
@@ -33,111 +29,106 @@ const envFail = (url, err) => /fonts\.(googleapis|gstatic)\.com/.test(url) && /E
       : orig(q);
   });
   let consoleErrs = 0, csp = 0;
-  page.on("console", (m) => { if (m.type() === "error") { const u = (m.location() && m.location().url) || ""; if (/Failed to load resource/.test(m.text()) && /fonts\.(googleapis|gstatic)/.test(u)) return; consoleErrs++; if (/Content Security Policy|Refused/i.test(m.text())) csp++; } });
+  page.on("console", (m) => { if (m.type() === "error") { if (envConsole(m)) return; consoleErrs++; if (/Content Security Policy|Refused/i.test(m.text())) csp++; } });
   page.on("pageerror", () => consoleErrs++);
   page.on("requestfailed", (r) => { if (!envFail(r.url(), r.failure()?.errorText)) consoleErrs++; });
   const checks = [];
   const C = (name, ok, extra) => { checks.push(ok); console.log((ok ? "✓" : "✗") + " " + name + (extra ? " — " + extra : "")); };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const lastBot = async () => {
+    const bots = await page.$$("#chat .bub.bot");
+    return bots.length ? bots[bots.length - 1].evaluate((el) => el.innerText) : "";
+  };
+  const say = async (text) => {
+    await page.type("#c-in", text, { delay: 14 });
+    await page.keyboard.press("Enter");
+    await sleep(1400);
+  };
 
   try {
     fs.mkdirSync(OUT, { recursive: true });
 
-    /* 1) موقع THE SUPER — الطابع الذهبي */
-    await page.goto(BASE + SUPER, { waitUntil: "networkidle2", timeout: 30000 });
-    const errs1 = consoleErrs, csp1 = csp;
-    C("التحميل بلا أخطاء كونسول", errs1 === 0, "errors=" + errs1 + " csp=" + csp1);
-    C("لا مخالفة CSP", csp1 === 0, "السكربتات خارجية كما يجب");
-    const cls = await page.evaluate(() => document.body.className);
-    C("طابع THE SUPER", cls.includes("tpl-super"), cls);
-    const gold = await page.evaluate(() => getComputedStyle(document.body).getPropertyValue("--a2").trim());
-    C("التوهج الذهبي متصل", /ffd700/i.test(gold), "--a2=" + gold);
+    /* 1) الرئيسية — الإنجليزية افتراضياً والوكيل يرحب */
+    await page.goto(BASE + "/", { waitUntil: "networkidle2", timeout: 30000 });
+    const dir0 = await page.evaluate(() => document.documentElement.dir);
+    const greet = await lastBot();
+    C("الصفحة الرئيسية إنجليزية افتراضياً (LTR)", dir0 === "ltr", "dir=" + dir0);
+    C("الوكيل يرحب في الواجهة فور الفتح", /VITO's agent|Tap the button/i.test(greet), greet.slice(0, 60));
 
-    /* 2) الظهور المتسلسل — أول ما يفتح بلا تمرير */
-    await sleep(1600);
-    const rvIn0 = await page.$$eval(".rv-in", (e) => e.length);
-    const rvTotal = await page.$$eval("[data-rv]", (e) => e.length);
-    C("الظهور المتسلسل يعمل فور الفتح", rvIn0 > 0 && rvIn0 < rvTotal, rvIn0 + " ظهر من " + rvTotal);
+    /* 2) دردشة حرة — الوكيل يرد بذكاء (أسطول أو ردّ آمن) */
+    await say("I run a small coffee shop in Oran called Bean & Co");
+    const r1 = await lastBot();
+    C("الوكيل يرد على الدردشة الحرة", r1.length > 5 && r1 !== greet, r1.slice(0, 60));
+    await page.screenshot({ path: OUT + "/journey-chat.png" });
 
-    /* 3) التحويم ثلاثي الأبعاد — يد الفأرة تميل البطاقة */
-    const card = await page.$("[data-tilt]");
-    await card.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
-    await sleep(900);
-    let box = await card.boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
-    await sleep(240);
-    let tr = await card.evaluate((el) => el.style.transform);
-    if (!tr.includes("rotateY")) {
-      await card.evaluate((el) => {
-        const r = el.getBoundingClientRect();
-        el.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true }));
-      });
-      await sleep(200);
-      tr = await card.evaluate((el) => el.style.transform);
-    }
-    C("التحويم ثلاثي الأبعاد يميل", tr.includes("rotateY"), tr.slice(0, 56));
-
-    /* 4) التمرير — الظهور يكمل والعدّادات تحسب */
-    const totalH = await page.evaluate(() => document.body.scrollHeight);
-    for (let y = 0; y < totalH; y += 640) {
-      await page.evaluate((yy) => window.scrollTo({ top: yy, behavior: "instant" }), y);
-      await sleep(260);
-    }
+    /* 3) «أنشئ لي» → معرض القوالب الثلاثة */
+    await say("create my website");
     await sleep(1200);
-    const rvAll = await page.$$eval(".rv-in", (e) => e.length);
-    C("الظهور بالتمرير يكمل كاملاً", rvAll === rvTotal, rvAll + "/" + rvTotal);
-    const cnt = await page.$eval("[data-cnt]", (el) => el.textContent);
-    C("العدّادات تحسب فعلاً", cnt !== "00", "cnt=" + cnt);
-    const reelHref = await page.$$eval("a .reel", (els) => els.map((e) => e.parentElement.href || ""));
-    C("بطاقات الريلز بروابط إنستغرام", reelHref.length > 0 && reelHref.every((h) => /instagram\.com|instagr\.am/.test(h)), "n=" + reelHref.length);
+    const cards = await page.$$eval(".tpl-card", (e) => e.length);
+    C("معرض القوالب الثلاثة انفتح من كلام المستخدم", cards === 3, "cards=" + cards);
+    await page.screenshot({ path: OUT + "/journey-templates.png" });
 
-    /* 5) لقطة سطح المكتب للمالك */
-    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-    await sleep(1300);
-    await page.screenshot({ path: OUT + "/preview-super-desktop.png" });
+    /* 4) اختيار PRO → أول سؤال */
+    await page.click('.tpick[data-tpl="pro"]');
+    await sleep(1400);
+    const q1 = await lastBot();
+    C("بعد الاختيار الوكيل يسأل أول سؤال", /business/i.test(q1), q1.slice(0, 60));
 
-    /* 6) الهاتف — 390×844 بلا فيض أفقي + لقطة كاملة */
-    await page.setViewport({ width: 390, height: 844 });
-    await sleep(700);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    C("بلا فيض أفقي على الهاتف", overflow <= 1, "overflow=" + overflow + "px");
-    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-    await sleep(1100);
-    await page.screenshot({ path: OUT + "/preview-super-mobile.png", fullPage: true });
+    /* 5) الأسئلة الستة بسرعة بشرية */
+    const answers = ["coffee & pastries", "Bean & Co", "espresso, croissants, catering", "the coziest corner in Oran", "+213771112233", "none"];
+    for (const a of answers) await say(a);
+    await sleep(900);
+    const buildBtn = await page.$("#c-build");
+    C("الأسئلة اكتملت وزر البناء ظهر", !!buildBtn, "");
 
-    /* 7) موقع PRO — الطابع الزجاجي */
-    const p3 = await browser.newPage();
-    let err3 = 0;
-    p3.on("console", (m) => { if (m.type() === "error") { const u = (m.location() && m.location().url) || ""; if (/Failed to load resource/.test(m.text()) && /fonts\.(googleapis|gstatic)/.test(u)) return; err3++; } });
-    p3.on("pageerror", () => err3++);
-    p3.on("requestfailed", (r) => { if (!envFail(r.url(), r.failure()?.errorText)) err3++; });
-    await p3.goto(BASE + PRO, { waitUntil: "networkidle2", timeout: 30000 });
-    const cls3 = await p3.evaluate(() => document.body.className);
-    C("طابع PRO زجاجي بلا أخطاء", cls3.includes("tpl-pro") && err3 === 0, cls3 + " errors=" + err3);
-    await p3.screenshot({ path: OUT + "/preview-pro-desktop.png" });
-    await p3.close();
+    /* 6) البناء → نجاح + رابط + عدّاد */
+    if (buildBtn) {
+      await buildBtn.evaluate((el) => el.click());
+      await sleep(3000);
+      const link = await page.$("#chat .linkbox a");
+      const href = link ? await link.evaluate((el) => el.href) : "";
+      C("الوكيل بنى الموقع وأعطى الرابط الحي", /\/s\/[0-9a-f]{8}$/.test(href), href.replace(BASE, ""));
+      globalThis.__SITE = href.replace(BASE, "");
+      await page.screenshot({ path: OUT + "/journey-success.png" });
+    }
 
-    /* 8) موقع تجربة حي — عدّاد خارجي يعدّ */
-    const p2 = await browser.newPage();
-    let err2 = 0;
-    p2.on("console", (m) => { if (m.type() === "error") { const u = (m.location() && m.location().url) || ""; if (/Failed to load resource/.test(m.text()) && /fonts\.(googleapis|gstatic)/.test(u)) return; err2++; } });
-    p2.on("pageerror", () => err2++);
-    p2.on("requestfailed", (r) => { if (!envFail(r.url(), r.failure()?.errorText)) err2++; });
-    await p2.setViewport({ width: 390, height: 844 });
-    await p2.goto(BASE + TRIAL, { waitUntil: "networkidle2", timeout: 30000 });
-    const before = await p2.$eval("#cd", (el) => el.textContent);
-    await sleep(2300);
-    const after = await p2.$eval("#cd", (el) => el.textContent);
-    C("عدّاد التجربة يعدّ ثوانياً (خارجي CSP-safe)", /\d/.test(after) && after !== before, before + " ← " + after);
-    C("موقع التجربة بلا أخطاء", err2 === 0, "errors=" + err2);
-    await p2.screenshot({ path: OUT + "/preview-trial-mobile.png" });
-    await p2.close();
+    /* 7) اللغة العربية — زر «ع» يقلب RTL ويترجم */
+    await page.click('.lang-sw [data-l="ar"]');
+    await sleep(1000);
+    const dir2 = await page.evaluate(() => document.documentElement.dir);
+    const greet2 = await page.$eval("#chat .bub.bot", (el) => el.innerText);
+    C("التبديل للعربية يقلب RTL", dir2 === "rtl", "dir=" + dir2);
+    C("الترحيب بالعربية بعد التبديل", /الوكيل/.test(greet2), greet2.slice(0, 40));
+    const createAr = await page.$eval("#c-create", (el) => el.innerText).catch(() => "");
+    C("زر الإنشاء بالعربية «أنشئ موقعي»", /أنشئ/.test(createAr), createAr);
+
+    /* 8) الموقع الحي — عدّاد خادمي خارجي يعمل */
+    if (globalThis.__SITE) {
+      const p2 = await browser.newPage();
+      let err2 = 0;
+      p2.on("console", (m) => { if (m.type() === "error") { if (envConsole(m)) return; err2++; } });
+      p2.on("pageerror", () => err2++);
+      p2.on("requestfailed", (r) => { if (!envFail(r.url(), r.failure()?.errorText)) err2++; });
+      await p2.setViewport({ width: 390, height: 844 });
+      await p2.goto(BASE + globalThis.__SITE, { waitUntil: "networkidle2", timeout: 30000 });
+      const band = await p2.$eval(".tband", (el) => el.innerText).catch(() => "");
+      C("الموقع الجديد حي بشريط تجربة", /TRIAL|LIVE/i.test(band), band.slice(0, 60));
+      const before = await p2.$eval("#cd", (el) => el.textContent);
+      await sleep(2300);
+      const after = await p2.$eval("#cd", (el) => el.textContent);
+      C("عدّاد التجربة يعدّ (خارجي CSP-safe)", after !== before, before + " ← " + after);
+      C("الموقع الجديد بلا أخطاء كونسول", err2 === 0, "errors=" + err2);
+      const ovf = await p2.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      C("بلا فيض أفقي على الهاتف", ovf <= 1, "overflow=" + ovf + "px");
+      await p2.screenshot({ path: OUT + "/journey-site-mobile.png" });
+      await p2.close();
+    }
   } catch (e) {
-    C("الرحلة نفسها اكتملت", false, String(e).slice(0, 160));
+    C("الرحلة نفسها اكتملت", false, String(e).slice(0, 180));
   }
 
   await browser.close();
   const ok = checks.filter(Boolean).length, total = checks.length;
-  console.log(`\n═══ الرحلة البشرية: ${ok}/${total} ═══`);
+  console.log(`\n═══ الرحلة البشرية العالمية: ${ok}/${total} ═══`);
   process.exit(ok === total ? 0 : 1);
 })();
