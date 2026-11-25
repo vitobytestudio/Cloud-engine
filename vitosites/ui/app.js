@@ -102,7 +102,7 @@ rr("wizard", async () => {
     <div id="chat" class="chat"><div class="bub bot">أهلاً! أنا زكيل 👋 بضعة أسئلة وبنيلك موقعاً بمستوى الشركات العالمية. جاهز؟</div></div>
     <div id="wz-step"></div>
     <div class="inputrow" id="wz-row"><input id="wz-in" class="input" placeholder="اكتب جوابك هنا…" autocomplete="off"/><button class="btn primary" id="wz-send">إرسال</button></div>
-    <div id="wz-build" hidden>
+      <div id="wz-panel" hidden>
       <h3>اختر قالبك</h3>
       <div class="row chips">
         <button class="chip on" data-t="essential">Essential</button>
@@ -113,7 +113,7 @@ rr("wizard", async () => {
       <input type="file" id="wz-up" accept="image/*" multiple capture="environment" hidden/>
       <button class="btn ghost" id="wz-up-btn">📷 اختر صورك (حتى 6)</button>
       <div id="wz-prev" class="prevrow"></div>
-      <button class="btn primary big" id="wz-build">🚀 ابنِ موقعي الآن</button>
+      <button class="btn primary big" id="wz-do">🚀 ابنِ موقعي الآن</button>
       <p class="hint" id="wz-note">عند البناء يبدأ عدّاد التجربة 10 دقائق — هيّا!</p>
     </div>
   </div>`;
@@ -133,7 +133,7 @@ rr("wizard", async () => {
     try {
       const r = await api("/api/wizard/answer", { method: "POST", body: { wid, text: t } });
       answers++;
-      if (r.done) { bub("ممتاز! عندي كل ما أحتاج 🎯 جهّز صورتك واختر قالبك وبنيلك فوراً."); $("#wz-row").hidden = true; $("#wz-build").hidden = false; }
+      if (r.done) { bub("ممتاز! عندي كل ما أحتاج 🎯 جهّز صورتك واختر قالبك وبنيلك فوراً."); $("#wz-row").hidden = true; $("#wz-panel").hidden = false; }
       else bub(r.question);
     } catch (e) { bub("خطأ في الاتصال — أعد الإرسال."); }
   };
@@ -153,8 +153,8 @@ rr("wizard", async () => {
       $("#wz-prev").appendChild(im);
     }
   };
-  $("#wz-build").onclick = async () => {
-    const btn = $("#wz-build");
+  $("#wz-do").onclick = async () => {
+    const btn = $("#wz-do");
     btn.disabled = true; btn.textContent = "⏳ الزكيل يبني موقعك…";
     try {
       const r = await api("/api/wizard/build", { method: "POST", body: { wid, template: template(), images }, timeout: 90000 });
