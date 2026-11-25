@@ -56,7 +56,14 @@ jobs:
 
       - name: بوابة عقل الوكيل (أسطول AI_KEYS — تناوب وبرود وتصنيف موت المفاتيح وردّ آمن دائماً)
         working-directory: vitosites
-        run: npm run gate:brain
+        run: |
+          set +e
+          npm run gate:brain 2>&1 | tee gate.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          grep "✗" gate.log | head -6 | while IFS= read -r line; do echo "::error::${line:0:300}"; done
+          if [ "$RC" -ne 0 ]; then echo "::error::بوابة العقل سقطت — راجع أسطر ✗ أعلاه"; exit 1; fi
+          echo "::notice::بوابة العقل خضراء"
 
       - name: بوابة الرحلة الحية محلياً — الوكيل يبني ← موقع حي ← منح ← قفل ← فتح
         working-directory: vitosites
@@ -68,8 +75,9 @@ jobs:
           for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8796/api/health && break; sleep 2; done
           B=http://127.0.0.1:8796
           curl -s "$B/api/health" | grep -q '"ok":true' || { echo "::error::الخادم المحلي لم يقلع"; tail -n 20 dev.log; exit 1; }
-          # الأسعار من قاعدة المالك
+          # الأسعار من قاعدة المالك + دردشة الوكيل الحرة ترد دائماً (بمفاتيح أو بالردّ الآمن)
           curl -s "$B/api/prices" | grep -q '"essential"' || { echo "::error::الأسعار لا تُقرأ"; exit 1; }
+          curl -s -X POST "$B/api/agent/chat" -H 'content-type: application/json' -d '{"text":"hi there","lang":"en"}' | grep -q '"reply"' || { echo "::error::دردشة الوكيل لا ترد"; exit 1; }
           # الوكيل: ستة أسئلة ثم بناء
           WID=$(curl -s -X POST "$B/api/wizard/start" -H 'content-type: application/json' -d '{}' | jq -r .wid)
           for t in "تصوير" "استوديو ضوء" "بورتريه، منتجات، فيديو" "نلتقط روح العلامة" "+213771112233" "لا"; do

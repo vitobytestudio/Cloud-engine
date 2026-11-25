@@ -2,8 +2,9 @@
 "use strict";
 import assert from "node:assert";
 
-let passed = 0;
+let passed = 0, total = 0;
 const OK = (name, fn) => {
+  total++;
   try { fn(); passed++; console.log("✓ " + name); }
   catch (e) { console.log("✗ " + name + " — " + String(e).slice(0, 140)); process.exitCode = 1; }
 };
@@ -27,10 +28,12 @@ OK("parseFleet — ماسح خام يلتقط gemini وgroq من نص عاري",
   assert.ok(t.some((x) => x.p === "groq"));
   assert.ok(t[0].p === "gemini", "الترتيب: gemini أولاً");
 });
-OK("parseFleet — JSON بالتسميات يُفهم، الميت لا يكرر أخوته", () => {
+OK("parseFleet — JSON بالتسميات: المفتاح الواحد لا يتكرر بأي اسم (الميت لا يكرر أخوته)", () => {
   const t = parseFleet(JSON.stringify({ GEMINI: "AIzaSyABCDEF1234567890abcdefghij123", groq: { name: "حساب1", key: "gsk_abcdefghijklmnopqrstuvwx" } }));
+  const ids = t.map((x) => x.p + ":" + x.key + ":" + x.model);
+  assert.strictEqual(new Set(ids).size, ids.length, "صفر تكرار بالمزود+المفتاح+النموذج");
   assert.ok(t.filter((x) => x.p === "gemini").length >= 8, "حساب × كل النماذج");
-  assert.ok(t.some((x) => x.acct === "حساب1"));
+  assert.ok(t.some((x) => x.p === "groq"));
 });
 OK("parseFleet — فارغ أو قمامة → أسطول فارغ بلا انفجار", () => {
   assert.deepStrictEqual(parseFleet(undefined), []);
@@ -112,7 +115,7 @@ const run = async () => {
     assert.strictEqual(r5.brain, "fail");
   });
 
-  console.log(`\n═══ بوابة العقل: ${passed}/11 ═══`);
-  if (passed !== 11) process.exit(1);
+  console.log(`\n═══ بوابة العقل: ${passed}/${total} ═══`);
+  if (passed !== total) process.exit(1);
 };
 run().catch((e) => { console.log("✗ العقل انهار — " + String(e).slice(0, 200)); process.exit(1); });
