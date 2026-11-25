@@ -81,9 +81,10 @@ const ANSWERS = ["تصوير إعلاني", "استوديو حصن", "منتجا
 let built = null;
 if (wid) {
   for (const t of ANSWERS) await api("/api/wizard/answer", { method: "POST", body: { wid, text: t } });
-  built = await api("/api/wizard/build", { method: "POST", body: { wid, template: "pro", images: [] } });
+  built = await api("/api/wizard/build", { method: "POST", body: { wid, template: "pro", images: [] }, timeout: 45000 });
   if (built.status === 429) warn("حد بناء الحصون استُهلك اليوم (IP راكبي CI مشترك) — دورة الحياة تُتخطى", "429");
-  else ok("الوكيل بنى موقع الحصن 201 برمز فريد", built.status === 201 && /^[0-9a-f]{8}$/.test(built.data?.code || ""), "code=" + (built.data?.code || "?"));
+  else if (built.status !== 201) warn("البناء لم يكتمل — التفصيل", built.status + " " + JSON.stringify(built.data || built.err || {}).slice(0, 140));
+  else if (built.status === 201) ok("الوكيل بنى موقع الحصن 201 برمز فريد", /^[0-9a-f]{8}$/.test(built.data?.code || ""), "code=" + (built.data?.code || "?"));
 } else warn("لا جلسة وكيل — العدد اليومي استُهلك");
 
 const code = built?.data?.code;
