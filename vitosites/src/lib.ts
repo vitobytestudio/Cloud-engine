@@ -39,7 +39,7 @@ export function parseCookies(req: Request): Record<string, string> {
 }
 
 export function sessionCookie(token: string, https: boolean): string {
-  return `vs_s=${token}; Path=/; HttpOnly; SameSite=Lax;${https ? " Secure;" : ""} Max-Age=${30 * 86400}`;
+  return `vs_s=${token}; Path=/; HttpOnly; SameSite=Lax;${https ? " Secure;" : ""} Max-Age=${90 * 86400}`;
 }
 export const clearCookie = `vs_s=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 
@@ -47,7 +47,7 @@ export const clearCookie = `vs_s=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 export type Session = { userId: string; csrf: string };
 export async function createSession(env: Env, userId: string): Promise<{ token: string; csrf: string }> {
   const token = hex(24), csrf = hex(16);
-  await env.CACHE_KV.put("sess:" + token, JSON.stringify({ u: userId, csrf, exp: now() + 30 * 86400_000 }), { expirationTtl: 30 * 86400 });
+  await env.CACHE_KV.put("sess:" + token, JSON.stringify({ u: userId, csrf, exp: now() + 90 * 86400_000 }), { expirationTtl: 90 * 86400 });
   return { token, csrf };
 }
 export async function getSession(env: Env, req: Request): Promise<Session | null> {
