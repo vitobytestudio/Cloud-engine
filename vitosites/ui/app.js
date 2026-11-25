@@ -22,6 +22,24 @@ const T = {
     featP: ["All three identities", "12 images + multiple reels", "Priority build", "Your logo & colors"],
     featS: ["Everything in PRO", "THE SUPER golden glow", "Unlimited edits", "Direct studio support"],
     trialOnce: "One 10-minute live trial per site — at zero it locks and shows a WhatsApp checkout.",
+    heroTitle: "Your website, built while you chat.",
+    heroSub: "VITO's agent asks about your business, designs a world-class site, and puts it live with a free 10-minute trial — no signup, no card.",
+    hp1: "Agent-built in minutes — English & Arabic",
+    hp2: "Free 10-minute live trial on a real public link",
+    hp3: "Monthly plans — activate by WhatsApp in one message",
+    howEyebrow: "How it works", howTitle: "From chat to a live site in four steps",
+    s1t: "Chat with the agent", s1d: "Tell it about your business in your language. It asks the right questions — no forms, no jargon.",
+    s2t: "Pick a template, answer quickly", s2d: "Three world-class identities. Upload your photos straight from your phone.",
+    s3t: "Go live for 10 free minutes", s3d: "A real public link with a server-side countdown — share it everywhere.",
+    s4t: "Activate when you love it", s4d: "One WhatsApp message to the studio. Monthly, or 3/6/12 months in one payment.",
+    whoTitle: "Who it's for",
+    whoD: "Freelancers, agencies, shops and studios — anyone who needs a premium site today, not next month.",
+    plansEyebrow: "Pricing", popular: "MOST CHOSEN",
+    faqEyebrow: "FAQ", faqTitle: "Questions, answered",
+    faq1q: "Is the trial really free?", faq1a: "Yes — a full live site on a real public link for 10 minutes, once per site. No signup, no card.",
+    faq2q: "What happens when the countdown hits zero?", faq2a: "The site locks server-side and shows a WhatsApp checkout screen. Your content is saved — activation reopens it instantly.",
+    faq3q: "How do I pay?", faq3a: "Message the studio on WhatsApp: monthly, or 3/6/12 months at once. The owner grants your plan immediately.",
+    footNote: "World-class websites, built by an agent.",
     tplHint: "Perfect! Pick your identity — each template is a full world-class look. Then I'll ask you a few quick questions.",
     tplTitle: "Pick your template", choose: "Choose",
     building: "⏳ Building your site…", build: "🚀 Build my site now", buildNote: "Your 10-minute live trial starts the second I finish — ready?",
@@ -57,6 +75,24 @@ const T = {
     featP: ["القوالب الثلاثة كاملة", "12 صورة + ريلز متعددة", "أولوية في البناء", "شعارك وألوانك"],
     featS: ["كل شيء في PRO", "توهج THE SUPER الذهبي", "تعديلات غير محدودة", "دعم مباشر مع الاستوديو"],
     trialOnce: "تجربة حية 10 دقائق مرة واحدة لكل موقع — عند الصفر يُقفل وتظهر شاشة واتساب.",
+    heroTitle: "موقعك يُبنى وأنت تتحادث.",
+    heroSub: "وكيل فيتو يسألك عن نشاطك، يصمم موقعاً بمستوى الشركات العالمية، ويطلعه حياً بتجربة مجانية 10 دقائق — بلا تسجيل وبلا بطاقة.",
+    hp1: "يبنيه الوكيل في دقائق — بالعربية والإنجليزية",
+    hp2: "تجربة حية مجانية 10 دقائق برابط علني حقيقي",
+    hp3: "اشتراك شهري — التفعيل برسالة واتساب واحدة",
+    howEyebrow: "كيف تعمل", howTitle: "من الدردشة إلى موقع حي في أربع خطوات",
+    s1t: "تحادث الوكيل", s1d: "حدّثه عن نشاطك بلغتك. يسألك الأسئلة الصحيحة — بلا استمارات ولا مصطلحات.",
+    s2t: "اختر قالباً وأجب بسرعة", s2d: "ثلاث هويات عالمية. ارفع صورك من هاتفك مباشرة.",
+    s3t: "ينطلق حياً 10 دقائق مجاناً", s3d: "رابط علني حقيقي بعدّاد خادمي — شاركه في كل مكان.",
+    s4t: "فعّل عندما يعجبك", s4d: "رسالة واتساب واحدة للاستوديو. شهرياً، أو 3/6/12 شهراً دفعة واحدة.",
+    whoTitle: "لمن هذه المنصة؟",
+    whoD: "الفريلانسرز والوكالات والمتاجر والاستوديوهات — كل من يحتاج موقعاً بريميم اليوم لا الشهر القادم.",
+    plansEyebrow: "الأسعار", popular: "الأكثر اختياراً",
+    faqEyebrow: "أسئلة", faqTitle: "أسئلتك، مجابة",
+    faq1q: "هل التجربة مجانية فعلاً؟", faq1a: "نعم — موقع حي كامل برابط علني حقيقي لمدة 10 دقائق، مرة واحدة لكل موقع. بلا تسجيل وبلا بطاقة.",
+    faq2q: "ماذا يحدث عند وصول العدّاد للصفر؟", faq2a: "يُقفل الموقع خادمياً وتظهر شاشة تفعيل عبر واتساب. محتواك محفوظ — والتفعيل يفتحه فوراً.",
+    faq3q: "كيف أدفع؟", faq3a: "راسل الاستوديو على واتساب: شهرياً، أو 3/6/12 شهراً دفعة واحدة. المالك يمنح باقتك فوراً.",
+    footNote: "مواقع بمستوى عالمي، يبنيها الوكيل.",
     tplHint: "ممتاز! اختر هويتك — كل قالب عالمي كامل. بعدها أسألك بضعة أسئلة سريعة.",
     tplTitle: "اختر قالبك", choose: "اختر",
     building: "⏳ الوكيل يبني موقعك…", build: "🚀 ابنِ موقعي الآن", buildNote: "تجربتك الحية 10 دقائق تبدأ لحظة انتهاء البناء — جاهز؟",
@@ -146,32 +182,68 @@ rr("", async () => {
   try { const r = await api("/api/prices"); PRICES = r.prices; } catch {}
   view.innerHTML = `
   <header class="top">
-    <span class="brand" data-home>VITOSITES</span>
+    <span class="brand" data-home>VITO<b>SITES</b></span>
     <span class="sp"></span>
     <div class="lang-sw" role="group"><button data-l="en" class="${LANG === "en" ? "on" : ""}">EN</button><button data-l="ar" class="${LANG === "ar" ? "on" : ""}">ع</button></div>
     <a class="btn ghost sm" href="#/dash">${esc(t("dash"))}</a>
   </header>
-  <section class="hero chat-hero">
-    <div class="orbs" aria-hidden="true"><i></i><i></i><i></i></div>
-    <div class="chatbig" id="chat"></div>
-    <div class="chatrow">
-      <input id="c-in" class="input" placeholder="${esc(t("inputPh"))}" autocomplete="off"/>
-      <button class="btn primary" id="c-send">${esc(t("send"))}</button>
+  <section class="hero">
+    <div class="hero-inner">
+      <div class="hero-copy">
+        <span class="eyebrow">VITO BYTE STUDIO</span>
+        <h1>${esc(t("heroTitle"))}</h1>
+        <p class="hero-sub">${esc(t("heroSub"))}</p>
+        <ul class="hero-points">
+          <li>${esc(t("hp1"))}</li>
+          <li>${esc(t("hp2"))}</li>
+          <li>${esc(t("hp3"))}</li>
+        </ul>
+        <div class="chat-actions"><button class="btn primary big" id="c-create">🚀 ${esc(t("create"))}</button></div>
+      </div>
+      <div>
+        <div class="chatbig" id="chat"></div>
+        <div class="chatrow">
+          <input id="c-in" class="input" placeholder="${esc(t("inputPh"))}" autocomplete="off"/>
+          <button class="btn primary" id="c-send">${esc(t("send"))}</button>
+        </div>
+      </div>
     </div>
-    <div id="c-actions"><button class="btn primary big" id="c-create">🚀 ${esc(t("create"))}</button></div>
   </section>
-  <section class="sec"><h2>${esc(t("plansTitle"))}</h2>
+  <section class="sec band">
+    <p class="eyebrow-row">${esc(t("howEyebrow"))}</p>
+    <h2>${esc(t("howTitle"))}</h2>
+    <div class="steps">
+      ${[["1", "s1t", "s1d"], ["2", "s2t", "s2d"], ["3", "s3t", "s3d"], ["4", "s4t", "s4d"]].map(([n, tt, dd]) => `
+      <div class="step"><span class="n">${n}</span><b>${esc(t(tt))}</b><p>${esc(t(dd))}</p></div>`).join("")}
+    </div>
+  </section>
+  <section class="sec">
+    <div class="who">
+      <b>${esc(t("whoTitle"))}</b>
+      <p>${esc(t("whoD"))}</p>
+    </div>
+  </section>
+  <section class="sec band">
+    <p class="eyebrow-row">${esc(t("plansEyebrow"))}</p>
+    <h2>${esc(t("plansTitle"))}</h2>
     <div class="plans">
       ${["essential", "pro", "super"].map((k) => `
       <div class="plan ${k === "super" ? "super" : ""}">
+        ${k === "pro" ? `<span class="tag">${esc(t("popular"))}</span>` : ""}
         <b class="pn">${PL[k]}</b>
         <span class="pp">${money(PRICES[k] || 0)}<i>${esc(t("perMo"))}</i></span>
-        <ul>${T[LANG]["feat" + k[0].toUpperCase() + k.slice(1, 2)] ? "" : ""}${(t("feat" + (k === "essential" ? "E" : k === "pro" ? "P" : "S")) || []).map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
-        <button class="btn ${k === "super" ? "gold" : "ghost"}" data-plan="${k}">${esc(t("planBtn"))} ${PL[k]}</button>
+        <ul>${(t("feat" + (k === "essential" ? "E" : k === "pro" ? "P" : "S")) || []).map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
+        <button class="btn ${k === "super" ? "gold" : "primary"}" data-plan="${k}">${esc(t("planBtn"))}</button>
       </div>`).join("")}
     </div>
     <p class="hint" style="text-align:center;margin-top:18px">${esc(t("trialOnce"))}</p>
-  </section>`;
+  </section>
+  <section class="sec band faq">
+    <p class="eyebrow-row">${esc(t("faqEyebrow"))}</p>
+    <h2>${esc(t("faqTitle"))}</h2>
+    ${[["faq1q", "faq1a"], ["faq2q", "faq2a"], ["faq3q", "faq3a"]].map(([q, a]) => `<details><summary>${esc(t(q))}</summary><p>${esc(t(a))}</p></details>`).join("")}
+  </section>
+  <footer class="foot">VITO BYTE STUDIO © 2026 — ${esc(t("footNote"))}</footer>`;
 
   const chat = $("#chat");
   let SID = sessionStorage.getItem("vs_sid") || "";
@@ -208,7 +280,7 @@ rr("", async () => {
   const openGallery = () => {
     if (MODE !== "chat") return;
     MODE = "templates";
-    $("#c-actions").innerHTML = "";
+    const cc = $("#c-create"); if (cc) cc.style.display = "none";
     typing(false);
     bub(`<b>${esc(t("tplTitle"))}</b><br>${esc(t("tplHint"))}`, false, "wide");
     const feats = { essential: t("featE"), pro: t("featP"), super: t("featS") };
@@ -317,7 +389,7 @@ rr("wizard", async () => { sessionStorage.setItem("vs_open_gallery", "1"); go("#
 /* ─── المصادقة ─── */
 rr("auth", async () => {
   let mode = "login";
-  view.innerHTML = `<header class="top"><span class="brand" data-home>VITOSITES</span></header><div class="page" id="ab" style="padding-top:30px"></div>`;
+  view.innerHTML = `<header class="top"><span class="brand" data-home>VITO<b>SITES</b></span></header><div class="page" id="ab" style="padding-top:30px"></div>`;
   const box = $("#ab");
   const k0of = async (email, pass) => {
     const enc = new TextEncoder();
@@ -365,7 +437,7 @@ rr("dash", async () => {
   const r = await api("/api/me");
   const sites = r.sites || [];
   view.innerHTML = `
-  <header class="top"><span class="brand" data-home>VITOSITES</span><span class="sp"></span><span class="title">${esc(t("mine"))}</span><button class="btn ghost sm" id="lo">${esc(t("logout"))}</button></header>
+  <header class="top"><span class="brand" data-home>VITO<b>SITES</b></span><span class="sp"></span><span class="title">${esc(t("mine"))}</span><button class="btn ghost sm" id="lo">${esc(t("logout"))}</button></header>
   <div class="page">
     ${sites.length ? sites.map((x) => {
       const active = x.plan_expires_at && Date.now() < x.plan_expires_at;
@@ -400,7 +472,7 @@ rr("edit/:code", async (p) => {
   try { site = (await api("/api/site/" + p.code)).site; } catch { toast(t("claimNF")); go("#/dash"); return; }
   const d = site.data || {};
   view.innerHTML = `
-  <header class="top"><span class="brand" data-home>VITOSITES</span><span class="sp"></span><span class="title">${esc(t("editOf"))} ${esc(site.title)}</span></header>
+  <header class="top"><span class="brand" data-home>VITO<b>SITES</b></span><span class="sp"></span><span class="title">${esc(t("editOf"))} ${esc(site.title)}</span></header>
   <div class="page">
     <div class="field"><label>${esc(t("eTitle"))}</label><input class="input" id="e-title" value="${esc(site.title)}"/></div>
     <div class="field"><label>${esc(t("eTag"))}</label><input class="input" id="e-tag" value="${esc(d.tagline || "")}"/></div>
