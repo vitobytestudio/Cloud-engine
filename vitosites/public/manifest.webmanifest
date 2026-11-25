@@ -1,0 +1,11 @@
+{
+  "name": "VITOSITES — موقعك بمستوى الشركات العالمية",
+  "short_name": "VITOSITES",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07080d",
+  "theme_color": "#07080d",
+  "dir": "rtl",
+  "lang": "ar",
+  "icons": [{ "src": "/icon.png", "sizes": "512x512", "type": "image/png" }]
+}

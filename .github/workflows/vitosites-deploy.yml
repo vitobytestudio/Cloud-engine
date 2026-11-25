@@ -1,0 +1,189 @@
+name: "VITOSITES — نشر منصة بيع المواقع على workers.dev"
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "vitosites/**"
+      - ".github/workflows/vitosites-deploy.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "vitosites/**"
+      - ".github/workflows/vitosites-deploy.yml"
+  workflow_dispatch:
+    inputs:
+      setup_window_minutes:
+        description: "دقائق فتح نافذة إعداد اللوحة السرية (0 = مغلقة)"
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vitosites-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      WORKERS_URL: https://vitosites.vitobytestudio.workers.dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: تجهيز الحزم
+        working-directory: vitosites
+        run: npm ci || npm install --no-audit --no-fund
+
+      - name: فحص الأنواع (tsc صارم)
+        working-directory: vitosites
+        run: npx tsc --noEmit
+
+      - name: بناء الواجهة (esbuild minify — المصدر في المستودع فقط)
+        working-directory: vitosites
+        run: npm run build
+
+      - name: بوابة الرحلة الحية محلياً — زكيل يبني ← موقع حي ← منح ← قفل ← فتح
+        working-directory: vitosites
+        run: |
+          npx wrangler d1 execute vitosites-db --local -y --file schema.sql >/dev/null
+          npx wrangler d1 execute vitosites-db --local -y --file seed.sql >/dev/null
+          npx wrangler dev --port 8796 --local --var "ADMIN_SETUP_TOKEN:ci-drill-token" --var "ADMIN_SETUP_WINDOW_END:99999999999999" > dev.log 2>&1 &
+          WPID=$!
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8796/api/health && break; sleep 2; done
+          B=http://127.0.0.1:8796
+          curl -s "$B/api/health" | grep -q '"ok":true' || { echo "::error::الخادم المحلي لم يقلع"; tail -n 20 dev.log; exit 1; }
+          # الأسعار من قاعدة المالك
+          curl -s "$B/api/prices" | grep -q '"essential"' || { echo "::error::الأسعار لا تُقرأ"; exit 1; }
+          # الزكيل: ستة أسئلة ثم بناء
+          WID=$(curl -s -X POST "$B/api/wizard/start" -H 'content-type: application/json' -d '{}' | jq -r .wid)
+          for t in "تصوير" "استوديو ضوء" "بورتريه، منتجات، فيديو" "نلتقط روح العلامة" "+213771112233" "لا"; do
+            curl -s -X POST "$B/api/wizard/answer" -H 'content-type: application/json' -d "{\"wid\":\"$WID\",\"text\":\"$t\"}" >/dev/null
+          done
+          CODE=$(curl -s -X POST "$B/api/wizard/build" -H 'content-type: application/json' -d "{\"wid\":\"$WID\",\"template\":\"pro\",\"images\":[]}" | jq -r .code)
+          [ "$CODE" != "null" ] && [ -n "$CODE" ] || { echo "::error::الزكيل لم يبنِ موقعاً"; exit 1; }
+          # الموقع حي بشريط التجربة
+          curl -s "$B/s/$CODE" | grep -q 'data-end=' || { echo "::error::الموقع الجديد بلا عدّاد تجربة"; exit 1; }
+          # نافذة الإعداد تفتح اللوحة السرية
+          PANEL=$(curl -s "$B/setup/ci-drill-token" | jq -r .panel_path)
+          curl -s "$B$PANEL" | grep -q "لوحة VITOSITES" || { echo "::error::اللوحة السرية لا تُفتح من نافذة الإعداد"; exit 1; }
+          # منح باقة → الموقع حي بلا عدّاد، ثم إيقاف → قفل خادمي وشاشة واتساب
+          curl -s -X POST "$B/api/adm/grant" -H 'x-panel: ci-drill-token' -H 'content-type: application/json' -d "{\"code\":\"$CODE\",\"plan\":\"pro\",\"months\":1}" | grep -q '"ok":true' || { echo "::error::المنح فشل"; exit 1; }
+          curl -s "$B/s/$CODE" | grep -q 'data-end=' && { echo "::error::العدّاد ظاهر رغم الباقة الحية"; exit 1; }
+          curl -s -X POST "$B/api/adm/revoke" -H 'x-panel: ci-drill-token' -H 'content-type: application/json' -d "{\"code\":\"$CODE\"}" | grep -q '"ok":true' || { echo "::error::الإيقاف فشل"; exit 1; }
+          curl -s "$B/s/$CODE" | grep -q 'wa.me/213777845635' || { echo "::error::القفل بلا شاشة واتساب"; exit 1; }
+          # التسجيل محمي، وحد المعدل يحسم
+          curl -s -o /dev/null -w "%{http_code}" -X POST "$B/api/auth/register" -H 'content-type: application/json' -d '{"email":"x@y.dz","name":"تست","k0":"bad"}' | grep -q 400 || { echo "::error::التحقق قبل حد المعدل مكسور"; exit 1; }
+          kill $WPID 2>/dev/null || true
+          echo "::notice::بوابة الرحلة الحية محلياً: خضراء كاملة"
+
+      - name: قاعدة VITOSITES ومساحة KV (إنشاء برمجي إن لم توجدا)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        working-directory: vitosites
+        run: |
+          ACC="$CLOUDFLARE_ACCOUNT_ID"
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          RESP=$(curl -s -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$ACC/d1/database?per_page=100")
+          D1_ID=$(echo "$RESP" | jq -r '.result[] | select(.name=="vitosites-db") | .uuid' | head -1)
+          if [ -z "$D1_ID" ]; then
+            CR=$(curl -s -X POST -H "$AUTH" -H "content-type: application/json" \
+              "https://api.cloudflare.com/client/v4/accounts/$ACC/d1/database" \
+              -d '{"name":"vitosites-db"}')
+            D1_ID=$(echo "$CR" | jq -r '.result.uuid // empty')
+            echo "::notice::أُنشئت قاعدة vitosites-db الجديدة (نواة المنصة)"
+          else
+            echo "::notice::قاعدة vitosites-db قيد الاستخدام"
+          fi
+          [ -n "$D1_ID" ] || { echo "::error::تعذر تأمين قاعدة vitosites-db"; exit 1; }
+          KR=$(curl -s -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$ACC/storage/kv/namespaces?per_page=100")
+          KV_ID=$(echo "$KR" | jq -r '.result[] | select(.title=="vitosites-cache") | .id' | head -1)
+          if [ -z "$KV_ID" ]; then
+            CK=$(curl -s -X POST -H "$AUTH" -H "content-type: application/json" \
+              "https://api.cloudflare.com/client/v4/accounts/$ACC/storage/kv/namespaces" \
+              -d '{"title":"vitosites-cache"}')
+            KV_ID=$(echo "$CK" | jq -r '.result.id // empty')
+          fi
+          [ -n "$KV_ID" ] || { echo "::error::تعذر تجهيز مساحة KV"; exit 1; }
+          sed -i "s/00000000-0000-0000-0000-000000000000/$D1_ID/" wrangler.toml
+          sed -i "s/00000000000000000000000000000000/$KV_ID/" wrangler.toml
+          echo "::notice::D1 وKV جاهزان"
+
+      - name: المخطط والبذرة (idempotent — الأسعار بيد المالك ولا تُمسخ إلا هنا أول مرة)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        working-directory: vitosites
+        run: |
+          sed -i 's/ENVIRONMENT = "development"/ENVIRONMENT = "production"/' wrangler.toml
+          npx wrangler d1 execute vitosites-db --remote -y --file schema.sql
+          npx wrangler d1 execute vitosites-db --remote -y --file seed.sql
+          echo "::notice::مخطط VITOSITES وبذرة الأسعار الافتراضية مُطبّقة"
+
+      - name: مفتاح عقل الزكيل (سر AI_KEYS بالاصطلاح — إن وُجد)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        working-directory: vitosites
+        run: |
+          if [ -n "$AI_KEYS" ]; then
+            echo "$AI_KEYS" | npx wrangler secret put AI_KEYS
+            echo "::notice::AI_KEYS نُقل كسر للعامل — عقل الزكيل جاهز للمرحلة القادمة"
+          else
+            echo "::warning::AI_KEYS غير مضبوط — الزكيل يبني بالتركيب المبسط حتى يضاف"
+          fi
+        env:
+          AI_KEYS: ${{ secrets.AI_KEYS }}
+
+      - name: توكن رابط إعداد اللوحة السرية (سر — إن وُجد؛ بدونه الإعداد مغلق تماماً)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        working-directory: vitosites
+        run: |
+          if [ -n "$ADMIN_SETUP_TOKEN" ]; then
+            echo "$ADMIN_SETUP_TOKEN" | npx wrangler secret put ADMIN_SETUP_TOKEN
+            echo "::notice::ADMIN_SETUP_TOKEN نُقل كسر — رابط الإعداد: $WORKERS_URL/setup/<التوكن> (لا يُطبع التوكن أبداً)"
+          else
+            echo "::warning::ADMIN_SETUP_TOKEN غير مضبوط — الإعداد مغلق تماماً على VITOSITES حتى يضبطه المالك"
+          fi
+        env:
+          ADMIN_SETUP_TOKEN: ${{ secrets.ADMIN_SETUP_TOKEN }}
+
+      - name: النشر
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        working-directory: vitosites
+        env:
+          SETUP_WINDOW_MINUTES: ${{ github.event.inputs.setup_window_minutes || '0' }}
+        run: |
+          set +e
+          SETUP_END=$(( $(date +%s) * 1000 + ${SETUP_WINDOW_MINUTES:-0} * 60000 ))
+          echo "::notice::نافذة الإعداد: ${SETUP_WINDOW_MINUTES:-0} دقيقة (0 = مغلقة — كل نشر افتراضي يغلقها)"
+          npx wrangler deploy --var "ADMIN_SETUP_WINDOW_END:$SETUP_END" 2>&1 | tee deploy.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          if [ "$RC" -eq 0 ]; then echo "::notice::LIVE=$WORKERS_URL"; exit 0; fi
+          echo "::error::فشل النشر (rc=$RC) — نهاية سجل النشر:"
+          grep -aE "ERROR|✘|failed" deploy.log | tail -n 8 | while IFS= read -r line; do echo "::error::${line:0:900}"; done
+          exit 1
+
+      - name: فحص ما بعد النشر
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        working-directory: vitosites
+        run: |
+          URL="$WORKERS_URL"
+          sleep 5
+          H=$(curl -s "$URL/api/health")
+          echo "health: $H"
+          echo "$H" | grep -q '"ok":true' || { echo "::error::فحص /api/health فشل: $H"; exit 1; }
+          P=$(curl -s "$URL/api/prices")
+          echo "prices: $P"
+          echo "$P" | grep -q '"essential"' || { echo "::error::الأسعار لا تُقرأ من الإنتاج: ${P:0:300}"; exit 1; }
+          I=$(curl -s -o /dev/null -w "%{http_code}" "$URL/icon.png")
+          echo "icon: $I"
+          [ "$I" = 200 ] || { echo "::error::الأصول غير مخدومة"; exit 1; }
+          echo "::notice::VITOSITES حي على $URL — البوابة والزكيل والأسعار تعمل"
