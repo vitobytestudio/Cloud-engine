@@ -25,6 +25,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -51,8 +53,15 @@ jobs:
             git config user.name "vito-fortress"
             git config user.email "fortress@vitobytestudio.dev"
             git add docs/security/fortress-report.md
-            git commit -m "تقرير الحصن $(date -u +%FT%TZ) [fortress]" || true
-            # سباق الأرشفة: دورات pen والمنتجات الأخرى تدفع للتقرير أيضاً — أعد التوليد قبل الدفع وإلا ضاع التقرير
-            git pull --rebase origin main || true
-            git push || true
+            git commit -m "تقرير الحصن $(date -u +%FT%TZ) [fortress]" || { echo "::notice::التقرير بلا تغييرات — لا أرشفة"; exit 0; }
+            for i in 1 2 3; do
+              # سباق الأرشفة: دورات pen والمنتجات الأخرى تدفع للمستودع أثناء الحصن — أعد التوليد قبل الدفع
+              if git pull --rebase --autostash origin main && git push origin main; then
+                echo "::notice::التقرير مؤرشف على main ✓"; exit 0
+              fi
+              echo "::warning::محاولة أرشفة $i فشلت — إعادة بعد 10ث"; sleep 10
+            done
+            echo "::error::أرشفة التقرير فشلت بعد 3 محاولات — التقرير في ملخص الدورة فقط"; exit 1
+          else
+            echo "::warning::لا ملف تقرير في مساحة العمل — السكربتات لم تصل لخط الكتابة"
           fi
