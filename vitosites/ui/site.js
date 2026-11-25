@@ -1,5 +1,5 @@
-/* ═══ VITOSITES — محرك الأنيميشن العالمية للمواقع (CSP-safe: خارجي حصراً) ═══
-   scroll-reveal متسلسل + عدّادات + hover ثلاثي الأبعاد + parallax + عدّاد التجربة */
+/* ═══ VITOSITES — محرك الحركة العالمي (سكيل docs/design-system.md) ═══
+   fade + 12px متتالٍ + عدّادات حقيقية + عدّاد التجربة — بلا tilt ولا parallax (قديمان) */
 "use strict";
 (() => {
   const rm = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -23,7 +23,7 @@
 
   if (rm) { $$("[data-rv]").forEach((el) => el.classList.add("rv-in")); return; }
 
-  /* ── الظهور المتسلسل بالتمرير — مجموعات تتأرجح واحداً وراء واحد ── */
+  /* ── الظهور المتتالي بالتمرير — fade + 12px، جماعات واحدة وراء واحدة ── */
   const els = $$("[data-rv]");
   if (els.length && "IntersectionObserver" in window) {
     const groups = new Map();
@@ -34,14 +34,14 @@
       const g = el.closest("[data-rvg]") || document.body;
       const i = groups.get(g) || 0;
       groups.set(g, i + 1);
-      el.style.transitionDelay = Math.min(i * 85, 480) + "ms";
+      el.style.transitionDelay = Math.min(i * 80, 400) + "ms";
       io.observe(el);
     }
   } else {
     $$("[data-rv]").forEach((el) => el.classList.add("rv-in"));
   }
 
-  /* ── العدّادات — أرقام حقيقية من محتوى الموقع لا بيانات مفبركة ── */
+  /* ── العدّادات — أرقام حقيقية من محتوى الموقع ── */
   const cnts = $$("[data-cnt]");
   if (cnts.length) {
     if ("IntersectionObserver" in window) {
@@ -49,7 +49,7 @@
         for (const e of ents) if (e.isIntersecting) {
           const el = e.target, n = +el.dataset.cnt || 0, t0 = performance.now();
           const step = (t) => {
-            const p = Math.min(1, (t - t0) / 1100);
+            const p = Math.min(1, (t - t0) / 1000);
             el.textContent = String(Math.round(n * (1 - Math.pow(1 - p, 3)))).padStart(2, "0");
             if (p < 1) requestAnimationFrame(step);
           };
@@ -61,31 +61,5 @@
     } else {
       cnts.forEach((el) => (el.textContent = String(+el.dataset.cnt || 0).padStart(2, "0")));
     }
-  }
-
-  /* ── التحويم ثلاثي الأبعاد — بطاقات تميل بيد الفأرة ── */
-  if (matchMedia("(pointer: fine)").matches) {
-    $$("[data-tilt]").forEach((card) => {
-      card.addEventListener("pointermove", (ev) => {
-        if (ev.pointerType !== "mouse") return;
-        const r = card.getBoundingClientRect();
-        const x = (ev.clientX - r.left) / r.width - 0.5;
-        const y = (ev.clientY - r.top) / r.height - 0.5;
-        card.style.transform = "perspective(720px) rotateX(" + (-y * 7).toFixed(2) + "deg) rotateY(" + (x * 7).toFixed(2) + "deg) translateY(-3px)";
-      });
-      card.addEventListener("pointerleave", () => { card.style.transform = ""; });
-    });
-  }
-
-  /* ── parallax — كرات الهيرو تسبح مع التمرير ── */
-  const px = $$("[data-px]");
-  if (px.length) {
-    let raf = 0;
-    const on = () => {
-      raf = 0;
-      const y = scrollY;
-      for (const el of px) el.style.transform = "translate3d(0," + (y * (+el.dataset.px || 0.1)).toFixed(1) + "px,0)";
-    };
-    addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(on); }, { passive: true });
   }
 })();

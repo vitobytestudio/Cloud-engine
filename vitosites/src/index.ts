@@ -147,10 +147,13 @@ function composeSite(a: string[], template: string, lang: "en" | "ar"): { title:
   const title = clip(clean[1] || (lang === "ar" ? "موقعي" : "My site"), 60);
   const services = (clean[2] || "").split(/[،,\n]/).map((s) => clip(s.trim(), 48)).filter((s) => s.length >= 2).slice(0, 6);
   const ig = clean[5] && /^https:\/\//.test(clean[5].trim()) ? clean[5].trim() : "";
+  /* الصياغة المبسطة الذكية: جملة التميز بأصوات العميل هي السطر التعريفي، وكلامه كله فقرة من نحن */
+  const diff = (clean[3] || "").trim();
+  const firstLine = (diff.split(/[.!؟?\n،]/).find((x) => x.trim().length >= 8) || "").trim();
   const data: SiteData = {
     lang,
-    tagline: clip((clean[0] || "") + " — " + (clean[2] || "").split(/[،,\n]/)[0], 160),
-    about: clip(clean[3] || "", 600),
+    tagline: clip(firstLine || clean[0] || "", 120),
+    about: clip(diff, 600),
     services: services.length ? services : lang === "ar" ? ["خدماتنا المميزة"] : ["Our signature services"],
     phone: (clean[4] || "").replace(/[^0-9+]/g, "").slice(0, 15),
     instagram: ig,
@@ -259,11 +262,9 @@ route("POST", "/api/wizard/build", async (req, e) => {
     await e.CACHE_KV.put(`img:${key}.${ext}`, Uint8Array.from(atob(m[3] as string), (c) => c.charCodeAt(0)), { expirationTtl: 86400 * 400 });
     gallery.push(`/m/${key}.${ext}`);
   }
-  /* المحادثة الحرة مع الوكيل تلتحم بأجوبة الأسئلة — العقل يكتب من كلام العميل الحقيقي بلغته */
-  const chatLines = Array.isArray(b.chat) ? (b.chat as unknown[]).slice(-16).filter((x) => typeof x === "string" && x.trim()).map((x) => String(x).slice(0, 300)) : [];
   const { title, data } = composeSite(w.answers, template, lang);
-  /* عقل الوكيل الحقيقي — نصوص الموقع بالأسطول، وأي فشل يركب المبسط فوراً فلا بناء يتعطل */
-  const brain = await brainSite(e, [...chatLines, ...w.answers]);
+  /* عقل الوكيل بذاكرة خادمية — يقرأ كامل الدردشة من KV بمعرف الجلسة، وأي فشل يركب المبسط فوراً */
+  const brain = await brainSite(e, w.answers, str(b, "sid"));
   if (brain.copy) {
     data.tagline = clip(brain.copy.tagline, 160);
     data.about = clip(brain.copy.about, 600);
@@ -285,7 +286,7 @@ route("POST", "/api/wizard/build", async (req, e) => {
     }
   }
   if (!inserted) return bad("server", 500);
-  await audit(e, "build", `موقع ${finalCode} بُني بالوكيل (${template}) — العقل: ${brain.brain}`);
+  await audit(e, "build", `موقع ${finalCode} بُني بالوكيل (${template}) — العقل: ${brain.brain} ذاكرة:${brain.memory}`);
   return json({ ok: true, code: finalCode, url: new URL(req.url).origin + "/s/" + finalCode, trial_minutes: tmin, trial_end: now() + tmin * 60_000, brain: brain.brain }, 201);
 });
 
@@ -312,7 +313,7 @@ route("POST", "/api/agent/chat", async (req, e) => {
     ? "أنا هنا معك! اضغط «أنشئ موقعي» واختر قالبك، وأجهزه لك في دقائق 🚀"
     : "I'm right here with you! Tap \"Create my website\", pick a template, and I'll build it in minutes 🚀";
   msgs.push({ role: "assistant", content: reply });
-  await e.CACHE_KV.put("chat:" + sid, JSON.stringify({ msgs: msgs.slice(-30), lang }), { expirationTtl: 7200 });
+  await e.CACHE_KV.put("chat:" + sid, JSON.stringify({ msgs: msgs.slice(-40), lang }), { expirationTtl: 7 * 86400 });
   return json({ ok: true, sid, reply, brain: replyRaw ? "ai" : "fallback" });
 });
 

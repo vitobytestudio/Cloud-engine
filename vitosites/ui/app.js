@@ -180,12 +180,14 @@ async function render() {
 const INTENT = /(create|build|website|web ?site|my site|template|get started|أنشئ|ابني|ابنِ|ابدأ|موقع|قالب|جاهز)/i;
 rr("", async () => {
   try { const r = await api("/api/prices"); PRICES = r.prices; } catch {}
+  let ME = null;
+  try { ME = (await api("/api/me")).user; if (ME) { S.user = ME; sessionStorage.setItem("vs_user", JSON.stringify(ME)); } } catch {}
   view.innerHTML = `
   <header class="top">
     <span class="brand" data-home>VITO<b>SITES</b></span>
     <span class="sp"></span>
     <div class="lang-sw" role="group"><button data-l="en" class="${LANG === "en" ? "on" : ""}">EN</button><button data-l="ar" class="${LANG === "ar" ? "on" : ""}">ع</button></div>
-    <a class="btn ghost sm" href="#/dash">${esc(t("dash"))}</a>
+    <a class="btn ghost sm" href="#/dash">${ME ? esc(ME.name) : esc(t("dash"))}</a>
   </header>
   <section class="hero">
     <div class="hero-inner">
@@ -246,8 +248,7 @@ rr("", async () => {
   <footer class="foot">VITO BYTE STUDIO © 2026 — ${esc(t("footNote"))}</footer>`;
 
   const chat = $("#chat");
-  let SID = sessionStorage.getItem("vs_sid") || "";
-  let CHATLOG = JSON.parse(sessionStorage.getItem("vs_chat") || "[]");
+  let SID = localStorage.getItem("vs_sid") || "";
   let wid = "", answers = 0, images = [], TPL = "", MODE = "chat";
   const bub = (html, mine, cls) => { const d = document.createElement("div"); d.className = "bub " + (mine ? "me" : "bot") + (cls ? " " + cls : ""); d.innerHTML = html; chat.appendChild(d); chat.scrollTop = 1e6; return d; };
   const typing = (on) => { const ex = $("#tdots", chat); if (ex) ex.remove(); if (on) { const d = bub('<span class="dot"></span><span class="dot"></span><span class="dot"></span>', false, "tdots"); d.id = "tdots"; } };
@@ -261,9 +262,7 @@ rr("", async () => {
     typing(true);
     try {
       const r = await api("/api/agent/chat", { method: "POST", body: { sid: SID, text: v, lang: LANG } });
-      SID = r.sid; sessionStorage.setItem("vs_sid", SID);
-      CHATLOG.push(v); CHATLOG.push(r.reply || ""); CHATLOG = CHATLOG.slice(-16);
-      sessionStorage.setItem("vs_chat", JSON.stringify(CHATLOG));
+      SID = r.sid; localStorage.setItem("vs_sid", SID);
       typing(false); bub(esc(r.reply || ""));
       if (INTENT.test(v) && MODE === "chat") setTimeout(() => openGallery(), 650);
     } catch { typing(false); bub(esc(t("chatErr"))); }
@@ -317,7 +316,6 @@ rr("", async () => {
     const v = inp.value.trim();
     if (!v) return;
     inp.value = ""; bub(esc(v), true);
-    CHATLOG.push(v); CHATLOG = CHATLOG.slice(-16); sessionStorage.setItem("vs_chat", JSON.stringify(CHATLOG));
     if (MODE === "guided") {
       typing(true);
       try {
@@ -356,9 +354,8 @@ rr("", async () => {
       btn.disabled = true; btn.textContent = esc(t("building"));
       chat.scrollTop = 1e6;
       try {
-        const r = await api("/api/wizard/build", { method: "POST", body: { wid, template: TPL, images, chat: CHATLOG }, timeout: 90000 });
+        const r = await api("/api/wizard/build", { method: "POST", body: { wid, template: TPL, images, sid: SID }, timeout: 90000 });
         vibrate([10, 40, 10]);
-        sessionStorage.removeItem("vs_chat");
         bub(`<b>${esc(t("successTitle"))}</b><br><br>${esc(t("shareHint"))}
           <div class="linkbox"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a><button class="btn ghost sm" id="c-cp">${esc(t("copy"))}</button></div>
           <div class="count"><b id="c-cd">10:00</b><span>${esc(t("trialOnce"))}</span></div>

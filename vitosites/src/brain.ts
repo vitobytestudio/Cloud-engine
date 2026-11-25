@@ -161,7 +161,7 @@ export async function fleetChat(env: Env, sys: string, msgs: Msg[]): Promise<str
 }
 
 /* ═══ برومبت كتابة نصوص الموقع — قصير جوهري (قاعدة المالك): من كامل محادثة العميل، بلغته ═══ */
-const BRAIN_SYS = "You write world-class website copy. Match the client's language (English by default; Arabic if they used Arabic). Simple, warm, no fluff.";
+const BRAIN_SYS = "You write copy for world-class company websites - Linear/Superhuman calibre. Match the client's language (English by default; Arabic if they used Arabic). Hard rules: be concrete and specific; one clear value proposition; active voice; NEVER use cliches like 'passionate', 'we are the best', 'high quality', 'your trusted partner'; no filler words; tagline under 10 words stating exactly what they do and for whom; services are specific deliverables, not vague categories.";
 
 export function buildBrainPrompt(transcript: string[]): string {
   const lines = transcript.filter(Boolean).slice(-14).map((l) => "- " + l.slice(0, 220)).join("\n");
@@ -186,11 +186,29 @@ export function extractCopy(text: string): SiteCopy | null {
   }
 }
 
-export async function brainSite(env: Env, answers: string[]): Promise<{ copy: SiteCopy | null; brain: "ai" | "none" | "fail" }> {
+/* ذاكرة خادمية: كامل الدردشة الحرة يعيش في KV بمعرف الجلسة — العقل يقرأها كلها وقت البناء */
+async function chatMemory(env: Env, sid: string): Promise<string[]> {
+  if (!sid || !/^[0-9a-f]{8}$/.test(sid)) return [];
+  const raw = await env.CACHE_KV.get("chat:" + sid);
+  if (!raw) return [];
+  try {
+    const m = (JSON.parse(raw) as { msgs?: { role: string; content: string }[] }).msgs || [];
+    return m.slice(-20).map((x) => (x.role === "assistant" ? "agent: " : "client: ") + String(x.content || "").slice(0, 240));
+  } catch { return []; }
+}
+
+export async function brainSite(env: Env, answers: string[], sid = ""): Promise<{ copy: SiteCopy | null; brain: "ai" | "none" | "fail"; memory: number }> {
   const targets = parseFleet(env.AI_KEYS);
-  if (!targets.length) return { copy: null, brain: "none" };
-  const text = await fleetChat(env, BRAIN_SYS, [{ role: "user", content: buildBrainPrompt(answers) }]);
-  if (!text) return { copy: null, brain: "fail" };
+  if (!targets.length) return { copy: null, brain: "none", memory: 0 };
+  const memory = await chatMemory(env, sid);
+  const seen = new Set<string>();
+  const transcript = [...memory, ...answers.map((a) => "client: " + a)].filter((l) => {
+    const k = l.toLowerCase().trim();
+    if (seen.has(k) || k.replace("client:", "").trim().length < 2) return false;
+    seen.add(k); return true;
+  });
+  const text = await fleetChat(env, BRAIN_SYS, [{ role: "user", content: buildBrainPrompt(transcript) }]);
+  if (!text) return { copy: null, brain: "fail", memory: memory.length };
   const copy = extractCopy(text);
-  return { copy, brain: copy ? "ai" : "fail" };
+  return { copy, brain: copy ? "ai" : "fail", memory: memory.length };
 }
