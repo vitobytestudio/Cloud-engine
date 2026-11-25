@@ -8,6 +8,7 @@ const REPO = process.env.GITHUB_REPOSITORY || "vitobytestudio/Cloud-engine";
 const WANT = [
   "NEXUS — نشر على workers.dev",
   "NAKSAB — نشر على workers.dev",
+  "VITOSITES — نشر منصة بيع المواقع على workers.dev",
 ];
 const DEADLINE = Date.now() + 35 * 60_000;
 
