@@ -54,7 +54,7 @@ jobs:
         working-directory: vitosites
         run: npm run build
 
-      - name: بوابة الرحلة الحية محلياً — زكيل يبني ← موقع حي ← منح ← قفل ← فتح
+      - name: بوابة الرحلة الحية محلياً — الوكيل يبني ← موقع حي ← منح ← قفل ← فتح
         working-directory: vitosites
         run: |
           npx wrangler d1 execute vitosites-db --local -y --file schema.sql >/dev/null
@@ -66,13 +66,13 @@ jobs:
           curl -s "$B/api/health" | grep -q '"ok":true' || { echo "::error::الخادم المحلي لم يقلع"; tail -n 20 dev.log; exit 1; }
           # الأسعار من قاعدة المالك
           curl -s "$B/api/prices" | grep -q '"essential"' || { echo "::error::الأسعار لا تُقرأ"; exit 1; }
-          # الزكيل: ستة أسئلة ثم بناء
+          # الوكيل: ستة أسئلة ثم بناء
           WID=$(curl -s -X POST "$B/api/wizard/start" -H 'content-type: application/json' -d '{}' | jq -r .wid)
           for t in "تصوير" "استوديو ضوء" "بورتريه، منتجات، فيديو" "نلتقط روح العلامة" "+213771112233" "لا"; do
             curl -s -X POST "$B/api/wizard/answer" -H 'content-type: application/json' -d "{\"wid\":\"$WID\",\"text\":\"$t\"}" >/dev/null
           done
           CODE=$(curl -s -X POST "$B/api/wizard/build" -H 'content-type: application/json' -d "{\"wid\":\"$WID\",\"template\":\"pro\",\"images\":[]}" | jq -r .code)
-          [ "$CODE" != "null" ] && [ -n "$CODE" ] || { echo "::error::الزكيل لم يبنِ موقعاً"; exit 1; }
+          [ "$CODE" != "null" ] && [ -n "$CODE" ] || { echo "::error::الوكيل لم يبنِ موقعاً"; exit 1; }
           # الموقع حي بشريط التجربة
           curl -s "$B/s/$CODE" | grep -q 'data-end=' || { echo "::error::الموقع الجديد بلا عدّاد تجربة"; exit 1; }
           # نافذة الإعداد تفتح اللوحة السرية
@@ -128,15 +128,15 @@ jobs:
           npx wrangler d1 execute vitosites-db --remote -y --file seed.sql
           echo "::notice::مخطط VITOSITES وبذرة الأسعار الافتراضية مُطبّقة"
 
-      - name: مفتاح عقل الزكيل (سر AI_KEYS بالاصطلاح — إن وُجد)
+      - name: مفتاح عقل الوكيل (سر AI_KEYS بالاصطلاح — إن وُجد)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         working-directory: vitosites
         run: |
           if [ -n "$AI_KEYS" ]; then
             echo "$AI_KEYS" | npx wrangler secret put AI_KEYS
-            echo "::notice::AI_KEYS نُقل كسر للعامل — عقل الزكيل جاهز للمرحلة القادمة"
+            echo "::notice::AI_KEYS نُقل كسر للعامل — عقل الوكيل جاهز للمرحلة القادمة"
           else
-            echo "::warning::AI_KEYS غير مضبوط — الزكيل يبني بالتركيب المبسط حتى يضاف"
+            echo "::warning::AI_KEYS غير مضبوط — الوكيل يبني بالتركيب المبسط حتى يضاف"
           fi
         env:
           AI_KEYS: ${{ secrets.AI_KEYS }}
@@ -186,4 +186,4 @@ jobs:
           I=$(curl -s -o /dev/null -w "%{http_code}" "$URL/icon.png")
           echo "icon: $I"
           [ "$I" = 200 ] || { echo "::error::الأصول غير مخدومة"; exit 1; }
-          echo "::notice::VITOSITES حي على $URL — البوابة والزكيل والأسعار تعمل"
+          echo "::notice::VITOSITES حي على $URL — البوابة والوكيل والأسعار تعمل"

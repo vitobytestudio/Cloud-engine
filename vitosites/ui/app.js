@@ -1,4 +1,4 @@
-/* ═══ VITOSITES UI — الزكيل في الواجهة ينتظر الزائر (قرار المالك) ═══ */
+/* ═══ VITOSITES UI — الوكيل في الواجهة ينتظر الزائر (قرار المالك) ═══ */
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -63,7 +63,7 @@ async function render() {
   go("#/");
 }
 
-/* ─── الرئيسية: هيرو + الزكيل ينتظر + الأسعار ─── */
+/* ─── الرئيسية: هيرو + الوكيل ينتظر + الأسعار ─── */
 rr("", async () => {
   try { const r = await api("/api/prices"); PRICES = r.prices; } catch {}
   view.innerHTML = `
@@ -72,7 +72,7 @@ rr("", async () => {
     <span class="mark">VITO BYTE STUDIO</span>
     <h1>موقعك بمستوى <b>الشركات العالمية</b></h1>
     <p>الوكيل الذكي يسألك بضعة أسئلة، يبني موقعك كاملاً، وتجرّبه حياً 10 دقائق — بلا تسجيل ولا بطاقة.</p>
-    <button class="btn primary big" id="w-go">ابدأ مع الزكيل ←</button>
+    <button class="btn primary big" id="w-go">ابدأ مع الوكيل ←</button>
   </header>
   <section class="sec"><h2>الباقات — دفع شهري أو عدة أشهر دفعة واحدة</h2>
     <div class="plans">
@@ -94,12 +94,12 @@ rr("", async () => {
   $$("[data-plan]").forEach((b) => (b.onclick = () => go("#/wizard")));
 });
 
-/* ─── الزكيل: محادثة + رفع من الهاتف + قالب + بناء ─── */
+/* ─── الوكيل: محادثة + رفع من الهاتف + قالب + بناء ─── */
 rr("wizard", async () => {
   view.innerHTML = `
-  <header class="top"><span class="brand" data-home>VITOSITES</span><span class="sp"></span><span class="title">الزكيل يبني موقعك</span></header>
+  <header class="top"><span class="brand" data-home>VITOSITES</span><span class="sp"></span><span class="title">الوكيل يبني موقعك</span></header>
   <div class="page wiz">
-    <div id="chat" class="chat"><div class="bub bot">أهلاً! أنا زكيل 👋 بضعة أسئلة وبنيلك موقعاً بمستوى الشركات العالمية. جاهز؟</div></div>
+    <div id="chat" class="chat"><div class="bub bot">أهلاً! أنا الوكيل 👋 بضعة أسئلة وبنيلك موقعاً بمستوى الشركات العالمية. جاهز؟</div></div>
     <div id="wz-step"></div>
     <div class="inputrow" id="wz-row"><input id="wz-in" class="input" placeholder="اكتب جوابك هنا…" autocomplete="off"/><button class="btn primary" id="wz-send">إرسال</button></div>
       <div id="wz-panel" hidden>
@@ -155,7 +155,7 @@ rr("wizard", async () => {
   };
   $("#wz-do").onclick = async () => {
     const btn = $("#wz-do");
-    btn.disabled = true; btn.textContent = "⏳ الزكيل يبني موقعك…";
+    btn.disabled = true; btn.textContent = "⏳ الوكيل يبني موقعك…";
     try {
       const r = await api("/api/wizard/build", { method: "POST", body: { wid, template: template(), images }, timeout: 90000 });
       vibrate([10, 40, 10]);
@@ -249,11 +249,11 @@ rr("dash", async () => {
         <p class="hint">${active ? "ينتهي: " + new Date(x.plan_expires_at).toLocaleDateString("ar-DZ") : trial ? "القفل بعد انتهاء العدّاد — فعّل عبر واتساب" : "بانتظار التفعيل من الاستوديو"}</p>
         <div class="row"><a class="btn ghost" href="/s/${x.code}" target="_blank">فتح الموقع</a><a class="btn ghost" href="#/edit/${x.code}">تحرير</a></div>
       </div>`;
-    }).join("") : `<p class="hint">لا مواقع بعد — ابنِ أول موقعك مع الزكيل أو ادّعِ موقعك برمزه.</p>`}
+    }).join("") : `<p class="hint">لا مواقع بعد — ابنِ أول موقعك مع الوكيل أو ادّعِ موقعك برمزه.</p>`}
     <h2 style="margin-top:26px">ادّعاء موقع جُهّز لك</h2>
     <div class="row"><input class="input" id="cl-code" placeholder="رمز الموقع (8 أحرف)" dir="ltr" size="12"/><button class="btn primary" id="cl-go">ادّعِ</button></div>
     <div id="cl-msg" class="msg"></div>
-    <button class="btn primary big" style="margin-top:22px" onclick="location.hash='#/wizard'">🚀 موقع جديد مع الزكيل</button>
+    <button class="btn primary big" style="margin-top:22px" onclick="location.hash='#/wizard'">🚀 موقع جديد مع الوكيل</button>
   </div>`;
   view.addEventListener("click", (e) => {
     if (e.target.closest("[data-home]")) go("#/");

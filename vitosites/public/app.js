@@ -4,7 +4,7 @@
     <span class="mark">VITO BYTE STUDIO</span>
     <h1>موقعك بمستوى <b>الشركات العالمية</b></h1>
     <p>الوكيل الذكي يسألك بضعة أسئلة، يبني موقعك كاملاً، وتجرّبه حياً 10 دقائق — بلا تسجيل ولا بطاقة.</p>
-    <button class="btn primary big" id="w-go">ابدأ مع الزكيل ←</button>
+    <button class="btn primary big" id="w-go">ابدأ مع الوكيل ←</button>
   </header>
   <section class="sec"><h2>الباقات — دفع شهري أو عدة أشهر دفعة واحدة</h2>
     <div class="plans">
@@ -22,9 +22,9 @@
     </div>
     <p class="hint">التجربة 10 دقائق مرة واحدة لكل موقع — بعدها شاشة تفعيل عبر واتساب الاستوديو مباشرة.</p>
   </section>`,$("#w-go").onclick=()=>go("#/wizard"),$$("[data-plan]").forEach(t=>t.onclick=()=>go("#/wizard"))}),rr("wizard",async()=>{view.innerHTML=`
-  <header class="top"><span class="brand" data-home>VITOSITES</span><span class="sp"></span><span class="title">الزكيل يبني موقعك</span></header>
+  <header class="top"><span class="brand" data-home>VITOSITES</span><span class="sp"></span><span class="title">الوكيل يبني موقعك</span></header>
   <div class="page wiz">
-    <div id="chat" class="chat"><div class="bub bot">أهلاً! أنا زكيل 👋 بضعة أسئلة وبنيلك موقعاً بمستوى الشركات العالمية. جاهز؟</div></div>
+    <div id="chat" class="chat"><div class="bub bot">أهلاً! أنا الوكيل 👋 بضعة أسئلة وبنيلك موقعاً بمستوى الشركات العالمية. جاهز؟</div></div>
     <div id="wz-step"></div>
     <div class="inputrow" id="wz-row"><input id="wz-in" class="input" placeholder="اكتب جوابك هنا…" autocomplete="off"/><button class="btn primary" id="wz-send">إرسال</button></div>
       <div id="wz-panel" hidden>
@@ -41,7 +41,7 @@
       <button class="btn primary big" id="wz-do">🚀 ابنِ موقعي الآن</button>
       <p class="hint" id="wz-note">عند البناء يبدأ عدّاد التجربة 10 دقائق — هيّا!</p>
     </div>
-  </div>`;let t="",a=0,i=[];const l=$("#chat"),e=(s,n)=>{const r=document.createElement("div");r.className="bub "+(n?"me":"bot"),r.textContent=s,l.appendChild(r),l.scrollTop=1e6};view.addEventListener("click",s=>{s.target.closest("[data-home]")&&go("#/")});try{const s=await api("/api/wizard/start",{method:"POST",body:{}});t=s.wid,e(s.question)}catch{e("محاولات كثيرة اليوم — عد غداً أو راسل واتساب الاستوديو."),$("#wz-row").hidden=!0}const o=async()=>{const s=$("#wz-in"),n=s.value.trim();if(n){s.value="",e(n,!0);try{const r=await api("/api/wizard/answer",{method:"POST",body:{wid:t,text:n}});a++,r.done?(e("ممتاز! عندي كل ما أحتاج 🎯 جهّز صورتك واختر قالبك وبنيلك فوراً."),$("#wz-row").hidden=!0,$("#wz-panel").hidden=!1):e(r.question)}catch{e("خطأ في الاتصال — أعد الإرسال.")}}};$("#wz-send").onclick=o,$("#wz-in").onkeydown=s=>{s.key==="Enter"&&o()},$$(".chip[data-t]").forEach(s=>s.onclick=()=>{$$(".chip[data-t]").forEach(n=>n.classList.remove("on")),s.classList.add("on")});let c=()=>($$(".chip[data-t]").find(s=>s.classList.contains("on"))||{}).dataset?.t||"essential";$("#wz-up-btn").onclick=()=>$("#wz-up").click(),$("#wz-up").onchange=async s=>{const n=[...s.target.files].slice(0,6-i.length);for(const r of n){if(!/^image\//.test(r.type))continue;const p=await compressImage(r);i.push(p);const d=document.createElement("img");d.src=p,d.className="prev",$("#wz-prev").appendChild(d)}},$("#wz-do").onclick=async()=>{const s=$("#wz-do");s.disabled=!0,s.textContent="⏳ الزكيل يبني موقعك…";try{const n=await api("/api/wizard/build",{method:"POST",body:{wid:t,template:c(),images:i},timeout:9e4});vibrate([10,40,10]),view.innerHTML=`
+  </div>`;let t="",a=0,i=[];const l=$("#chat"),e=(s,n)=>{const r=document.createElement("div");r.className="bub "+(n?"me":"bot"),r.textContent=s,l.appendChild(r),l.scrollTop=1e6};view.addEventListener("click",s=>{s.target.closest("[data-home]")&&go("#/")});try{const s=await api("/api/wizard/start",{method:"POST",body:{}});t=s.wid,e(s.question)}catch{e("محاولات كثيرة اليوم — عد غداً أو راسل واتساب الاستوديو."),$("#wz-row").hidden=!0}const o=async()=>{const s=$("#wz-in"),n=s.value.trim();if(n){s.value="",e(n,!0);try{const r=await api("/api/wizard/answer",{method:"POST",body:{wid:t,text:n}});a++,r.done?(e("ممتاز! عندي كل ما أحتاج 🎯 جهّز صورتك واختر قالبك وبنيلك فوراً."),$("#wz-row").hidden=!0,$("#wz-panel").hidden=!1):e(r.question)}catch{e("خطأ في الاتصال — أعد الإرسال.")}}};$("#wz-send").onclick=o,$("#wz-in").onkeydown=s=>{s.key==="Enter"&&o()},$$(".chip[data-t]").forEach(s=>s.onclick=()=>{$$(".chip[data-t]").forEach(n=>n.classList.remove("on")),s.classList.add("on")});let c=()=>($$(".chip[data-t]").find(s=>s.classList.contains("on"))||{}).dataset?.t||"essential";$("#wz-up-btn").onclick=()=>$("#wz-up").click(),$("#wz-up").onchange=async s=>{const n=[...s.target.files].slice(0,6-i.length);for(const r of n){if(!/^image\//.test(r.type))continue;const p=await compressImage(r);i.push(p);const d=document.createElement("img");d.src=p,d.className="prev",$("#wz-prev").appendChild(d)}},$("#wz-do").onclick=async()=>{const s=$("#wz-do");s.disabled=!0,s.textContent="⏳ الوكيل يبني موقعك…";try{const n=await api("/api/wizard/build",{method:"POST",body:{wid:t,template:c(),images:i},timeout:9e4});vibrate([10,40,10]),view.innerHTML=`
       <div class="page done">
         <div class="ok">🎉</div>
         <h2>موقعك جاهز بمستوى الشركات العالمية!</h2>
@@ -66,11 +66,11 @@
         <div class="sc-h"><b>${esc(i.title||i.code)}</b><span class="badge ${l?"on":"off"}">${l?PL[i.plan_id]+" — حي":e?"تجربة حية":"مقفل 🔒"}</span></div>
         <p class="hint">${l?"ينتهي: "+new Date(i.plan_expires_at).toLocaleDateString("ar-DZ"):e?"القفل بعد انتهاء العدّاد — فعّل عبر واتساب":"بانتظار التفعيل من الاستوديو"}</p>
         <div class="row"><a class="btn ghost" href="/s/${i.code}" target="_blank">فتح الموقع</a><a class="btn ghost" href="#/edit/${i.code}">تحرير</a></div>
-      </div>`}).join(""):'<p class="hint">لا مواقع بعد — ابنِ أول موقعك مع الزكيل أو ادّعِ موقعك برمزه.</p>'}
+      </div>`}).join(""):'<p class="hint">لا مواقع بعد — ابنِ أول موقعك مع الوكيل أو ادّعِ موقعك برمزه.</p>'}
     <h2 style="margin-top:26px">ادّعاء موقع جُهّز لك</h2>
     <div class="row"><input class="input" id="cl-code" placeholder="رمز الموقع (8 أحرف)" dir="ltr" size="12"/><button class="btn primary" id="cl-go">ادّعِ</button></div>
     <div id="cl-msg" class="msg"></div>
-    <button class="btn primary big" style="margin-top:22px" onclick="location.hash='#/wizard'">🚀 موقع جديد مع الزكيل</button>
+    <button class="btn primary big" style="margin-top:22px" onclick="location.hash='#/wizard'">🚀 موقع جديد مع الوكيل</button>
   </div>`,view.addEventListener("click",i=>{i.target.closest("[data-home]")&&go("#/"),i.target.closest("#lo")&&api("/api/auth/logout",{method:"POST"}).finally(()=>{S.user=null,S.csrf="",sessionStorage.clear(),go("#/")})}),$("#cl-go").onclick=async()=>{const i=$("#cl-code").value.trim().toLowerCase();try{await api("/api/site/claim",{method:"POST",body:{code:i}}),toast("أُلحق الموقع بحسابك ✓"),render()}catch(l){$("#cl-msg").textContent=l.error==="already_owned"?"الموقع مملوك لحساب آخر":l.error==="not_found"?"رمز غير موجود":"خطأ — تحقق من الرمز"}}}),rr("edit/:code",async t=>{if(!S.user&&!(await me())?.user){go("#/auth");return}let a;try{a=(await api("/api/site/"+t.code)).site}catch{toast("الموقع غير موجود أو ليس لك"),go("#/dash");return}const i=a.data||{};view.innerHTML=`
   <header class="top"><span class="brand" data-home>VITOSITES</span><span class="sp"></span><span class="title">تحرير: ${esc(a.title)}</span></header>
   <div class="page">
