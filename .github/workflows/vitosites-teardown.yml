@@ -1,0 +1,65 @@
+name: "VITOSITES — تفكيك نهائي من الإنتاج (أمر المالك: حذف المنصة كاملة)"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vitosites-teardown
+  cancel-in-progress: false
+
+jobs:
+  teardown:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: حذف الويكر vitosites + قاعدة vitosites-db + مساحة vitosites-cache
+        run: |
+          set -euo pipefail
+          ACC="$CLOUDFLARE_ACCOUNT_ID"
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          BASE="https://api.cloudflare.com/client/v4/accounts/$ACC"
+
+          echo "── الويكر ──"
+          curl -s -X DELETE -H "$AUTH" "$BASE/workers/scripts/vitosites" | jq -c '{success, errors}' || true
+
+          echo "── مساحة KV ──"
+          KVID=$(curl -s -H "$AUTH" "$BASE/storage/kv/namespaces?per_page=100" | jq -r '.result[] | select(.title=="vitosites-cache") | .id' | head -1)
+          if [ -n "$KVID" ]; then
+            curl -s -X DELETE -H "$AUTH" "$BASE/storage/kv/namespaces/$KVID" | jq -c '{success, errors}'
+          else
+            echo "::notice::مساحة vitosites-cache غير موجودة أصلاً"
+          fi
+
+          echo "── قاعدة D1 ──"
+          DBID=$(curl -s -H "$AUTH" "$BASE/d1/database?per_page=100" | jq -r '.result[] | select(.name=="vitosites-db") | .uuid' | head -1)
+          if [ -n "$DBID" ]; then
+            curl -s -X DELETE -H "$AUTH" "$BASE/d1/database/$DBID" | jq -c '{success, errors}'
+          else
+            echo "::notice::قاعدة vitosites-db غير موجودة أصلاً"
+          fi
+
+      - name: تحقق نهائي — لا بقايا
+        run: |
+          set -euo pipefail
+          ACC="$CLOUDFLARE_ACCOUNT_ID"
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          BASE="https://api.cloudflare.com/client/v4/accounts/$ACC"
+          sleep 3
+          W=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" "$BASE/workers/scripts/vitosites")
+          K=$(curl -s -H "$AUTH" "$BASE/storage/kv/namespaces?per_page=100" | jq '[.result[] | select(.title=="vitosites-cache")] | length')
+          D=$(curl -s -H "$AUTH" "$BASE/d1/database?per_page=100" | jq '[.result[] | select(.name=="vitosites-db")] | length')
+          echo "بعد الحذف: worker=$W kv=$K d1=$D (المطلوب: 404 / 0 / 0)"
+          if [ "$W" = "404" ] && [ "$K" = "0" ] && [ "$D" = "0" ]; then
+            echo "::notice::فيتوسايتس مُزيلة من الإنتاج بالكامل — الويكر والقاعدة والمساحة ✓"
+          else
+            echo "::error::بقايا ما تزال حية — راجع القيم أعلاه"
+            exit 1
+          fi
