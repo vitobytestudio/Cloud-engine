@@ -54,6 +54,10 @@ jobs:
         working-directory: vitosites
         run: npm run build
 
+      - name: سكيما D1 الإنتاجية — ترحيلات آمنة idempotent قبل كل نشر
+        working-directory: vitosites
+        run: npx wrangler d1 execute vitosites-db --remote -y --file schema.sql
+
       - name: بوابة عقل الوكيل (أسطول AI_KEYS — تناوب وبرود وتصنيف موت المفاتيح وردّ آمن دائماً)
         working-directory: vitosites
         run: |

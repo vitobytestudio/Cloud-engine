@@ -1,6 +1,7 @@
 /* ═══ VITOSITES — عقل الوكيل: أسطول المزودات المجانية بسلسلة التناوب ودفتر الصحة ═══
    الاصطلاح الملزم: كل المفاتيح من سر AI_KEYS (نفس مفاتيح نكسوس حرفياً) — لا سر جديد ولا --var */
 import type { Env } from "./env";
+import { kvGet, kvPut } from "./lib";
 
 type Provider = "gemini" | "groq" | "openrouter";
 type Cred = { name: string; key: string };
@@ -84,20 +85,20 @@ const CALL_TIMEOUT_MS = 15_000;
 const BUDGET_MS = 22_000; /* سقف كلي لبناء النصوص — بعده تركيب مبسط فوراً (البناء لا يُعلَّق) */
 
 async function healthy(env: Env, t: Target): Promise<boolean> {
-  const cd = await env.CACHE_KV.get(`ai:cd:${t.p}:${t.acct}:${t.model}`);
+  const cd = await kvGet(env, `ai:cd:${t.p}:${t.acct}:${t.model}`);
   if (cd && Number(cd) > Date.now()) return false;
-  const kd = await env.CACHE_KV.get(`ai:kd:${t.p}:${t.acct}`);
+  const kd = await kvGet(env, `ai:kd:${t.p}:${t.acct}`);
   if (kd && Number(kd) > Date.now()) return false;
   return true;
 }
 async function markFail(env: Env, t: Target, err: string): Promise<void> {
   /* التصنيف: 401/403 يبرّد الحساب كله يوماً — 404 نموذج ساعة — ضغط/خادم عشر دقائق — 599 مهلة/شبكة */
   if (/:(401|403)$/.test(err)) {
-    await env.CACHE_KV.put(`ai:kd:${t.p}:${t.acct}`, String(Date.now() + KEY_DEAD_MS), { expirationTtl: DAY_S });
+    await kvPut(env, `ai:kd:${t.p}:${t.acct}`, String(Date.now() + KEY_DEAD_MS), DAY_S);
     return;
   }
   const ttl = /:404$/.test(err) ? MODEL_DEAD_MS : COOLDOWN_MS;
-  await env.CACHE_KV.put(`ai:cd:${t.p}:${t.acct}:${t.model}`, String(Date.now() + ttl), { expirationTtl: DAY_S });
+  await kvPut(env, `ai:cd:${t.p}:${t.acct}:${t.model}`, String(Date.now() + ttl), DAY_S);
 }
 
 type Msg = { role: "user" | "assistant"; content: string };
@@ -186,10 +187,10 @@ export function extractCopy(text: string): SiteCopy | null {
   }
 }
 
-/* ذاكرة خادمية: كامل الدردشة الحرة يعيش في KV بمعرف الجلسة — العقل يقرأها كلها وقت البناء */
+/* ذاكرة خادمية: كامل الدردشة الحرة يعيش في D1 بمعرف الجلسة — العقل يقرأها كلها وقت البناء */
 async function chatMemory(env: Env, sid: string): Promise<string[]> {
   if (!sid || !/^[0-9a-f]{8}$/.test(sid)) return [];
-  const raw = await env.CACHE_KV.get("chat:" + sid);
+  const raw = await kvGet(env, "chat:" + sid);
   if (!raw) return [];
   try {
     const m = (JSON.parse(raw) as { msgs?: { role: string; content: string }[] }).msgs || [];
