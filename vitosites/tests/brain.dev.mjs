@@ -11,16 +11,27 @@ const OK = (name, fn) => {
 
 import { parseFleet, buildBrainPrompt, extractCopy, brainSite } from "./_brain.mjs";
 
-/* ── KV مزيفة بحقول exp — تبريد وموت كالحي ── */
-function fakeKV() {
+/* ── D1 مزيفة بجدول kv_state (نفس منطق lib.ts) — تبريد وموت كالحي ── */
+function fakeD1() {
   const m = new Map();
   return {
-    async get(k) { const v = m.get(k); return v && v.exp > Date.now() ? v.v : null; },
-    async put(k, v) { m.set(k, { v, exp: Date.now() + 86400_000 }); },
+    prepare(sql) {
+      const st = { sql, args: [] };
+      st.bind = (...a) => { st.args = a; return st; };
+      st.first = async () => { const [k, nowTs] = st.args; const r = m.get(k); return r && r.exp > nowTs ? { v: r.v } : null; };
+      st.run = async () => {};
+      return st;
+    },
+    async batch(ss) {
+      for (const st of ss) {
+        if (st.sql.includes("INSERT INTO kv_state")) { const [k, v, exp] = st.args; m.set(k, { v, exp }); }
+        else if (st.sql.startsWith("DELETE FROM kv_state")) { const ts = st.args[0]; for (const [k, r] of [...m]) if (r.exp <= ts) m.delete(k); }
+      }
+    },
     size: () => m.size,
   };
 }
-const env = { AI_KEYS: "", CACHE_KV: fakeKV() };
+const env = { AI_KEYS: "", DB: fakeD1() };
 
 OK("parseFleet — ماسح خام يلتقط gemini وgroq من نص عاري", () => {
   const t = parseFleet("مفاتيحي: AIzaSyABCDEF1234567890abcdefghij123 + gsk_abcdefghijklmnopqrstuvwx");
@@ -70,7 +81,7 @@ const run = async () => {
     }
     throw new Error("net");
   };
-  const e1 = { AI_KEYS: "AIzaSyABCDEF1234567890abcdefghij123", CACHE_KV: fakeKV() };
+  const e1 = { AI_KEYS: "AIzaSyABCDEF1234567890abcdefghij123", DB: fakeD1() };
   const r1 = await brainSite(e1, ["مقهى", "قهوة الحي", "قهوة، حلويات", "جلسات أجمل"]);
   OK("الأسطول يكتب نصوص الموقع فعلاً (gemini)", () => {
     assert.strictEqual(r1.brain, "ai");
@@ -79,10 +90,10 @@ const run = async () => {
   });
 
   /* 401 يقتل الحساب كله — لا حرق باقي نماذجه */
-  const kv2 = fakeKV();
+  const kv2 = fakeD1();
   let calls2 = 0;
   globalThis.fetch = async () => { calls2++; return { ok: false, status: 401, json: async () => ({}) }; };
-  const e2 = { AI_KEYS: "AIzaSyABCDEF1234567890abcdefghij123", CACHE_KV: kv2 };
+  const e2 = { AI_KEYS: "AIzaSyABCDEF1234567890abcdefghij123", DB: kv2 };
   const r2 = await brainSite(e2, ["مقهى", "قهوة الحي", "قهوة", "جلسات"]);
   OK("مفتاح مرفوض 401 → الحساب كله يموت من أول نداء (8 نماذج لا تُحرق)", () => {
     assert.strictEqual(r2.brain, "fail");
@@ -93,7 +104,7 @@ const run = async () => {
   /* مزود تالٍ يبرّد هدفاً هدفاً ثم يركب المبسط */
   let calls3 = 0;
   globalThis.fetch = async () => { calls3++; return { ok: false, status: 429, json: async () => ({}) }; };
-  const e3 = { AI_KEYS: "AIzaSyABCDEF1234567890abcdefghij123 gsk_abcdefghijklmnopqrstuvwx", CACHE_KV: fakeKV() };
+  const e3 = { AI_KEYS: "AIzaSyABCDEF1234567890abcdefghij123 gsk_abcdefghijklmnopqrstuvwx", DB: fakeD1() };
   const r3 = await brainSite(e3, ["مقهى", "قهوة الحي", "قهوة", "جلسات"]);
   OK("ضغط 429 → كل الأهداف تبرد → fail بلا انهيار (بناء لا يتعطل)", () => {
     assert.strictEqual(r3.brain, "fail");
@@ -102,7 +113,7 @@ const run = async () => {
   });
 
   /* بلا مفاتيح → تركيب مبسط فوراً */
-  const r4 = await brainSite({ AI_KEYS: undefined, CACHE_KV: fakeKV() }, ["مقهى", "قهوة الحي", "قهوة", "جلسات"]);
+  const r4 = await brainSite({ AI_KEYS: undefined, DB: fakeD1() }, ["مقهى", "قهوة الحي", "قهوة", "جلسات"]);
   OK("بلا AI_KEYS → none فوراً (التركيب المبسط يشتغل)", () => {
     assert.strictEqual(r4.brain, "none");
     assert.strictEqual(r4.copy, null);

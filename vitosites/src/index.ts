@@ -5,7 +5,7 @@
    ═══════════════════════════════════════════════════════════════════ */
 import type { Env } from "./env";
 import { AGENT_SYS, brainSite, fleetChat } from "./brain";
-import { audit, bad, clip, createSession, ctEqual, destroySession, getSetting, getSession, hex, isCode, isEmail, isHttpsUrl, isK0, isStr, json, now, parseCookies, rl, sessionCookie, clearCookie, sha256hex, type Session } from "./lib";
+import { audit, bad, clip, createSession, ctEqual, destroySession, getSetting, getSession, hex, isCode, isEmail, isHttpsUrl, isK0, isStr, json, now, parseCookies, rl, sessionCookie, clearCookie, sha256hex, kvGet, kvPut, kvPutBlob, kvGetBlob, type Session } from "./lib";
 import { isPlanActive, isTrialActive, renderLock, renderSite, type SiteData } from "./templates";
 
 const DAY_S = 86400;
@@ -222,21 +222,20 @@ route("POST", "/api/wizard/start", async (req, e) => {
   const b = await body(req);
   const lang = langOf(b.lang);
   const wid = hex(8);
-  await e.CACHE_KV.put("wizard:" + wid, JSON.stringify({ answers: [], lang, ts: now() }), { expirationTtl: 7200 });
+  await kvPut(e, "wizard:" + wid, JSON.stringify({ answers: [], lang, ts: now() }), 7200);
   return json({ ok: true, wid, lang, question: QUESTIONS[lang][0], total: QUESTIONS[lang].length });
 });
 route("POST", "/api/wizard/answer", async (req, e) => {
   const b = await body(req);
   const wid = str(b, "wid");
   const text = clip(str(b, "text").trim(), 600);
-  const raw = await e.CACHE_KV.get("wizard:" + wid);
-  if (!raw || !isCode(wid) === false) { /* wid شكله hex8 */ }
+  const raw = await kvGet(e, "wizard:" + wid);
   if (!raw) return bad("not_found", 404);
   const w = JSON.parse(raw) as { answers: string[]; lang: "en" | "ar" };
   const lang = langOf(w.lang);
   if (!text) return bad("invalid");
   w.answers.push(text);
-  await e.CACHE_KV.put("wizard:" + wid, JSON.stringify({ ...w, ts: now() }), { expirationTtl: 7200 });
+  await kvPut(e, "wizard:" + wid, JSON.stringify({ ...w, ts: now() }), 7200);
   const i = w.answers.length;
   return json({ ok: true, done: i >= QUESTIONS[lang].length, question: i < QUESTIONS[lang].length ? QUESTIONS[lang][i] : null, progress: i + "/" + QUESTIONS[lang].length });
 });
@@ -246,7 +245,7 @@ route("POST", "/api/wizard/build", async (req, e) => {
   const b = await body(req);
   const wid = str(b, "wid");
   const template = PLANS.includes(str(b, "template") as any) ? str(b, "template") : "essential";
-  const raw = await e.CACHE_KV.get("wizard:" + wid);
+  const raw = await kvGet(e, "wizard:" + wid);
   if (!raw) return bad("not_found", 404);
   const w = JSON.parse(raw) as { answers: string[]; lang: "en" | "ar" };
   const lang = langOf(w.lang);
@@ -259,7 +258,7 @@ route("POST", "/api/wizard/build", async (req, e) => {
     if (!m || (m[3] as string).length > 900_000) continue;
     const ext = m[2] === "jpeg" ? "jpg" : m[2] === "png" ? "png" : "webp";
     const key = hex(8);
-    await e.CACHE_KV.put(`img:${key}.${ext}`, Uint8Array.from(atob(m[3] as string), (c) => c.charCodeAt(0)), { expirationTtl: 86400 * 400 });
+    await kvPutBlob(e, `img:${key}.${ext}`, Uint8Array.from(atob(m[3] as string), (c) => c.charCodeAt(0)), 86400 * 400);
     gallery.push(`/m/${key}.${ext}`);
   }
   const { title, data } = composeSite(w.answers, template, lang);
@@ -302,7 +301,7 @@ route("POST", "/api/agent/chat", async (req, e) => {
   if (sid && !/^[0-9a-f]{8}$/.test(sid)) sid = "";
   let msgs: { role: "user" | "assistant"; content: string }[] = [];
   if (sid) {
-    const raw = await e.CACHE_KV.get("chat:" + sid);
+    const raw = await kvGet(e, "chat:" + sid);
     if (raw) { try { msgs = (JSON.parse(raw) as { msgs: typeof msgs }).msgs || []; } catch {} }
     else sid = "";
   }
@@ -313,7 +312,7 @@ route("POST", "/api/agent/chat", async (req, e) => {
     ? "أنا هنا معك! اضغط «أنشئ موقعي» واختر قالبك، وأجهزه لك في دقائق 🚀"
     : "I'm right here with you! Tap \"Create my website\", pick a template, and I'll build it in minutes 🚀";
   msgs.push({ role: "assistant", content: reply });
-  await e.CACHE_KV.put("chat:" + sid, JSON.stringify({ msgs: msgs.slice(-40), lang }), { expirationTtl: 7 * 86400 });
+  await kvPut(e, "chat:" + sid, JSON.stringify({ msgs: msgs.slice(-40), lang }), 7 * 86400);
   return json({ ok: true, sid, reply, brain: replyRaw ? "ai" : "fallback" });
 });
 
@@ -367,7 +366,7 @@ route("POST", "/api/media", async (req, e, s) => {
   if (m[3].length > 900_000) return bad("too_large", 413);
   const ext = m[2] === "jpeg" ? "jpg" : m[2] === "png" ? "png" : "webp";
   const key = hex(8);
-  await e.CACHE_KV.put(`img:${key}.${ext}`, Uint8Array.from(atob(m[3]), (c) => c.charCodeAt(0)), { expirationTtl: 86400 * 400 });
+  await kvPutBlob(e, `img:${key}.${ext}`, Uint8Array.from(atob(m[3]), (c) => c.charCodeAt(0)), 86400 * 400);
   return json({ ok: true, url: `/m/${key}.${ext}` }, 201);
 }, { auth: true, csrf: true });
 
@@ -390,7 +389,8 @@ route("GET", "/s/:code", async (_r, e, _s, p) => {
 route("GET", "/m/:key", async (_r, e, _s, p) => {
   const m = /^([0-9a-f]{16})\.(jpg|png|webp)$/.exec(p.key);
   if (!m) return bad("not_found", 404);
-  const obj = await e.CACHE_KV.get(`img:${m[1]}.${m[2]}`, { type: "arrayBuffer" });
+  let obj = await kvGetBlob(e, `img:${m[1]}.${m[2]}`);
+  if (!obj && e.CACHE_KV) { try { obj = (await e.CACHE_KV.get(`img:${m[1]}.${m[2]}`, { type: "arrayBuffer" })) || null; } catch {} }
   if (!obj) return bad("not_found", 404);
   const ct = m[2] === "jpg" ? "image/jpeg" : m[2] === "png" ? "image/png" : "image/webp";
   return secure(new Response(obj, { headers: { "content-type": ct, "cache-control": "public, max-age=31536000, immutable" } }));

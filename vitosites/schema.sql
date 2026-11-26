@@ -35,3 +35,18 @@ CREATE TABLE IF NOT EXISTS audit (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sites_owner ON sites(owner_user_id);
+
+/* ─── مخزن الحالة على D1 — بديل KV (100 ألف كتابة يومياً بدل ألف، وحذف فوري متسق) ─── */
+CREATE TABLE IF NOT EXISTS kv_state (
+  k   TEXT PRIMARY KEY,
+  v   TEXT NOT NULL,
+  exp INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kv_state_exp ON kv_state(exp);
+/* ─── وسائط المواقع (بديل img: في KV) ─── */
+CREATE TABLE IF NOT EXISTS kv_blob (
+  k   TEXT PRIMARY KEY,
+  b   BLOB NOT NULL,
+  exp INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kv_blob_exp ON kv_blob(exp);

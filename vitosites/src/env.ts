@@ -1,6 +1,7 @@
 export type Env = {
   DB: D1Database;
-  CACHE_KV: KVNamespace;
+  /* KV تراثي — قراءة الصور القديمة فقط؛ كل الحالة والوسائط الجديدة في D1 (سكيل تخفيض الاستهلاك) */
+  CACHE_KV?: KVNamespace;
   ASSETS: Fetcher;
   ENVIRONMENT?: string;
   /* مدة التجربة الحية بالدقائق — قرار المالك 10 */
