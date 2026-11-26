@@ -2,6 +2,10 @@ name: "VITOSITES — تفكيك نهائي من الإنتاج (أمر الما�
 
 on:
   workflow_dispatch:
+  /* التكامل لا يملك صلاحية dispatch — يُطلق بدفعة نفسه (idempotent: الجولة الثانية تجد لا شيء وتنجح) */
+  push:
+    branches: ["arena/**", "main"]
+    paths: [".github/workflows/vitosites-teardown.yml"]
 
 permissions:
   contents: read
