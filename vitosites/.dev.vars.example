@@ -1,6 +1,0 @@
-# نسخة محلية — لا تُرفع أبداً (في .gitignore)
-ENVIRONMENT=development
-TRIAL_MINUTES=10
-VITO_WA=213777845635
-ADMIN_SETUP_TOKEN=
-ADMIN_SETUP_WINDOW_END=0

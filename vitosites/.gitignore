@@ -1,6 +1,0 @@
-node_modules/
-.wrangler/
-.dev.vars
-*.log
-dist/
-tests/_brain.mjs
