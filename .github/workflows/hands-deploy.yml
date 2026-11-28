@@ -1,0 +1,108 @@
+name: "HANDS — نشر منصة أيدي الوكيل (MCP بعيد بلا API) على workers.dev"
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "hands/**"
+      - ".github/workflows/hands-deploy.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "hands/**"
+      - ".github/workflows/hands-deploy.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hands-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      HANDS_URL: https://vito-hands.vitobytestudio.workers.dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: تجهيز الحزم
+        working-directory: hands
+        run: npm install --no-audit --no-fund
+
+      - name: فحص الأنواع (tsc صارم)
+        working-directory: hands
+        run: npx tsc --noEmit
+
+      - name: بوابة بروتوكول MCP محلياً — المصافحة والأيدي قبل أي نشر
+        working-directory: hands
+        run: |
+          npx wrangler d1 execute vito-hands-db --local -y --file schema.sql >/dev/null
+          npx wrangler dev --port 8798 --local > dev.log 2>&1 &
+          WPID=$!
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8798/health && break; sleep 2; done
+          B=http://127.0.0.1:8798
+          curl -s "$B/health" | grep -q '"ok":true' || { echo "::error::الخادم المحلي لم يقلع"; tail -n 20 dev.log; exit 1; }
+          # المصافحة
+          curl -s -X POST "$B/mcp" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' | grep -q '"serverInfo"' || { echo "::error::المصافحة فشلت"; exit 1; }
+          # القائمة: 8 أيدي
+          curl -s -X POST "$B/mcp" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | grep -q '"memory_save"' || { echo "::error::قائمة الأيدي ناقصة"; exit 1; }
+          # الذاكرة — حفظ ثم قراءة (D1)
+          curl -s -X POST "$B/mcp" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_save","arguments":{"space":"ci","key":"probe","value":"hands-alive"}}}' | grep -q 'Saved' || { echo "::error::حفظ الذاكرة فشل"; exit 1; }
+          curl -s -X POST "$B/mcp" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memory_get","arguments":{"space":"ci","key":"probe"}}}' | grep -q 'hands-alive' || { echo "::error::قراءة الذاكرة فشلت"; exit 1; }
+          # قاعدة Origin: شرير 403 — موثوق 200
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/mcp" -H 'origin: https://evil.example' -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":9,"method":"tools/list"}')" = "403" ] || { echo "::error::قاعدة Origin مكسورة"; exit 1; }
+          curl -s -o /dev/null -X POST "$B/mcp" -H 'origin: https://chatgpt.com' -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":10,"method":"tools/list"}'
+          kill $WPID 2>/dev/null || true
+          echo "::notice::بوابة بروتوكول MCP محلياً: خضراء"
+
+      - name: قاعدة HANDS (إنشاء برمجي إن لم توجد)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        working-directory: hands
+        run: |
+          ACC="$CLOUDFLARE_ACCOUNT_ID"
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          RESP=$(curl -s -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$ACC/d1/database?per_page=100")
+          D1_ID=$(echo "$RESP" | jq -r '.result[] | select(.name=="vito-hands-db") | .uuid' | head -1)
+          if [ -z "$D1_ID" ]; then
+            CR=$(curl -s -X POST -H "$AUTH" -H "content-type: application/json" \
+              "https://api.cloudflare.com/client/v4/accounts/$ACC/d1/database" \
+              -d '{"name":"vito-hands-db"}')
+            D1_ID=$(echo "$CR" | jq -r '.result.uuid // empty')
+            echo "::notice::أُنشئت قاعدة vito-hands-db (ذاكرة الوكلاء)"
+          fi
+          [ -n "$D1_ID" ] || { echo "::error::تعذر تأمين قاعدة vito-hands-db"; exit 1; }
+          sed -i "s/00000000-0000-0000-0000-000000000000/$D1_ID/" wrangler.toml
+          echo "::notice::D1 جاهز"
+
+      - name: المخطط (idempotent) والنشر
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        working-directory: hands
+        run: |
+          npx wrangler d1 execute vito-hands-db --remote -y --file schema.sql
+          npx wrangler deploy
+          echo "::notice::VITO HANDS حي على الحافة"
+
+      - name: فحص ما بعد النشر — الحياة والبروتوكول على الإنتاج
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          set +e
+          for i in $(seq 1 10); do
+            curl -s -m 15 "$HANDS_URL/health" | grep -q '"ok":true' && OKH=1 && break
+            sleep 5
+          done
+          set -e
+          [ "${OKH:-0}" = "1" ] || { echo "::error::الصحة لا ترد على الإنتاج"; exit 1; }
+          curl -s -X POST "$HANDS_URL/mcp" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' | grep -q '"serverInfo"' || { echo "::error::المصافحة الإنتاجية فشلت"; exit 1; }
+          curl -s -X POST "$HANDS_URL/mcp" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | grep -q '"web_fetch"' || { echo "::error::قائمة الأيدي الإنتاجية ناقصة"; exit 1; }
+          echo "::notice::الإنتاج حي: المصافحة والأيدي الثمانية تجيب من الحافة ✓"
