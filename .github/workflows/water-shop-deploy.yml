@@ -68,11 +68,14 @@ jobs:
           if [ -z "$SESSION_SECRET" ]; then SESSION_SECRET=$(openssl rand -hex 32); fi
           printf '%s' "$SHOP_PIN" | npm exec wrangler -- secret put APP_PIN
           printf '%s' "$SESSION_SECRET" | npm exec wrangler -- secret put SESSION_SECRET
-          npm exec wrangler -- deploy
-          echo "::notice::نُشرت لوحة قطرة مع D1 وحماية رمز الدخول"
+          npm exec wrangler -- deploy 2>&1 | tee deploy.log
+          URL=$(grep -oE 'https://[a-z0-9-]+\.vitobytestudio\.workers\.dev' deploy.log | tail -1)
+          [ -n "$URL" ] || { echo "::error::تعذر استخراج عنوان Worker من سجل النشر"; exit 1; }
+          echo "WORKER_URL=$URL" >> "$GITHUB_ENV"
+          echo "::notice::نُشرت لوحة قطرة مع D1 وحماية الدخول على $URL"
       - name: فحص الصفحة بعد النشر
         run: |
-          URL="https://qatra-water-shop.vitobytestudio.workers.dev"
+          URL="$WORKER_URL"
           STATUS=$(curl -sS -o /tmp/qatra.html -w '%{http_code}' "$URL/")
           [ "$STATUS" = 200 ] || { echo "::error::الصفحة لا تستجيب: HTTP $STATUS"; exit 1; }
           grep -q 'قطرة' /tmp/qatra.html || { echo "::error::ملف الصفحة الرئيسية غير موجود"; exit 1; }
