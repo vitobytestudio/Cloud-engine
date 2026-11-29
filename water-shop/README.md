@@ -13,7 +13,7 @@ npx wrangler d1 execute qatra-water-shop-db --local --file schema.sql
 
 ## النشر التلقائي
 
-يستخدم GitHub Actions أسرار Cloudflare الموجودة مسبقاً (`CLOUDFLARE_API_TOKEN` أو `CF_API_TOKEN`) لإنشاء D1 عند الحاجة ونشر Worker وملفات الواجهة. أضف `WATER_SHOP_PIN` إلى GitHub Actions Secrets كرمز دخول قوي لا يقل عن 8 خانات؛ لا يُطبع الرمز في السجلات. يمكن (اختيارياً) حفظ `WATER_SHOP_SESSION_SECRET` كسر ثابت، وإلا يولّد مسار النشر قيمة جلسة آمنة.
+يستخدم GitHub Actions أسرار Cloudflare الموجودة مسبقاً (`CLOUDFLARE_API_TOKEN` أو `CF_API_TOKEN`) لإنشاء D1 عند الحاجة ونشر Worker وملفات الواجهة. يقرأ سير النشر رمز الدخول من `WATER_SHOP_PIN` أو `QATRA_PIN` أو `WATER_SHOP` في GitHub Actions Secrets (بهذا الترتيب)؛ لا تُطبع قيمة الرمز في السجلات، ويجب ألا تقل عن 8 خانات. يمكن (اختيارياً) حفظ `WATER_SHOP_SESSION_SECRET` كسر ثابت، وإلا يولّد مسار النشر قيمة جلسة آمنة.
 
 اسم القاعدة: `qatra-water-shop-db`، واسم Worker: `qatra-water-shop`. يلزم أن يمتلك توكن Cloudflare صلاحيات Workers Scripts وD1.
 
