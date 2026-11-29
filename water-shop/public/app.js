@@ -29,7 +29,7 @@
   const showMoney=value=>value===null||value===undefined?'—':money(value);
   const getTitle=p=>({dashboard:'نظرة عامة',sales:'تسجيل عملية',history:'سجل العمليات',analytics:'التقارير والتحليلات',products:'المنتجات والأسعار'}[p]||'نظرة عامة');
   const isToday=s=>s.date===todayISO();
-  const startOfWeek=(date)=>{let d=new Date(`${date}T12:00:00`);let day=(d.getDay()+6)%7;d.setDate(d.getDate()-day);return new Date(d.getFullYear(),d.getMonth(),d.getDate())};
+  const startOfWeek=(value)=>{let d=value instanceof Date?new Date(value.getTime()):new Date(`${value}T12:00:00`);let day=(d.getDay()+6)%7;d.setDate(d.getDate()-day);return new Date(d.getFullYear(),d.getMonth(),d.getDate())};
   const dateKey=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
   const plusDays=(date,n)=>{let d=new Date(`${date}T12:00:00`);d.setDate(d.getDate()+n);return dateKey(d)};
   const dateFmt=(s,opts={day:'numeric',month:'short'})=>{if(!s)return'';return new Intl.DateTimeFormat('ar-DZ',opts).format(new Date(`${s}T12:00:00`))};
