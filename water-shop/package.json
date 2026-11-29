@@ -1,0 +1,12 @@
+{
+  "name": "qatra-water-shop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --ip 0.0.0.0 --port 8794 --local",
+    "check": "node --check src/index.js && node --check public/app.js"
+  },
+  "devDependencies": {
+    "wrangler": "4.169.0"
+  }
+}
