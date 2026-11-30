@@ -22,7 +22,7 @@
   let page='dashboard', selected={}, saleDate=todayISO(), historyPeriod='all', historyDate='', analyticsRange='week', customerType='retail';
   const $=s=>document.querySelector(s), content=$('#content');
   const money=n=>new Intl.NumberFormat('en-US').format(Math.round(n||0));
-  const save=()=>{const snapshot=JSON.stringify(data);try{localStorage.setItem(KEY,snapshot)}catch{}serverSync=serverSync.then(async()=>{const response=await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},credentials:'same-origin',body:snapshot});if(response.status===401){showLogin('انتهت الجلسة، سجّل الدخول للمتابعة.');return}if(!response.ok)throw new Error('sync');syncWarned=false}).catch(()=>{if(!syncWarned){syncWarned=true;toast('تعذر مزامنة البيانات مع السحابة؛ تحقّق من الاتصال',true)}})};
+  const save=()=>{const snapshot=JSON.stringify(data);try{localStorage.setItem(KEY,snapshot)}catch{}serverSync=serverSync.then(async()=>{const response=await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},credentials:'same-origin',body:snapshot});if(response.status===401){showLogin('انتهت الجلسة، سجّل الدخول للمتابعة.');return}if(!response.ok){const result=await response.json().catch(()=>({}));throw new Error(result.error||'تعذر مزامنة البيانات مع السحابة')}syncWarned=false}).catch(error=>{if(!syncWarned){syncWarned=true;toast(error.message||'تعذر مزامنة البيانات مع السحابة؛ تحقّق من الاتصال',true)}})};
   const safe=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const iconImg=p=>p.image?`<img src="${p.image}" alt="">`:p.icon||'◉';
   const sum=(sale,key)=>sale.items.reduce((a,i)=>a+i.qty*(i[key]||0),0);

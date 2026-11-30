@@ -1,7 +1,16 @@
 const COOKIE = 'qatra_session';
 const SESSION_SECONDS = 7 * 24 * 60 * 60;
+const MAX_STATE_BYTES = 20_000_000;
+const STATE_CHUNK_BYTES = 1_200_000;
+const MAX_SALES = 100_000;
 const enc = new TextEncoder();
 
+function splitUtf8(text, maxBytes = STATE_CHUNK_BYTES) {
+  const chunks = []; let chunk = '', bytes = 0;
+  for (const char of text) { const point = char.codePointAt(0), size = point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4; if (bytes + size > maxBytes) { chunks.push(chunk); chunk = ''; bytes = 0; } chunk += char; bytes += size; }
+  if (chunk || !chunks.length) chunks.push(chunk);
+  return chunks;
+}
 function json(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 }
@@ -65,19 +74,38 @@ async function api(request, env) {
   if (pathname !== '/api/state' || !['GET', 'PUT'].includes(request.method)) return json({ error: 'غير موجود' }, 404);
   if (!await authorized(request, env)) return json({ error: 'تسجيل الدخول مطلوب' }, 401);
   if (request.method === 'GET') {
-    const result = await env.DB.prepare('SELECT data, updated_at FROM app_state WHERE id = 1').first();
-    if (!result) return json({ state: null });
-    try { return json({ state: JSON.parse(result.data), updatedAt: result.updated_at }); } catch { return json({ error: 'تعذر قراءة بيانات المحل' }, 500); }
+    try {
+      const pointer = await env.DB.prepare('SELECT generation FROM app_state_pointer WHERE id = 1').first();
+      if (pointer?.generation) {
+        const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM app_state_chunks WHERE generation = ?').bind(pointer.generation).first();
+        const chunks = [];
+        for (let index = 0; index < Number(count?.count || 0); index++) {
+          const part = await env.DB.prepare('SELECT data FROM app_state_chunks WHERE generation = ? AND chunk_index = ?').bind(pointer.generation, index).first();
+          if (!part) return json({ error: 'بيانات المحل غير مكتملة؛ أعد المحاولة' }, 503);
+          chunks.push(part.data);
+        }
+        if (!chunks.length) return json({ error: 'تعذر العثور على نسخة البيانات الحالية' }, 503);
+        return json({ state: JSON.parse(chunks.join('')) });
+      }
+      const legacy = await env.DB.prepare('SELECT data, updated_at FROM app_state WHERE id = 1').first();
+      if (!legacy) return json({ state: null });
+      return json({ state: JSON.parse(legacy.data), updatedAt: legacy.updated_at });
+    } catch { return json({ error: 'تعذر قراءة بيانات المحل' }, 500); }
   }
   if (!originOkay(request)) return json({ error: 'طلب غير مسموح' }, 403);
   const length = Number(request.headers.get('Content-Length') || 0);
-  if (length > 1_500_000) return json({ error: 'حجم البيانات أكبر من المسموح' }, 413);
+  if (length > MAX_STATE_BYTES) return json({ error: 'اقتربت البيانات من حد السعة المسموح (20 ميغابايت)' }, 413);
   let state; try { state = await request.json(); } catch { return json({ error: 'بيانات غير صالحة' }, 400); }
-  if (!state || typeof state !== 'object' || !state.shop || !Array.isArray(state.products) || !Array.isArray(state.sales) || state.products.length > 100 || state.sales.length > 10000) return json({ error: 'صيغة بيانات المحل غير صحيحة' }, 400);
-  const data = JSON.stringify(state);
-  if (enc.encode(data).length > 1_500_000) return json({ error: 'حجم البيانات أكبر من المسموح' }, 413);
-  await env.DB.prepare('INSERT INTO app_state (id, data, updated_at) VALUES (1, ?, datetime(\'now\')) ON CONFLICT(id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at').bind(data).run();
-  return json({ ok: true, updatedAt: new Date().toISOString() });
+  if (!state || typeof state !== 'object' || !state.shop || !Array.isArray(state.products) || !Array.isArray(state.sales) || state.products.length > 100 || state.sales.length > MAX_SALES || (state.purchases && (!Array.isArray(state.purchases) || state.purchases.length > MAX_SALES))) return json({ error: 'صيغة بيانات المحل غير صحيحة أو تجاوز عدد العمليات 100,000' }, 400);
+  const data = JSON.stringify(state), byteLength = enc.encode(data).length;
+  if (byteLength > MAX_STATE_BYTES) return json({ error: 'اقتربت البيانات من حد السعة المسموح (20 ميغابايت)' }, 413);
+  const chunks = splitUtf8(data), generation = crypto.randomUUID();
+  const previous = await env.DB.prepare('SELECT generation FROM app_state_pointer WHERE id = 1').first();
+  for (let index = 0; index < chunks.length; index++) await env.DB.prepare('INSERT INTO app_state_chunks (generation, chunk_index, data, updated_at) VALUES (?, ?, ?, datetime(\'now\'))').bind(generation, index, chunks[index]).run();
+  await env.DB.prepare('INSERT INTO app_state_pointer (id, generation) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation').bind(generation).run();
+  if (previous?.generation) await env.DB.prepare('DELETE FROM app_state_chunks WHERE generation = ?').bind(previous.generation).run();
+  await env.DB.prepare('DELETE FROM app_state WHERE id = 1').run();
+  return json({ ok: true, updatedAt: new Date().toISOString(), bytes: byteLength, chunks: chunks.length });
 }
 export default {
   async fetch(request, env) {
