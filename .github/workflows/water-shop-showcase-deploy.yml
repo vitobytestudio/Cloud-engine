@@ -34,7 +34,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run check
-          if grep -R -niE 'qatra|قطرة|/api/|APP_PIN|SESSION_SECRET' public; then
+          if grep -R -niE 'qatra|قطرة|/api/|APP_PIN|SESSION_SECRET|أروى|الحضنة|hodna|arwa' public; then
             echo "::error::يجب أن تبقى نسخة العرض مستقلة عن التطبيق وقاعدة البيانات الأصليين"
             exit 1
           fi
