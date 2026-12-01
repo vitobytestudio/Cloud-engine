@@ -60,3 +60,12 @@ jobs:
           grep -q 'مستودع البركة' /tmp/water-showcase.html || { echo "::error::اسم نسخة العرض غير موجود في الصفحة"; exit 1; }
           grep -q 'بيانات افتراضية فقط' /tmp/water-showcase.html || { echo "::error::تنبيه البيانات الوهمية غير موجود"; exit 1; }
           echo "::notice::نسخة العرض مستقلة وتفتح دون مصادقة"
+      - name: حذف رابط العرض الوهمي القديم فقط
+        working-directory: water-shop-showcase
+        run: |
+          set -euo pipefail
+          npm exec wrangler -- delete water-shop-showcase-demo --force --config wrangler.toml
+          STATUS=$(curl -sSL -H 'Cache-Control: no-cache' -o /tmp/baraka-showcase.html -w '%{http_code}' "$SHOWCASE_URL/?check=$GITHUB_SHA")
+          [ "$STATUS" = 200 ] || { echo "::error::رابط مستودع البركة الحالي لا يعمل بعد تنظيف الرابط القديم: HTTP $STATUS"; exit 1; }
+          grep -q 'مستودع البركة' /tmp/baraka-showcase.html || { echo "::error::تعذر التحقق من بقاء مستودع البركة"; exit 1; }
+          echo "::notice::حُذف رابط العرض القديم فقط، وبقي مستودع البركة يعمل"
