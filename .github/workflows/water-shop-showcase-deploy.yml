@@ -1,0 +1,56 @@
+name: "نشر نسخة معرض المياه التجريبية"
+
+on:
+  push:
+    branches: [main, arena/0c157bc6-cloud-engine]
+    paths:
+      - "water-shop-showcase/**"
+      - ".github/workflows/water-shop-showcase-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: water-shop-showcase-demo-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: water-shop-showcase/package-lock.json
+      - name: فحص النسخة التجريبية
+        working-directory: water-shop-showcase
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          if grep -R -niE 'qatra|قطرة|/api/|APP_PIN|SESSION_SECRET' public; then
+            echo "::error::يجب أن تبقى نسخة العرض مستقلة عن التطبيق وقاعدة البيانات الأصليين"
+            exit 1
+          fi
+      - name: نشر الموقع التجريبي المستقل
+        working-directory: water-shop-showcase
+        run: |
+          set -euo pipefail
+          npm exec wrangler -- deploy --config wrangler.toml 2>&1 | tee deploy.log
+          URL=$(grep -oE 'https://[a-z0-9-]+\.vitobytestudio\.workers\.dev' deploy.log | tail -1)
+          [ -n "$URL" ] || { echo "::error::تعذر استخراج رابط نسخة العرض"; exit 1; }
+          echo "SHOWCASE_URL=$URL" >> "$GITHUB_ENV"
+          echo "::notice::نُشرت نسخة العرض المستقلة على $URL"
+      - name: اختبار الموقع العام
+        run: |
+          STATUS=$(curl -sS -o /tmp/water-showcase.html -w '%{http_code}' "$SHOWCASE_URL/")
+          [ "$STATUS" = 200 ] || { echo "::error::نسخة العرض لا تستجيب: HTTP $STATUS"; exit 1; }
+          grep -q 'معرض المياه' /tmp/water-showcase.html || { echo "::error::اسم نسخة العرض غير موجود في الصفحة"; exit 1; }
+          grep -q 'بيانات افتراضية فقط' /tmp/water-showcase.html || { echo "::error::تنبيه البيانات الوهمية غير موجود"; exit 1; }
+          echo "::notice::نسخة العرض مستقلة وتفتح دون مصادقة"
