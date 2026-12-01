@@ -49,7 +49,13 @@ jobs:
           echo "::notice::نُشرت نسخة العرض المستقلة على $URL"
       - name: اختبار الموقع العام
         run: |
-          STATUS=$(curl -sS -o /tmp/water-showcase.html -w '%{http_code}' "$SHOWCASE_URL/")
+          STATUS=000
+          for attempt in 1 2 3 4 5 6; do
+            STATUS=$(curl -sS -o /tmp/water-showcase.html -w '%{http_code}' "$SHOWCASE_URL/" || true)
+            [ "$STATUS" = 200 ] && break
+            echo "انتظار إتاحة ملفات العرض (المحاولة $attempt، HTTP $STATUS)"
+            sleep 5
+          done
           [ "$STATUS" = 200 ] || { echo "::error::نسخة العرض لا تستجيب: HTTP $STATUS"; exit 1; }
           grep -q 'معرض المياه' /tmp/water-showcase.html || { echo "::error::اسم نسخة العرض غير موجود في الصفحة"; exit 1; }
           grep -q 'بيانات افتراضية فقط' /tmp/water-showcase.html || { echo "::error::تنبيه البيانات الوهمية غير موجود"; exit 1; }

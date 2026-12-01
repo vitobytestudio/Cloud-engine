@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --ip 0.0.0.0 --port 8795 --local",
-    "check": "node --check public/app.js"
+    "check": "node --check src/index.js && node --check public/app.js"
   },
   "devDependencies": {
     "wrangler": "4.169.0"
