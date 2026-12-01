@@ -51,7 +51,7 @@ jobs:
         run: |
           STATUS=000
           for attempt in 1 2 3 4 5 6; do
-            STATUS=$(curl -sS -o /tmp/water-showcase.html -w '%{http_code}' "$SHOWCASE_URL/" || true)
+            STATUS=$(curl -sS -H 'Cache-Control: no-cache' -o /tmp/water-showcase.html -w '%{http_code}' "$SHOWCASE_URL/index.html?build=$GITHUB_SHA" || true)
             [ "$STATUS" = 200 ] && break
             echo "انتظار إتاحة ملفات العرض (المحاولة $attempt، HTTP $STATUS)"
             sleep 5
