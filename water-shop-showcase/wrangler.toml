@@ -1,4 +1,4 @@
-name = "water-shop-showcase-demo"
+name = "store-showcase-demo"
 main = "src/index.js"
 compatibility_date = "2026-11-29"
 workers_dev = true

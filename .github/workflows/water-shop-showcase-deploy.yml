@@ -1,4 +1,4 @@
-name: "نشر نسخة معرض المياه التجريبية"
+name: "نشر واجهة المتجر التجريبية"
 
 on:
   push:
@@ -57,6 +57,6 @@ jobs:
             sleep 5
           done
           [ "$STATUS" = 200 ] || { echo "::error::نسخة العرض لا تستجيب: HTTP $STATUS"; exit 1; }
-          grep -q 'معرض المياه' /tmp/water-showcase.html || { echo "::error::اسم نسخة العرض غير موجود في الصفحة"; exit 1; }
+          grep -q 'متجر الساحة' /tmp/water-showcase.html || { echo "::error::اسم نسخة العرض غير موجود في الصفحة"; exit 1; }
           grep -q 'بيانات افتراضية فقط' /tmp/water-showcase.html || { echo "::error::تنبيه البيانات الوهمية غير موجود"; exit 1; }
           echo "::notice::نسخة العرض مستقلة وتفتح دون مصادقة"
