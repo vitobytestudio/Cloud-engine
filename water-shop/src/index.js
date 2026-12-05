@@ -12,7 +12,7 @@ function splitUtf8(text, maxBytes = STATE_CHUNK_BYTES) {
   return chunks;
 }
 function json(body, status = 200, headers = {}) {
-  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin', 'permissions-policy': 'camera=(), microphone=(), geolocation=()', 'strict-transport-security': 'max-age=31536000', ...headers } });
 }
 function b64url(bytes) { let s = ''; for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 function fromB64url(s) { return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0)); }
@@ -44,8 +44,8 @@ async function authorized(request, env) {
 }
 function originOkay(request) {
   const origin = request.headers.get('Origin');
-  if (!origin) return true;
-  try { return new URL(origin).host === new URL(request.url).host; } catch { return false; }
+  if (!origin) return false;
+  try { const parsed = new URL(origin), target = new URL(request.url); return parsed.origin === target.origin; } catch { return false; }
 }
 function sessionCookie(request, token, maxAge) {
   const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
@@ -60,8 +60,10 @@ async function api(request, env) {
     const ipHash = b64url(await crypto.subtle.digest('SHA-256', enc.encode(ip)));
     const attempts = await env.DB.prepare("INSERT INTO auth_attempts (ip_hash, window_started, attempts) VALUES (?, ?, 1) ON CONFLICT(ip_hash) DO UPDATE SET attempts=CASE WHEN auth_attempts.window_started <= ? THEN 1 ELSE auth_attempts.attempts + 1 END, window_started=CASE WHEN auth_attempts.window_started <= ? THEN ? ELSE auth_attempts.window_started END RETURNING attempts").bind(ipHash, now, now - 900, now - 900, now).first();
     if ((attempts?.attempts || 0) > 10) return json({ error: 'محاولات كثيرة. انتظر 15 دقيقة ثم حاول مجدداً.' }, 429);
-    let body; try { body = await request.json(); } catch { return json({ error: 'بيانات غير صالحة' }, 400); }
-    if (typeof body.pin !== 'string' || body.pin.length > 128 || !await equalSecret(body.pin, env.APP_PIN)) return json({ error: 'رمز الدخول غير صحيح' }, 401);
+    const loginLength = Number(request.headers.get('Content-Length') || 0);
+    if (loginLength > 1024) return json({ error: 'حجم الطلب أكبر من المسموح' }, 413);
+    let body; try { const raw = await request.text(); if (enc.encode(raw).length > 1024) return json({ error: 'حجم الطلب أكبر من المسموح' }, 413); body = JSON.parse(raw); } catch { return json({ error: 'بيانات غير صالحة' }, 400); }
+    if (!body || typeof body !== 'object' || typeof body.pin !== 'string' || body.pin.length > 128 || !await equalSecret(body.pin, env.APP_PIN)) return json({ error: 'رمز الدخول غير صحيح' }, 401);
     await env.DB.prepare('DELETE FROM auth_attempts WHERE ip_hash = ?').bind(ipHash).run();
     const payload = b64url(enc.encode(String(Math.floor(Date.now() / 1000) + SESSION_SECONDS)));
     const token = `${payload}.${await hmac(env.SESSION_SECRET, payload)}`;
