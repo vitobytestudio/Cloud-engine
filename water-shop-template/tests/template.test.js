@@ -86,10 +86,12 @@ modal.querySelector('#confirmPinInput').value = 'does-not-match';
 modal.querySelector('#changePinForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
 await new Promise(resolve => setTimeout(resolve, 10));
 assert.equal(changePayload, undefined, 'confirmation mismatch never reaches the server');
+assert.match(modal.querySelector('#pinChangeStatus').textContent, /غير مطابق/, 'invalid PIN feedback remains visible in settings');
 modal.querySelector('#confirmPinInput').value = 'new-strong-passphrase-2026';
 modal.querySelector('#changePinForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
 await new Promise(resolve => setTimeout(resolve, 20));
 assert.deepEqual(changePayload, { currentPin: 'initial-bootstrap-passphrase', newPin: 'new-strong-passphrase-2026' });
+assert.match(modal.querySelector('#pinChangeStatus').textContent, /تم تغيير رمز الدخول بنجاح/, 'successful PIN change gets persistent visible confirmation');
 assert.ok(!String(await readCache('customer-shop-template-v1')).includes('new-strong-passphrase-2026'), 'new PIN never enters app data storage');
 assert.equal(modal.querySelector('#confirmPinInput').value, '', 'form secrets clear after success');
 
