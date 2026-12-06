@@ -8,6 +8,8 @@ const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8')
 const api = await readFile(new URL('../src/index.js', import.meta.url), 'utf8');
 assert.match(api, /state\.products\.length > 1000/, 'full-state response guard allows at most 1,000 products');
 assert.match(api, /counts\.product > 1000/, 'incremental sync guard allows at most 1,000 products');
+assert.match(api, /const results = await env\.DB\.batch\(/, 'PIN credential update and rate-limit cleanup are committed atomically');
+assert.match(api, /template-api-failure/, 'unexpected API failures receive a safe diagnostic reference without logging secrets');
 const window = new JSDOM(html, {
   runScripts: 'outside-only',
   url: 'https://template.test/',
@@ -22,7 +24,7 @@ window.HTMLCanvasElement.prototype.getContext = () => ({
   stroke() {}, fill() {}, closePath() {}, arc() {}, fillText() {},
   createLinearGradient: () => ({ addColorStop() {} })
 });
-let changePayload, revision = 0;
+let changePayload, changePinFailure = false, revision = 0;
 let serverState = { shop: { name: 'اسم المتجر', owner: 'المالك', logo: '' }, settings: { theme: 'orange' }, products: [], sales: [], purchases: [] };
 const readCache = async key => {
   const db = await new Promise((resolve, reject) => {
@@ -40,6 +42,7 @@ const readCache = async key => {
 window.fetch = async (url, options = {}) => {
   if (url === '/api/change-pin') {
     changePayload = JSON.parse(options.body);
+    if (changePinFailure) return { ok: false, status: 500, json: async () => ({ error: 'تعذر الحفظ', reference: 'test-reference-123' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true }) };
   }
   if (options.method === 'PATCH') {
@@ -94,6 +97,16 @@ assert.deepEqual(changePayload, { currentPin: 'initial-bootstrap-passphrase', ne
 assert.match(modal.querySelector('#pinChangeStatus').textContent, /تم تغيير رمز الدخول بنجاح/, 'successful PIN change gets persistent visible confirmation');
 assert.ok(!String(await readCache('customer-shop-template-v1')).includes('new-strong-passphrase-2026'), 'new PIN never enters app data storage');
 assert.equal(modal.querySelector('#confirmPinInput').value, '', 'form secrets clear after success');
+modal.querySelector('#closeModal').click();
+window.document.querySelector('#profileButton').click();
+modal.querySelector('#currentPinInput').value = 'new-strong-passphrase-2026';
+modal.querySelector('#newPinInput').value = 'another-strong-passphrase';
+modal.querySelector('#confirmPinInput').value = 'another-strong-passphrase';
+changePinFailure = true;
+modal.querySelector('#changePinForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+await new Promise(resolve => setTimeout(resolve, 10));
+assert.match(modal.querySelector('#pinChangeStatus').textContent, /test-reference-123/, 'database failure shows a non-secret diagnostic reference');
+changePinFailure = false;
 
 modal.querySelector('#shopNameInput').value = 'متجر تجريبي';
 modal.querySelector('#saveShop').click();

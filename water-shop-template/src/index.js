@@ -238,10 +238,12 @@ async function api(request, env) {
     if (!validPin(body.newPin)) return json({ error: 'اختر عبارة دخول من 12 حرفاً على الأقل، وبحد أقصى 128 بايت.' }, 400);
     if (await equalSecret(body.currentPin, body.newPin)) return json({ error: 'اختر رمزاً جديداً مختلفاً عن الحالي' }, 400);
     const hashed = await hashPin(body.newPin), nextVersion = version + 1;
-    const result = await env.DB.prepare("INSERT INTO auth_credentials (shop_id, pin_salt, pin_hash, iterations, session_version, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now')) ON CONFLICT(shop_id) DO UPDATE SET pin_salt=excluded.pin_salt, pin_hash=excluded.pin_hash, iterations=excluded.iterations, session_version=auth_credentials.session_version + 1, updated_at=datetime('now') WHERE auth_credentials.session_version = ?").bind(shopId, hashed.salt, hashed.hash, hashed.iterations, nextVersion, version).run();
-    if (Number(result.meta?.changes || 0) !== 1) return json({ error: 'تغيرت بيانات الدخول في جلسة أخرى. سجّل الدخول مجدداً.' }, 409);
-    await env.DB.prepare('DELETE FROM auth_attempts WHERE shop_id = ? AND ip_hash = ?').bind(shopId, limit.ipHash).run();
     const payload = sessionToken(nextVersion, Math.floor(Date.now() / 1000) + SESSION_SECONDS), token = `${payload}.${await hmac(env.SESSION_SECRET, payload)}`;
+    const results = await env.DB.batch([
+      env.DB.prepare("INSERT INTO auth_credentials (shop_id, pin_salt, pin_hash, iterations, session_version, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now')) ON CONFLICT(shop_id) DO UPDATE SET pin_salt=excluded.pin_salt, pin_hash=excluded.pin_hash, iterations=excluded.iterations, session_version=auth_credentials.session_version + 1, updated_at=datetime('now') WHERE auth_credentials.session_version = ?").bind(shopId, hashed.salt, hashed.hash, hashed.iterations, nextVersion, version),
+      env.DB.prepare('DELETE FROM auth_attempts WHERE shop_id = ? AND ip_hash = ?').bind(shopId, limit.ipHash)
+    ]);
+    if (Number(results[0]?.meta?.changes || 0) !== 1) return json({ error: 'تغيرت بيانات الدخول في جلسة أخرى. سجّل الدخول مجدداً.' }, 409);
     return json({ ok: true }, 200, { 'set-cookie': sessionCookie(request, token, SESSION_SECONDS) });
   }
   if (request.method === 'POST' && pathname === '/api/logout') {
@@ -263,7 +265,11 @@ export default {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
       try { return await api(request, env); }
-      catch { return json({ error: 'حدث خطأ أثناء الاتصال بقاعدة البيانات' }, 500); }
+      catch (error) {
+        const reference = crypto.randomUUID();
+        console.error('template-api-failure', reference, request.method, url.pathname, error?.name || 'UnknownError');
+        return json({ error: 'تعذر إتمام الطلب في قاعدة المعاينة. لم يتم تأكيد تغيير الرمز.', reference }, 500);
+      }
     }
     return env.ASSETS.fetch(request);
   }

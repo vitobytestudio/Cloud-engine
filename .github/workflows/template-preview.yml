@@ -26,7 +26,6 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
       # Non-secret account identifier shared by the repository's existing deploy workflows.
       CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
-      SHOP_PIN: ${{ secrets.WATER_SHOP_PIN || secrets.QATRA_PIN || secrets.WATER_SHOP }}
       PREVIEW_DB_NAME: water-shop-template-preview-0c157bc6
       PREVIEW_SHOP_ID: template-preview-0c157bc6
       PREVIEW_WORKER_NAME: water-shop-preview-0c157bc6-47639120709
@@ -42,14 +41,12 @@ jobs:
           npm ci --no-audit --no-fund
           npm run check
           npm test
-      - name: Validate secrets without displaying them
+      - name: Validate Cloudflare deployment access
         shell: bash
         run: |
           set -euo pipefail
           [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Missing CLOUDFLARE_API_TOKEN Actions secret'; exit 1; }
           [[ -n "$CLOUDFLARE_ACCOUNT_ID" ]] || { echo '::error::Missing CLOUDFLARE_ACCOUNT_ID Actions secret'; exit 1; }
-          [[ -n "$SHOP_PIN" ]] || { echo '::error::Missing WATER_SHOP_PIN, QATRA_PIN, or WATER_SHOP Actions secret'; exit 1; }
-          [[ ${#SHOP_PIN} -ge 12 ]] || { echo '::error::The configured preview PIN must be at least 12 characters'; exit 1; }
           [[ "$PREVIEW_SHOP_ID" =~ ^[A-Za-z0-9_-]{8,64}$ ]] || { echo '::error::Invalid isolated preview SHOP_ID'; exit 1; }
           echo 'Required secret values are present; values were not printed.'
       - name: Find or create dedicated preview D1 database
@@ -119,12 +116,6 @@ jobs:
           preview_url="$(printf '%s\n' "$deploy_log" | grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' | tail -n 1 || true)"
           [[ -n "$preview_url" ]] || { echo '::error::Deployment succeeded but workers.dev URL was not found in Wrangler output'; exit 1; }
           echo "url=$preview_url" >> "$GITHUB_OUTPUT"
-      - name: Set Worker secrets without printing values
-        shell: bash
-        run: |
-          set -euo pipefail
-          printf '%s' "$SHOP_PIN" | npx wrangler secret put APP_PIN --name "$PREVIEW_WORKER_NAME" >/dev/null
-          echo 'Bootstrap PIN is configured without printing it; the existing preview session key is left unchanged.'
       - name: Publish preview URL
         if: success()
         env:
