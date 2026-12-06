@@ -181,7 +181,8 @@ jobs:
                   except Exception: details={}
                   content_type=error.headers.get('Content-Type','unknown')
                   location=error.headers.get('Location','')
-                  raise RuntimeError(f"{path} returned HTTP {error.code} from {error.url} (content-type {content_type}, redirect {location or 'none'}): {details.get('error','non-JSON or no safe error detail')} {details.get('reference','')}")
+                  safe_body=' '.join(raw.decode('utf-8','replace').split())[:160]
+                  raise RuntimeError(f"{path} returned HTTP {error.code} from {error.url} (content-type {content_type}, redirect {location or 'none'}): {details.get('error',safe_body or 'empty response')} {details.get('reference','')}")
           try:
               last=None
               for _ in range(8):
