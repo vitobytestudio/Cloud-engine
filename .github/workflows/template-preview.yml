@@ -176,9 +176,12 @@ jobs:
               try:
                   with client.open(request,timeout=20) as response: return response.status,json.loads(response.read())
               except urllib.error.HTTPError as error:
-                  try: details=json.loads(error.read())
+                  raw=error.read()
+                  try: details=json.loads(raw)
                   except Exception: details={}
-                  raise RuntimeError(f"{path} returned HTTP {error.code}: {details.get('error','no safe error detail')} {details.get('reference','')}")
+                  content_type=error.headers.get('Content-Type','unknown')
+                  location=error.headers.get('Location','')
+                  raise RuntimeError(f"{path} returned HTTP {error.code} from {error.url} (content-type {content_type}, redirect {location or 'none'}): {details.get('error','non-JSON or no safe error detail')} {details.get('reference','')}")
           try:
               last=None
               for _ in range(8):
