@@ -26,8 +26,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
       # Non-secret account identifier shared by the repository's existing deploy workflows.
       CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
-      SHOP_PIN: ${{ secrets.SHOP_PIN }}
-      SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+      SHOP_PIN: ${{ secrets.WATER_SHOP_PIN || secrets.QATRA_PIN || secrets.WATER_SHOP }}
       PREVIEW_DB_NAME: water-shop-template-preview-0c157bc6
       PREVIEW_SHOP_ID: template-preview-0c157bc6
       PREVIEW_WORKER_NAME: water-shop-preview-0c157bc6-${{ github.run_id }}
@@ -49,9 +48,8 @@ jobs:
           set -euo pipefail
           [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Missing CLOUDFLARE_API_TOKEN Actions secret'; exit 1; }
           [[ -n "$CLOUDFLARE_ACCOUNT_ID" ]] || { echo '::error::Missing CLOUDFLARE_ACCOUNT_ID Actions secret'; exit 1; }
-          [[ -n "$SHOP_PIN" ]] || { echo '::error::Missing SHOP_PIN Actions secret'; exit 1; }
-          [[ ${#SHOP_PIN} -ge 12 ]] || { echo '::error::SHOP_PIN must be at least 12 characters'; exit 1; }
-          [[ -n "$SESSION_SECRET" ]] || { echo '::error::Missing SESSION_SECRET Actions secret'; exit 1; }
+          [[ -n "$SHOP_PIN" ]] || { echo '::error::Missing WATER_SHOP_PIN, QATRA_PIN, or WATER_SHOP Actions secret'; exit 1; }
+          [[ ${#SHOP_PIN} -ge 12 ]] || { echo '::error::The configured preview PIN must be at least 12 characters'; exit 1; }
           [[ "$PREVIEW_SHOP_ID" =~ ^[A-Za-z0-9_-]{8,64}$ ]] || { echo '::error::Invalid isolated preview SHOP_ID'; exit 1; }
           echo 'Required secret values are present; values were not printed.'
       - name: Find or create dedicated preview D1 database
@@ -126,8 +124,10 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s' "$SHOP_PIN" | npx wrangler secret put APP_PIN --name "$PREVIEW_WORKER_NAME" >/dev/null
-          printf '%s' "$SESSION_SECRET" | npx wrangler secret put SESSION_SECRET --name "$PREVIEW_WORKER_NAME" >/dev/null
-          echo 'Worker secrets configured; secret values were not printed.'
+          session_secret="$(openssl rand -hex 32)"
+          printf '%s' "$session_secret" | npx wrangler secret put SESSION_SECRET --name "$PREVIEW_WORKER_NAME" >/dev/null
+          unset session_secret
+          echo 'Worker secrets configured; secret values were not printed. The session key was generated uniquely for this preview.'
       - name: Publish preview URL
         if: success()
         env:
