@@ -24,7 +24,8 @@ jobs:
         working-directory: water-shop-template
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Non-secret account identifier shared by the repository's existing deploy workflows.
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
       SHOP_PIN: ${{ secrets.SHOP_PIN }}
       SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
       PREVIEW_DB_NAME: water-shop-template-preview-0c157bc6
