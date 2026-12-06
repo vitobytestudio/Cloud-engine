@@ -124,10 +124,7 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s' "$SHOP_PIN" | npx wrangler secret put APP_PIN --name "$PREVIEW_WORKER_NAME" >/dev/null
-          session_secret="$(openssl rand -hex 32)"
-          printf '%s' "$session_secret" | npx wrangler secret put SESSION_SECRET --name "$PREVIEW_WORKER_NAME" >/dev/null
-          unset session_secret
-          echo 'Worker secrets configured; secret values were not printed. The session key was generated uniquely for this preview.'
+          echo 'Bootstrap PIN is configured without printing it; the existing preview session key is left unchanged.'
       - name: Publish preview URL
         if: success()
         env:
