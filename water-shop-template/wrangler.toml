@@ -1,0 +1,19 @@
+name = "customer-shop-template"
+main = "src/index.js"
+compatibility_date = "2026-11-29"
+workers_dev = true
+
+[vars]
+# Assign a stable, unique namespace to this customer's Worker before deployment.
+SHOP_ID = "REPLACE_WITH_UNIQUE_SHOP_ID"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "customer-stores-shard-01"
+# Bind every customer's Worker in this shard to the same D1 ID.
+database_id = "REPLACE_WITH_SHARED_SHARD_D1_DATABASE_ID"

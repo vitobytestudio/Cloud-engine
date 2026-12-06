@@ -1,0 +1,137 @@
+name: Deploy isolated water-shop template preview
+
+on:
+  push:
+    branches: [arena/0c157bc6-cloud-engine]
+    paths:
+      - 'water-shop-template/**'
+      - '.github/workflows/template-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: water-shop-template-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: water-shop-template
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      SHOP_PIN: ${{ secrets.SHOP_PIN }}
+      SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+      PREVIEW_DB_NAME: water-shop-template-preview-0c157bc6
+      PREVIEW_SHOP_ID: template-preview-0c157bc6
+      PREVIEW_WORKER_NAME: water-shop-preview-0c157bc6-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: water-shop-template/package-lock.json
+      - name: Install and check template
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          npm test
+      - name: Validate secrets without displaying them
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Missing CLOUDFLARE_API_TOKEN Actions secret'; exit 1; }
+          [[ -n "$CLOUDFLARE_ACCOUNT_ID" ]] || { echo '::error::Missing CLOUDFLARE_ACCOUNT_ID Actions secret'; exit 1; }
+          [[ -n "$SHOP_PIN" ]] || { echo '::error::Missing SHOP_PIN Actions secret'; exit 1; }
+          [[ ${#SHOP_PIN} -ge 12 ]] || { echo '::error::SHOP_PIN must be at least 12 characters'; exit 1; }
+          [[ -n "$SESSION_SECRET" ]] || { echo '::error::Missing SESSION_SECRET Actions secret'; exit 1; }
+          [[ "$PREVIEW_SHOP_ID" =~ ^[A-Za-z0-9_-]{8,64}$ ]] || { echo '::error::Invalid isolated preview SHOP_ID'; exit 1; }
+          echo 'Required secret values are present; values were not printed.'
+      - name: Find or create dedicated preview D1 database
+        id: d1
+        shell: bash
+        run: |
+          set -euo pipefail
+          list_databases() { npx wrangler d1 list --json; }
+          read_db_info() {
+            printf '%s' "$1" | python3 -c '
+          import json,sys
+          data=json.load(sys.stdin)
+          rows=data if isinstance(data,list) else data.get("result", data.get("databases", []))
+          if not isinstance(rows,list): raise SystemExit("Unexpected D1 list response")
+          name=sys.argv[1]
+          matches=[r for r in rows if r.get("name")==name]
+          if len(matches)>1: raise SystemExit("More than one D1 database has the preview name")
+          db=matches[0] if matches else {}
+          dbid=db.get("uuid") or db.get("database_id") or db.get("id")
+          if matches and not dbid: raise SystemExit("Preview D1 identifier missing from list response")
+          print(len(rows), dbid or "", sep="\t")
+          ' "$PREVIEW_DB_NAME"
+          }
+          response="$(list_databases)"
+          IFS=$'\t' read -r count db_id < <(read_db_info "$response")
+          if [[ -z "$db_id" ]]; then
+            if (( count >= 10 )); then
+              echo '::error::Account already has 10 D1 databases; no database was created.'
+              exit 1
+            fi
+            echo "Creating one isolated preview database ($count of 10 D1 databases currently present)."
+            npx wrangler d1 create "$PREVIEW_DB_NAME" --location weur >/dev/null
+            response="$(list_databases)"
+            IFS=$'\t' read -r count db_id < <(read_db_info "$response")
+            [[ -n "$db_id" ]] || { echo '::error::Could not verify the newly created preview D1 database'; exit 1; }
+          else
+            echo "Reusing the specifically named preview database; $count D1 databases are present."
+          fi
+          echo "::add-mask::$db_id"
+          echo "id=$db_id" >> "$GITHUB_OUTPUT"
+      - name: Initialize only the isolated preview database
+        env:
+          PREVIEW_DB_ID: ${{ steps.d1.outputs.id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          path = Path('wrangler.toml')
+          text = path.read_text()
+          text = re.sub(r'^name\s*=\s*"[^"]+"', f'name = "{os.environ["PREVIEW_WORKER_NAME"]}"', text, count=1, flags=re.M)
+          text = text.replace('SHOP_ID = "REPLACE_WITH_UNIQUE_SHOP_ID"', f'SHOP_ID = "{os.environ["PREVIEW_SHOP_ID"]}"')
+          text = text.replace('database_name = "customer-stores-shard-01"', f'database_name = "{os.environ["PREVIEW_DB_NAME"]}"')
+          text = text.replace('database_id = "REPLACE_WITH_SHARED_SHARD_D1_DATABASE_ID"', f'database_id = "{os.environ["PREVIEW_DB_ID"]}"')
+          if 'REPLACE_WITH_' in text:
+              raise SystemExit('Template deployment placeholders remain; refusing deployment.')
+          path.write_text(text)
+          PY
+          npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --yes --file schema.sql >/dev/null
+      - name: Deploy preview Worker
+        id: deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          deploy_log="$(npx wrangler deploy 2>&1)"
+          printf '%s\n' "$deploy_log"
+          preview_url="$(printf '%s\n' "$deploy_log" | grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' | tail -n 1 || true)"
+          [[ -n "$preview_url" ]] || { echo '::error::Deployment succeeded but workers.dev URL was not found in Wrangler output'; exit 1; }
+          echo "url=$preview_url" >> "$GITHUB_OUTPUT"
+      - name: Set Worker secrets without printing values
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$SHOP_PIN" | npx wrangler secret put APP_PIN --name "$PREVIEW_WORKER_NAME" >/dev/null
+          printf '%s' "$SESSION_SECRET" | npx wrangler secret put SESSION_SECRET --name "$PREVIEW_WORKER_NAME" >/dev/null
+          echo 'Worker secrets configured; secret values were not printed.'
+      - name: Publish preview URL
+        if: success()
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          echo '### Isolated store-template preview deployed' >> "$GITHUB_STEP_SUMMARY"
+          echo "Preview URL: $PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo 'Only D1 inventory metadata is listed. A dedicated preview database is used for the schema; no production records are read or modified.' >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { JSDOM } from 'jsdom';
+import { indexedDB } from 'fake-indexeddb';
+
+const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+const api = await readFile(new URL('../src/index.js', import.meta.url), 'utf8');
+assert.match(api, /state\.products\.length > 1000/, 'full-state response guard allows at most 1,000 products');
+assert.match(api, /counts\.product > 1000/, 'incremental sync guard allows at most 1,000 products');
+const window = new JSDOM(html, {
+  runScripts: 'outside-only',
+  url: 'https://template.test/',
+  pretendToBeVisual: true
+}).window;
+window.scrollTo = () => {};
+window.AbortSignal = AbortSignal;
+window.TextEncoder = TextEncoder;
+window.indexedDB = indexedDB;
+window.HTMLCanvasElement.prototype.getContext = () => ({
+  scale() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
+  stroke() {}, fill() {}, closePath() {}, arc() {}, fillText() {},
+  createLinearGradient: () => ({ addColorStop() {} })
+});
+let changePayload, revision = 0;
+let serverState = { shop: { name: 'اسم المتجر', owner: 'المالك', logo: '' }, settings: { theme: 'orange' }, products: [], sales: [], purchases: [] };
+const readCache = async key => {
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open('customer-shop-template-offline-v1', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('snapshots');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return new Promise((resolve, reject) => {
+    const request = db.transaction('snapshots', 'readonly').objectStore('snapshots').get(key);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+};
+window.fetch = async (url, options = {}) => {
+  if (url === '/api/change-pin') {
+    changePayload = JSON.parse(options.body);
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  }
+  if (options.method === 'PATCH') {
+    const patch = JSON.parse(options.body);
+    assert.ok(Object.hasOwn(patch, 'baseRevision'));
+    assert.ok(Array.isArray(patch.upserts) && Array.isArray(patch.deletes));
+    assert.ok(!Object.hasOwn(patch, 'sales'), 'routine sync sends deltas, not a full sales snapshot');
+    if (patch.profile) { serverState.shop = patch.profile.shop; serverState.settings = patch.profile.settings; }
+    const arrays = { product: 'products', sale: 'sales', purchase: 'purchases' };
+    for (const item of patch.deletes) serverState[arrays[item.type]] = serverState[arrays[item.type]].filter(record => String(record.id) !== item.id);
+    for (const item of patch.upserts) {
+      const key = arrays[item.type], at = serverState[key].findIndex(record => String(record.id) === item.id);
+      if (at < 0) serverState[key].push(item.data); else serverState[key][at] = item.data;
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true, revision: ++revision }) };
+  }
+  return { ok: true, status: 200, json: async () => ({ state: serverState, revision }) };
+};
+window.eval(app);
+await new Promise(resolve => setTimeout(resolve, 50));
+
+const state = JSON.parse(await readCache('customer-shop-template-v1'));
+assert.deepEqual(state.products, [], 'template has no seeded products');
+assert.deepEqual(state.sales, [], 'template has no seeded sales');
+assert.deepEqual(state.purchases, [], 'template has no seeded purchases');
+assert.equal(window.document.documentElement.dataset.theme, 'orange', 'orange is the default theme');
+assert.equal(window.document.querySelector('#brandShopName').textContent, 'اسم المتجر');
+
+window.document.querySelector('#profileButton').click();
+const modal = window.document.querySelector('#modal');
+assert.match(modal.textContent, /تغيير رمز الدخول من هنا/);
+assert.equal(modal.querySelector('#pinInput'), null, 'settings do not expose a login-page PIN field');
+for (const id of ['currentPinInput', 'newPinInput', 'confirmPinInput']) {
+  assert.equal(modal.querySelector(`#${id}`).type, 'password', `${id} is masked`);
+}
+modal.querySelector('[data-theme-choice="green"]').click();
+assert.equal(window.document.documentElement.dataset.theme, 'green');
+modal.querySelector('[data-theme-choice="orange"]').click();
+assert.equal(window.document.documentElement.dataset.theme, 'orange');
+
+modal.querySelector('#currentPinInput').value = 'initial-bootstrap-passphrase';
+modal.querySelector('#newPinInput').value = 'new-strong-passphrase-2026';
+modal.querySelector('#confirmPinInput').value = 'does-not-match';
+modal.querySelector('#changePinForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+await new Promise(resolve => setTimeout(resolve, 10));
+assert.equal(changePayload, undefined, 'confirmation mismatch never reaches the server');
+modal.querySelector('#confirmPinInput').value = 'new-strong-passphrase-2026';
+modal.querySelector('#changePinForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+await new Promise(resolve => setTimeout(resolve, 20));
+assert.deepEqual(changePayload, { currentPin: 'initial-bootstrap-passphrase', newPin: 'new-strong-passphrase-2026' });
+assert.ok(!String(await readCache('customer-shop-template-v1')).includes('new-strong-passphrase-2026'), 'new PIN never enters app data storage');
+assert.equal(modal.querySelector('#confirmPinInput').value, '', 'form secrets clear after success');
+
+modal.querySelector('#shopNameInput').value = 'متجر تجريبي';
+modal.querySelector('#saveShop').click();
+assert.equal(window.document.querySelector('#brandShopName').textContent, 'متجر تجريبي');
+assert.equal(window.document.title, 'متجر تجريبي | إدارة المتجر');
+await new Promise(resolve => setTimeout(resolve, 100));
+assert.equal(serverState.shop.name, 'متجر تجريبي', 'profile updates synchronize as a small patch');
+
+window.document.querySelector('[data-page="products"]').click();
+window.document.querySelector('#addProduct').click();
+window.document.querySelector('#newProductName').value = 'ماء تجريبي';
+window.document.querySelector('#newProductDetail').value = 'قنينة';
+window.document.querySelector('#newProductRetail').value = '100';
+window.document.querySelector('#newProductWholesale').value = '80';
+window.document.querySelector('#newProductForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+await new Promise(resolve => setTimeout(resolve, 100));
+assert.equal(serverState.products.length, 1, 'new products synchronize as individual records');
+
+window.document.querySelector('[data-page="purchases"]').click();
+assert.ok(!window.document.querySelector('#purchaseHodna'));
+assert.ok(!window.document.querySelector('#purchaseArwa'));
+assert.ok(window.document.querySelector('#addPurchase'), 'general purchase entry remains available');
+assert.match(window.document.querySelector('#content').textContent, /لا توجد فواتير شراء بعد/);
+// Load a fully populated 1,000-product shop to exercise pagination and search end-to-end.
+const largeWindow = new JSDOM(html, { runScripts: 'outside-only', url: 'https://large-template.test/', pretendToBeVisual: true }).window;
+largeWindow.scrollTo = () => {};
+largeWindow.AbortSignal = AbortSignal;
+largeWindow.TextEncoder = TextEncoder;
+largeWindow.indexedDB = indexedDB;
+largeWindow.HTMLCanvasElement.prototype.getContext = window.HTMLCanvasElement.prototype.getContext;
+const largeProducts = Array.from({ length: 1000 }, (_, i) => ({ id: `p-${i+1}`, name: `منتج ${i+1}`, detail: 'حزمة', price: 100, wholesalePrice: 80, cost: null }));
+const largeState = { shop: { name: 'متجر كبير', owner: 'مالك', logo: '' }, settings: { theme: 'orange' }, products: largeProducts, sales: [], purchases: [] };
+largeWindow.fetch = async () => ({ ok: true, status: 200, json: async () => ({ state: largeState, revision: 0 }) });
+largeWindow.eval(app);
+await new Promise(resolve => setTimeout(resolve, 100));
+largeWindow.document.querySelector('[data-page="products"]').click();
+assert.equal(largeWindow.document.querySelectorAll('[data-product-card]').length, 50, 'product management renders 50 cards per page');
+assert.match(largeWindow.document.querySelector('.record-pager').textContent, /صفحة 1 من 20/);
+assert.equal(largeWindow.document.querySelector('#addProduct').disabled, true, 'adding is disabled at the 1,000-product limit');
+const adminSearch = largeWindow.document.querySelector('#productAdminSearch');
+adminSearch.value = 'منتج 1000'; adminSearch.dispatchEvent(new largeWindow.Event('input', { bubbles: true }));
+assert.equal(largeWindow.document.querySelectorAll('[data-product-card]').length, 1, 'admin search finds products beyond the first page');
+assert.match(largeWindow.document.querySelector('[data-product-card]').textContent, /منتج 1000/);
+largeWindow.document.querySelector('[data-page="sales"]').click();
+assert.equal(largeWindow.document.querySelectorAll('.sale-product').length, 50, 'sales picker renders 50 products per page');
+const saleSearch = largeWindow.document.querySelector('#salesProductSearch');
+saleSearch.value = 'منتج 1000'; saleSearch.dispatchEvent(new largeWindow.Event('input', { bubbles: true }));
+assert.equal(largeWindow.document.querySelectorAll('.sale-product').length, 1, 'sales search finds products beyond the first page');
+largeWindow.document.querySelector('[data-page="purchases"]').click();
+assert.equal(largeWindow.document.querySelectorAll('.inventory-panel tbody tr').length, 50, 'inventory list is paginated too');
+largeWindow.document.querySelector('#addPurchase').click();
+assert.equal(largeWindow.document.querySelectorAll('#newPurchaseForm tbody tr').length, 50, 'purchase entry shows a manageable page');
+const purchaseSearch = largeWindow.document.querySelector('#purchaseProductSearch');
+purchaseSearch.value = 'منتج 1000'; purchaseSearch.dispatchEvent(new largeWindow.Event('input', { bubbles: true }));
+assert.equal(largeWindow.document.querySelectorAll('#newPurchaseForm tbody tr').length, 1, 'purchase search reaches products on the last page');
+purchaseSearch.value = ''; purchaseSearch.dispatchEvent(new largeWindow.Event('input', { bubbles: true }));
+largeWindow.document.querySelector('[data-purchase-page="2"]').click();
+largeWindow.document.querySelector('[data-purchase-qty="p-51"]').value = '2';
+largeWindow.document.querySelector('[data-purchase-qty="p-51"]').dispatchEvent(new largeWindow.Event('input', { bubbles: true }));
+largeWindow.document.querySelector('[data-purchase-cost="p-51"]').value = '25';
+largeWindow.document.querySelector('[data-purchase-cost="p-51"]').dispatchEvent(new largeWindow.Event('input', { bubbles: true }));
+largeWindow.document.querySelector('[data-purchase-page="1"]').click();
+largeWindow.document.querySelector('[data-purchase-qty="p-1"]').value = '3';
+largeWindow.document.querySelector('[data-purchase-qty="p-1"]').dispatchEvent(new largeWindow.Event('input', { bubbles: true }));
+largeWindow.document.querySelector('[data-purchase-cost="p-1"]').value = '10';
+largeWindow.document.querySelector('[data-purchase-cost="p-1"]').dispatchEvent(new largeWindow.Event('input', { bubbles: true }));
+assert.equal(largeWindow.document.querySelector('#purchaseModalTotal').textContent, '80 دج', 'purchase draft and calculated total persist across product pages');
+largeWindow.close();
+
+console.log('Template browser smoke tests passed.');

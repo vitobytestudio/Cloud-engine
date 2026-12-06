@@ -1,0 +1,15 @@
+{
+  "name": "customer-shop-template",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --ip 0.0.0.0 --port 8794 --local --var SHOP_ID:local-template-shop-0001",
+    "check": "node --check src/index.js && node --check public/app.js && node --check public/sw.js",
+    "test": "node tests/template.test.js"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.4",
+    "jsdom": "^26.1.0",
+    "wrangler": "4.171.0"
+  }
+}

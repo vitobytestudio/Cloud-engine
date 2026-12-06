@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#F26207">
+  <title>نظام إدارة المتجر</title>
+  <link rel="preload" href="/fonts/ibm-plex-arabic-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand"><div class="brand-mark"><span>م</span><i></i></div><div><strong id="brandShopName">اسم المتجر</strong><small>نظام إدارة المتجر</small></div></div>
+      <div class="shop-card"><div class="shop-avatar" id="shopAvatar">م</div><div class="shop-copy"><strong id="shopName">اسم المتجر</strong><small>لوحة الإدارة</small></div><button class="icon-button edit-shop" aria-label="تعديل بيانات المحل" title="تعديل بيانات المحل">✎</button></div>
+      <div class="nav-caption">القائمة الرئيسية</div>
+      <nav class="main-nav" aria-label="القائمة الرئيسية">
+        <button class="nav-link active" data-page="dashboard"><span class="nav-icon">◫</span> نظرة عامة</button>
+        <button class="nav-link" data-page="sales"><span class="nav-icon">＋</span> تسجيل عملية</button>
+        <button class="nav-link" data-page="history"><span class="nav-icon">◷</span> سجل العمليات</button>
+        <button class="nav-link" data-page="analytics"><span class="nav-icon">▥</span> التقارير والتحليلات</button>
+        <button class="nav-link" data-page="products"><span class="nav-icon">▦</span> المنتجات والأسعار</button>
+        <button class="nav-link" data-page="purchases"><span class="nav-icon">▤</span> المشتريات والمخزون</button>
+      </nav>
+      <div class="sidebar-bottom"><div class="help-card"><div class="help-icon">✦</div><strong>كل شيء تحت السيطرة</strong><p>تُحفظ التغييرات على هذا الجهاز دون اتصال، وتتم مزامنتها تلقائياً عند عودة الإنترنت.</p><button id="helpButton">كيف أبدأ؟ <span>←</span></button></div><div class="sidebar-foot">بياناتك محفوظة على هذا الجهاز <span class="secure-dot"></span></div></div>
+    </aside>
+    <main class="main-area">
+      <header class="topbar"><button class="mobile-menu icon-button" id="mobileMenu" aria-label="فتح القائمة">☰</button><div class="breadcrumb"><span>مساحة العمل</span><b>/</b><strong id="pageTitle">نظرة عامة</strong></div><div class="top-actions"><span class="today-label" id="todayLabel"></span><button type="button" class="sync-status checking" id="syncStatus" role="status" aria-live="polite" tabindex="0">جارٍ الاتصال</button><button class="icon-button bell" id="backupBtn" title="تنزيل نسخة احتياطية" aria-label="تنزيل نسخة احتياطية">⇩</button><button class="user-chip" id="profileButton"><span class="user-avatar" id="userAvatar">م</span><span><strong id="userName">مالك المحل</strong><small>المدير</small></span><span class="chevron">⌄</span></button></div></header>
+      <div class="content" id="content"></div>
+    </main>
+  </div>
+  <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+  <div class="modal-backdrop" id="modalBackdrop" hidden><section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></section></div>
+  <script src="app.js"></script>
+</body>
+</html>
