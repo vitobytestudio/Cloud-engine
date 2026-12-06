@@ -76,7 +76,16 @@ const modal = window.document.querySelector('#modal');
 assert.match(modal.textContent, /تغيير رمز الدخول من هنا/);
 assert.equal(modal.querySelector('#pinInput'), null, 'settings do not expose a login-page PIN field');
 for (const id of ['currentPinInput', 'newPinInput', 'confirmPinInput']) {
-  assert.equal(modal.querySelector(`#${id}`).type, 'password', `${id} is masked`);
+  const input = modal.querySelector(`#${id}`);
+  assert.equal(input.type, 'password', `${id} is masked by default`);
+  const toggle = modal.querySelector(`[data-secret-toggle="${id}"]`);
+  assert.ok(toggle, `${id} has a visibility control`);
+  toggle.click();
+  assert.equal(input.type, 'text', `${id} can be revealed while typing`);
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+  toggle.click();
+  assert.equal(input.type, 'password', `${id} can be hidden again`);
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
 }
 modal.querySelector('[data-theme-choice="green"]').click();
 assert.equal(window.document.documentElement.dataset.theme, 'green');
