@@ -267,7 +267,8 @@ export default {
       try { return await api(request, env); }
       catch (error) {
         const reference = crypto.randomUUID();
-        console.error('template-api-failure', reference, request.method, url.pathname, error?.name || 'UnknownError');
+        const detail = String(error?.message || '').replace(/[\r\n\t]+/g, ' ').slice(0, 240);
+        console.error('template-api-failure', reference, request.method, url.pathname, error?.name || 'UnknownError', detail);
         return json({ error: 'تعذر إتمام الطلب في قاعدة المعاينة. لم يتم تأكيد تغيير الرمز.', reference }, 500);
       }
     }
