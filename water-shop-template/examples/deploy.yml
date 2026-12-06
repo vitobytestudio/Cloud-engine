@@ -31,6 +31,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run check
       - name: Validate required secrets and target database
+        id: config
         run: |
           set -euo pipefail
           [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::Set CLOUDFLARE_API_TOKEN in repository Actions secrets"; exit 1; }
@@ -43,10 +44,75 @@ jobs:
           if [[ ! "$SHOP_ID" =~ ^[A-Za-z0-9_-]{8,64}$ || "$SHOP_ID" == REPLACE_* ]]; then
             echo "::error::SHOP_ID must be 8-64 ASCII letters, digits, underscores, or hyphens"; exit 1
           fi
+          DB_NAME="$(python3 -c 'import tomllib; print(tomllib.load(open("wrangler.toml", "rb"))["d1_databases"][0]["database_name"])')"
+          if [[ ! "$DB_NAME" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
+            echo "::error::D1 database name contains unsupported characters"; exit 1
+          fi
+          printf 'shop_id=%s\ndatabase_name=%s\n' "$SHOP_ID" "$DB_NAME" >> "$GITHUB_OUTPUT"
           echo "::notice::Required deployment secrets, shard database and tenant namespace are present; secret values are not printed"
+      - name: Require a private repository for first setup code
+        env:
+          SHOP_ID: ${{ steps.config.outputs.shop_id }}
+          DB_NAME: ${{ steps.config.outputs.database_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          result="$(npx wrangler d1 execute "$DB_NAME" --remote --json --command "SELECT CASE WHEN EXISTS (SELECT 1 FROM auth_credentials WHERE shop_id='$SHOP_ID') THEN 1 ELSE 0 END AS configured;")"
+          configured="$(printf '%s' "$result" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(data[0]["results"][0]["configured"])')"
+          if [[ "$configured" == "0" ]]; then
+            repo_private="$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')"
+            [[ "$repo_private" == "true" ]] || { echo '::error::Make the customer repository private before its first setup-code deployment.'; exit 1; }
+          fi
       - name: Deploy Worker
         run: npx wrangler deploy
       - name: Set Worker secrets
         run: |
           set -euo pipefail
           printf '%s' "$SESSION_SECRET" | npx wrangler secret put SESSION_SECRET
+      - name: Remove legacy APP_PIN Worker secret
+        shell: bash
+        run: |
+          set -euo pipefail
+          secret_list="$(npx wrangler secret list --format json)"
+          has_legacy_pin="$(printf '%s' "$secret_list" | python3 -c 'import json,sys; data=json.load(sys.stdin); rows=data if isinstance(data,list) else data.get("result",[]); print(int(any(row.get("name")=="APP_PIN" for row in rows)))')"
+          if [[ "$has_legacy_pin" == "1" ]]; then
+            printf 'y\n' | npx wrangler secret delete APP_PIN
+            echo 'Removed the obsolete bootstrap PIN secret.'
+          else
+            echo 'No obsolete APP_PIN secret was present.'
+          fi
+      - name: Publish setup code only for a tenant without a saved PIN
+        env:
+          SHOP_ID: ${{ steps.config.outputs.shop_id }}
+          DB_NAME: ${{ steps.config.outputs.database_name }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(npx wrangler d1 execute "$DB_NAME" --remote --json --command "SELECT CASE WHEN EXISTS (SELECT 1 FROM auth_credentials WHERE shop_id='$SHOP_ID') THEN 1 ELSE 0 END AS configured;")"
+          configured="$(printf '%s' "$result" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(data[0]["results"][0]["configured"])')"
+          if [[ "$configured" == "1" ]]; then
+            echo 'A PIN hash already exists for this tenant; no setup code was issued.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            repo_private="$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')"
+            if [[ "$repo_private" != "true" ]]; then
+              echo '::error::The customer repository must be private before publishing a first-login setup code.'
+              exit 1
+            fi
+            setup_code="$(python3 - <<'PY'
+          import base64,hashlib,hmac,os
+          message=f"customer-shop-template-setup-v1:{os.environ['SHOP_ID']}".encode()
+          digest=hmac.new(os.environ['SESSION_SECRET'].encode(),message,hashlib.sha256).digest()
+          print(base64.urlsafe_b64encode(digest).rstrip(b'=').decode())
+          PY
+          )"
+            {
+              echo '### Initial setup code'
+              echo 'Use this code to sign in to this new tenant. It stops working after the owner changes the PIN in Settings.'
+              echo
+              printf '**Setup code:** `%s`\n' "$setup_code"
+              echo
+              echo 'This code is derived per tenant and is shown only in this deployment summary. Share it privately with the store owner.'
+            } >> "$GITHUB_STEP_SUMMARY"
+            unset setup_code
+          fi

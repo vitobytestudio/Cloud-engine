@@ -46,7 +46,7 @@ async function hashPin(pin) {
 async function getCredential(env, shopId) {
   return env.DB.prepare('SELECT pin_salt, pin_hash, iterations, session_version FROM auth_credentials WHERE shop_id = ?').bind(shopId).first();
 }
-async function verifyPin(pin, env, credential) {
+async function verifyPin(pin, env, credential, shopId) {
   if (credential) {
     try {
       const iterations = Number(credential.iterations), salt = fromB64url(credential.pin_salt);
@@ -55,7 +55,9 @@ async function verifyPin(pin, env, credential) {
     }
     catch { return false; }
   }
-  return typeof env.APP_PIN === 'string' && await equalSecret(pin, env.APP_PIN);
+  if (typeof env.SESSION_SECRET !== 'string' || !env.SESSION_SECRET) return false;
+  const setupCode = await hmac(env.SESSION_SECRET, `customer-shop-template-setup-v1:${shopId}`);
+  return await equalSecret(pin, setupCode);
 }
 function validPin(pin) {
   return typeof pin === 'string' && [...pin].length >= PIN_MIN_LENGTH && enc.encode(pin).length <= PIN_MAX_BYTES;
@@ -87,7 +89,7 @@ async function authorized(request, env, shopId) {
     if (!Number.isSafeInteger(version) || !Number.isSafeInteger(expiry) || expiry <= Math.floor(Date.now() / 1000)) return null;
     if (!await equalSecret(signature, await hmac(env.SESSION_SECRET, payload))) return null;
     const credential = await getCredential(env, shopId);
-    if ((!credential && !env.APP_PIN) || version !== Number(credential?.session_version || 0)) return null;
+    if (version !== Number(credential?.session_version || 0)) return null;
     return version;
   } catch { return null; }
 }
@@ -211,13 +213,12 @@ async function api(request, env) {
     if (!originOkay(request)) return json({ error: 'طلب غير مسموح' }, 403);
     if (!env.SESSION_SECRET) return json({ error: 'إعداد الجلسة غير مكتمل' }, 503);
     const credential = await getCredential(env, shopId);
-    if (!credential && !env.APP_PIN) return json({ error: 'إعداد رمز الدخول الأولي غير مكتمل' }, 503);
     const limit = await checkAuthRateLimit(request, env, shopId);
     if (limit.blocked) return json({ error: 'محاولات كثيرة. انتظر 15 دقيقة ثم حاول مجدداً.' }, 429);
     const loginLength = Number(request.headers.get('Content-Length') || 0);
     if (loginLength > 1024) return json({ error: 'حجم الطلب أكبر من المسموح' }, 413);
     let body; try { const raw = await request.text(); if (enc.encode(raw).length > 1024) return json({ error: 'حجم الطلب أكبر من المسموح' }, 413); body = JSON.parse(raw); } catch { return json({ error: 'بيانات غير صالحة' }, 400); }
-    if (!body || typeof body !== 'object' || typeof body.pin !== 'string' || enc.encode(body.pin).length > PIN_MAX_BYTES || !await verifyPin(body.pin, env, credential)) return json({ error: 'رمز الدخول غير صحيح' }, 401);
+    if (!body || typeof body !== 'object' || typeof body.pin !== 'string' || enc.encode(body.pin).length > PIN_MAX_BYTES || !await verifyPin(body.pin, env, credential, shopId)) return json({ error: 'رمز الدخول غير صحيح' }, 401);
     await env.DB.prepare('DELETE FROM auth_attempts WHERE shop_id = ? AND ip_hash = ?').bind(shopId, limit.ipHash).run();
     const version = Number(credential?.session_version || 0), payload = sessionToken(version, Math.floor(Date.now() / 1000) + SESSION_SECONDS);
     const token = `${payload}.${await hmac(env.SESSION_SECRET, payload)}`;
@@ -234,7 +235,7 @@ async function api(request, env) {
     let body; try { const raw = await request.text(); if (enc.encode(raw).length > 1024) return json({ error: 'بيانات غير صالحة' }, 400); body = JSON.parse(raw); } catch { return json({ error: 'بيانات غير صالحة' }, 400); }
     if (!body || typeof body.currentPin !== 'string' || typeof body.newPin !== 'string') return json({ error: 'أكمل رمز الدخول الحالي والجديد' }, 400);
     const credential = await getCredential(env, shopId);
-    if (!await verifyPin(body.currentPin, env, credential)) return json({ error: 'رمز الدخول الحالي غير صحيح' }, 401);
+    if (!await verifyPin(body.currentPin, env, credential, shopId)) return json({ error: 'رمز الدخول الحالي غير صحيح' }, 401);
     if (!validPin(body.newPin)) return json({ error: 'اختر عبارة دخول من 12 حرفاً على الأقل، وبحد أقصى 128 بايت.' }, 400);
     if (await equalSecret(body.currentPin, body.newPin)) return json({ error: 'اختر رمزاً جديداً مختلفاً عن الحالي' }, 400);
     const hashed = await hashPin(body.newPin), nextVersion = version + 1;

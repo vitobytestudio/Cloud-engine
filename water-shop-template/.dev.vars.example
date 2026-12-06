@@ -1,3 +1,2 @@
 # Copy this example to .dev.vars for local development. Never commit real values.
-APP_PIN="replace-with-a-strong-local-only-pin"
 SESSION_SECRET="replace-with-a-long-random-local-only-secret"

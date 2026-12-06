@@ -10,6 +10,8 @@ assert.match(api, /state\.products\.length > 1000/, 'full-state response guard a
 assert.match(api, /counts\.product > 1000/, 'incremental sync guard allows at most 1,000 products');
 assert.match(api, /const results = await env\.DB\.batch\(/, 'PIN credential update and rate-limit cleanup are committed atomically');
 assert.match(api, /template-api-failure/, 'unexpected API failures receive a safe diagnostic reference without logging secrets');
+assert.match(api, /customer-shop-template-setup-v1/, 'fresh tenants receive a unique setup code derived from session secret and shop ID');
+assert.doesNotMatch(api, /APP_PIN/, 'the shared APP_PIN bootstrap mechanism has been removed');
 const window = new JSDOM(html, {
   runScripts: 'outside-only',
   url: 'https://template.test/',
