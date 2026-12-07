@@ -273,8 +273,8 @@
   };
   /* مفتاح محلي مستقل من كلمة السر نفسها — يبقى صفر-معرفة: الخزنة المحلية مشفرة كالسحابة تماماً */
   let LKEY_ = null;
-  async function openLocalVault(pw, salt) {
-    LKEY_ = await aesKey(await pbkdf2Bits(pw, salt + ":local"));
+  async function openLocalVault(pw, salt, bits) {
+    LKEY_ = await aesKey(bits || await pbkdf2Bits(pw, salt + ":local"));
   }
   async function encLocal(obj) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -357,7 +357,7 @@
     }
     await saveLocal();
     SYNCING = false;
-    if (allOk && !QUEUE.length) { toast(tr("toast_sync")); await loadRates(); renderApp(); }
+    if (allOk && !QUEUE.length) { toast(tr("toast_sync")); renderApp(); loadRates().then(() => { if (PAGE) renderPage(); }).catch(() => {}); }
     else netBanner();
     if (QUEUE.length) setTimeout(sync, 8000);
   }
@@ -486,13 +486,14 @@
       if (pw !== $("#pw2").value) { $("#err").textContent = tr("err_mismatch"); return; }
       $("#go").disabled = true; $("#err").textContent = tr("gen_keys");
       const salt = "khazina:v1:" + TOKEN;
-      const bits = await pbkdf2Bits(pw, salt + ":data");
-      KEY = await aesKey(bits);
-      const authBits = await pbkdf2Bits(pw, salt + ":auth");
+      const [dataBits, authBits, localBits] = await Promise.all([
+        pbkdf2Bits(pw, salt + ":data"), pbkdf2Bits(pw, salt + ":auth"), pbkdf2Bits(pw, salt + ":local"),
+      ]);
+      KEY = await aesKey(dataBits);
       const k0auth = [...new Uint8Array(authBits)].map((b) => b.toString(16).padStart(2, "0")).join("");
       try { await api("/setup", { method: "POST", body: { k0auth } }); }
       catch (e) { $("#err").textContent = tr("setup_rejected") + (e.error || e.status); $("#go").disabled = false; return; }
-      await login(pw, salt, true);
+      await login(pw, salt, true, { authBits, localBits });
     };
   }
 
@@ -508,7 +509,10 @@
       const pw = $("#pw").value;
       $("#go").disabled = true; $("#err").textContent = tr("derive_keys");
       const salt = "khazina:v1:" + TOKEN;
-      await login(pw, salt, false).catch((e) => {
+      const [dataBits, authBits, localBits] = await Promise.all([
+        pbkdf2Bits(pw, salt + ":data"), pbkdf2Bits(pw, salt + ":auth"), pbkdf2Bits(pw, salt + ":local"),
+      ]);
+      await login(pw, salt, false, { dataBits, authBits, localBits }).catch((e) => {
         $("#go").disabled = false;
         $("#err").textContent = e.error === "wrong_password" ? tr("wrong_pw") : tr("login_fail");
         if (e.error === "wrong_password") $("#pw").value = "";
@@ -518,15 +522,16 @@
     $("#pw").onkeydown = (e) => { if (e.key === "Enter") act(); };
   }
 
-  async function login(pw, salt, alreadyKeyed) {
-    const authBits = await pbkdf2Bits(pw, salt + ":auth");
+  async function login(pw, salt, alreadyKeyed, pre) {
+    /* التشفير الثلاثي متوازٍ إن لم يُحسب مسبقاً — ثلث الزمن */
+    const authBits = pre?.authBits || await pbkdf2Bits(pw, salt + ":auth");
     const k0auth = [...new Uint8Array(authBits)].map((b) => b.toString(16).padStart(2, "0")).join("");
     let r = null, netFail = false;
     try { r = await api("/login", { method: "POST", body: { k0auth } }); }
     catch (e) { if (e && e.status === 401) throw e; netFail = true; } /* كلمة السر الخاطئة تعرض رسالتها الأصلية */
     if (r && r.csrf) CSRF = r.csrf;
-    if (!alreadyKeyed) KEY = await aesKey(await pbkdf2Bits(pw, salt + ":data"));
-    await openLocalVault(pw, salt);
+    if (!alreadyKeyed) KEY = await aesKey(pre?.dataBits || await pbkdf2Bits(pw, salt + ":data"));
+    await openLocalVault(pw, salt, pre?.localBits);
     pw = "";
     /* الفوري: المحلية أولاً — حتى دون شبكة يدخل التطبيق بكل بياناته */
     const cached = await loadLocal();
@@ -548,10 +553,11 @@
     try {
       const recs = await api("/recs");
       window.__kz.rows = recs.recs ? recs.recs.length : -1;
-      for (const row of recs.recs) {
-        try { server.push({ id: row.id, ts: row.ts, ...(await decRec(row.iv, row.ct)) }); }
-        catch { window.__kz.decFail++; /* سجل بمفتاح قديم — يُتخطى بأمان */ }
-      }
+      /* فك التشفير كله متوازٍ — أسرع بعدة مرات مع سجلات كثيرة */
+      server = (await Promise.all(recs.recs.map(async (row) => {
+        try { return { id: row.id, ts: row.ts, ...(await decRec(row.iv, row.ct)) }; }
+        catch { window.__kz.decFail++; return null; /* سجل بمفتاح قديم — يُتخطى بأمان */ }
+      }))).filter(Boolean);
     } catch (e) { window.__kz.recErr = String((e && e.status) || e).slice(0, 60); }
     /* الدمج الذكي: السحابة أساس — والمعلق المحلي يُصالح بالـcid فيُبنى موقعه أو يُرفع إن لم يصل */
     const serverCids = new Set(server.map((x) => x.cid).filter(Boolean));
@@ -574,10 +580,10 @@
         QUEUE.push({ t: "add", rec: { t: x.t, cur: x.cur, amt: x.amt, bucket: x.bucket, note: x.note, cid: x.cid }, cid: x.cid });
     }
     await saveLocal();
-    await loadRates();
-    renderApp();
+    renderApp(); /* الفوري: التطبيق يظهر قبل أي انتظار للأسعار */
     netBanner();
     if (QUEUE.length) sync();
+    loadRates().then(() => { if (PAGE) renderPage(); }).catch(() => {}); /* الأسعار تصل لاحقاً وتُحدّث بهدوء */
   }
 
   const ICONS = {
@@ -1089,7 +1095,7 @@
         const rec2 = RECS.find((x) => x.cid === cid);
         if (rec2) { rec2.id = r.id; rec2.ts = r.ts; delete rec2.cid; }
         await saveLocal();
-        await loadRates();
+        loadRates().then(() => { if (PAGE) renderPage(); }).catch(() => {});
       } catch (e) {
         if (!(e.status === 409 || e.status === 404)) QUEUE.push({ t: "add", rec, cid });
       }
