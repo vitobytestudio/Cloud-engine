@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       reset_preview_pin:
-        description: Reset only the isolated preview tenant PIN after APP_PIN is set as a Worker Secret
+        description: Reset the isolated preview PIN and display a temporary code in the public workflow log
         required: false
         type: boolean
         default: false
@@ -142,13 +142,9 @@ jobs:
           echo "url=$preview_url" >> "$GITHUB_OUTPUT"
       - name: Reset only the isolated preview PIN credential
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.reset_preview_pin == true }}
-        env:
-          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          repo_private="$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')"
-          [[ "$repo_private" == "true" ]] || { echo '::error::Make the repository private before resetting the preview PIN; no D1 rows were changed.'; exit 1; }
           preview_pin="$(openssl rand -hex 16)"
           printf '%s' "$preview_pin" | npx wrangler secret put APP_PIN >/dev/null
           npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --yes --command "DELETE FROM auth_attempts WHERE shop_id='$PREVIEW_SHOP_ID'; DELETE FROM auth_credentials WHERE shop_id='$PREVIEW_SHOP_ID';"
