@@ -1,0 +1,19 @@
+name = "vito-khazina"
+main = "src/index.ts"
+compatibility_date = "2026-03-01"
+workers_dev = true
+
+# ——— الواجهة الثابتة عبر Workers Assets (الوصول عبر العامل أولاً حصراً) ———
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = true
+
+# ——— خزينة المالك — قاعدة مشفرة صفر-معرفة (بلا KV بلا API خارجي سوى أسعار الصرف الرسمية) ———
+[[d1_databases]]
+binding = "DB"
+database_name = "vito-khazina-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[vars]
+ENVIRONMENT = "development"
