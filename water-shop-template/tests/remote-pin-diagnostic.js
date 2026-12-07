@@ -26,6 +26,20 @@ async function post(env, path, body, cookie = '') {
   return { status: response.status, result, cookie: setCookie.split(';', 1)[0] };
 }
 
+async function getState(env, cookie) {
+  const response = await app.fetch(new Request(`${origin}/api/state`, { headers: { cookie } }), env);
+  return { status: response.status, body: await response.json() };
+}
+
+async function patchState(env, cookie, patch) {
+  const response = await app.fetch(new Request(`${origin}/api/state`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', origin, cookie },
+    body: JSON.stringify(patch)
+  }), env);
+  return { status: response.status, body: await response.json() };
+}
+
 export default {
   async fetch(request) {
     if (new URL(request.url).pathname === '/__diagnostic-result') {
@@ -39,9 +53,28 @@ export default {
       const login = await post(env, '/api/login', { pin: env.APP_PIN });
       if (login.status !== 200 || !login.cookie) throw new Error(`bootstrap login HTTP ${login.status}`);
       step = 'tenant-id';
-      const stateResponse = await app.fetch(new Request(`${origin}/api/state`, { headers: { cookie: login.cookie } }), env);
-      const stateBody = await stateResponse.json();
-      if (stateResponse.status !== 200 || stateBody.shopId !== env.SHOP_ID) throw new Error(`state tenant ID HTTP ${stateResponse.status}`);
+      const state = await getState(env, login.cookie);
+      if (state.status !== 200 || state.body.shopId !== env.SHOP_ID) throw new Error(`state tenant ID HTTP ${state.status}`);
+      step = 'tenant-scoped-restore';
+      const seed = await patchState(env, login.cookie, {
+        baseRevision: state.body.revision,
+        requestId: crypto.randomUUID(),
+        profile: { shop: { name: 'Backup seed', owner: 'Test owner', logo: '' }, settings: { theme: 'orange' } },
+        upserts: [{ type: 'product', id: 'restore-probe', position: 0, data: { id: 'restore-probe', name: 'Restore probe', detail: 'Unit', price: 10, wholesalePrice: 8, cost: 5, image: '', icon: '◉' } }],
+        deletes: []
+      });
+      if (seed.status !== 200 || !seed.body.ok) throw new Error(`backup seed PATCH HTTP ${seed.status}`);
+      const seededState = await getState(env, login.cookie);
+      const restore = await patchState(env, login.cookie, {
+        baseRevision: seededState.body.revision,
+        requestId: crypto.randomUUID(),
+        profile: { shop: { name: 'Backup restored', owner: 'Test owner', logo: '' }, settings: { theme: 'green' } },
+        upserts: [],
+        deletes: [{ type: 'product', id: 'restore-probe' }]
+      });
+      if (restore.status !== 200 || !restore.body.ok) throw new Error(`tenant restore PATCH HTTP ${restore.status}`);
+      const restoredState = await getState(env, login.cookie);
+      if (restoredState.status !== 200 || restoredState.body.shopId !== env.SHOP_ID || restoredState.body.state.shop.name !== 'Backup restored' || restoredState.body.state.products.length !== 0) throw new Error('tenant restore did not replace only the diagnostic tenant state');
       step = 'change-pin';
       const change = await post(env, '/api/change-pin', {
         currentPin: env.APP_PIN,
@@ -59,7 +92,7 @@ export default {
       step = 'old-bootstrap-rejection';
       const oldLogin = await post(env, '/api/login', { pin: env.APP_PIN });
       if (oldLogin.status !== 401) throw new Error(`old bootstrap unexpectedly returned HTTP ${oldLogin.status}`);
-      diagnosticResult = { state: 'complete', ok: true, tested: ['bootstrap-login', 'isolated-tenant-id', 'change-pin', 'new-pin-login', 'old-pin-rejected'] };
+      diagnosticResult = { state: 'complete', ok: true, tested: ['bootstrap-login', 'isolated-tenant-id', 'tenant-scoped-restore', 'change-pin', 'new-pin-login', 'old-pin-rejected'] };
       console.log('PIN_DIAG_PASSED', JSON.stringify(diagnosticResult));
     } catch (error) {
       diagnosticResult = {
