@@ -1,0 +1,126 @@
+/* ═══ الخزينة — نظام التصميم: أسود مطلق + فحمي + برتقالي الناصع، Reem Kufi + Space Grotesk، عمق ثلاثي الأبعاد راقٍ ═══ */
+:root{
+  --a:#f26207; --a-hi:#ff7a1f;
+  --bg:#0d0d0f; --ink:#f5f5f4; --mut:#a3a3a8; --dim:#6e6e74;
+  --hair:rgba(255,255,255,.08); --hair2:rgba(255,255,255,.14);
+  --r:11px; --r-lg:16px;
+  --ar:'Reem Kufi',system-ui,sans-serif; --en:'Space Grotesk','Reem Kufi',monospace;
+  --mono:'Space Grotesk',ui-monospace,monospace;
+}
+*{box-sizing:border-box} html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--ar);overflow-x:hidden;min-height:100vh}
+::selection{background:var(--a);color:#fff}
+.en{font-family:var(--en);letter-spacing:.02em}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:embed}
+button,input,select,textarea{font-family:inherit;color:inherit}
+a{color:var(--a);text-decoration:none} a:hover{opacity:.75}
+
+/* ─── الطوبار ─── */
+.nav{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:14px;padding:13px 22px;background:rgba(0,0,0,.74);backdrop-filter:blur(14px);border-bottom:1px solid var(--hair)}
+.brand{font-weight:700;font-size:15px;letter-spacing:.06em}
+.brand b{color:var(--a)}
+.nav .sp{flex:1}
+.icon-btn{background:none;border:1px solid var(--hair);border-radius:var(--r);padding:8px 14px;font-size:12.5px;cursor:pointer;transition:opacity .25s}
+.icon-btn:hover{opacity:.7}
+
+/* ─── القفل والتهيئة ─── */
+.lock{min-height:100vh;display:grid;place-items:center;background:#000;padding:24px}
+.lock .card{width:min(430px,92vw);text-align:center;animation:rise .5s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.kick{font-size:10.5px;font-weight:700;letter-spacing:.34em;color:var(--dim)}
+.lock h1{font-size:clamp(34px,6vw,52px);margin:16px 0 8px;letter-spacing:-.01em}
+.lock h1 b{color:var(--a)}
+.lock .sub{color:var(--mut);font-size:13.5px;line-height:2;margin:0 0 30px}
+.fld{width:100%;background:#161618;border:1px solid var(--hair2);border-radius:var(--r);padding:14px 16px;font-size:15px;outline:none;margin-bottom:12px;transition:border-color .2s}
+.fld:focus{border-color:var(--a)}
+.btn{display:inline-block;width:100%;background:var(--a);color:#fff;font-weight:700;font-size:15px;padding:14px 26px;border-radius:var(--r);border:none;cursor:pointer;transition:opacity .25s}
+.btn:hover{opacity:.85}
+.btn.ghost{background:none;border:1px solid var(--hair2)}
+.err{color:#ff6b6b;font-size:12.5px;min-height:18px;margin:6px 0}
+.shield{width:56px;height:56px;margin:0 auto 18px;border-radius:50%;background:radial-gradient(circle at 32% 28%, var(--a-hi), var(--a) 58%, #b34a05);box-shadow:0 10px 30px rgba(242,98,7,.35), inset 0 2px 6px rgba(255,255,255,.35), inset 0 -6px 10px rgba(0,0,0,.3);transform:translateZ(0)}
+
+/* ─── الإطار العام ─── */
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+.sec{padding:34px 0 8px}
+.kick-row{display:flex;align-items:center;gap:14px;margin-bottom:18px}
+.kick-row span{font-size:11px;font-weight:700;letter-spacing:.3em;color:var(--dim)}
+.kick-row i{flex:1;height:1px;background:var(--hair)}
+.kick-row b{font-size:12px;color:var(--a)}
+
+/* ─── البطل: الرصيد الكلي ─── */
+.hero{background:#000;border:1px solid var(--hair);border-radius:var(--r-lg);padding:34px 30px 30px;margin-top:22px;box-shadow:0 20px 50px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.05)}
+.hero .lbl{font-size:11px;letter-spacing:.3em;color:var(--dim)}
+.hero .total{font-size:clamp(40px,7vw,66px);font-weight:700;letter-spacing:-.02em;margin:8px 0 4px;text-shadow:0 2px 0 rgba(255,255,255,.06), 0 22px 34px rgba(242,98,7,.16)}
+.hero .cur{color:var(--a)}
+.hero .foot{color:var(--dim);font-size:12px;margin-top:6px}
+.hero .foot b{color:var(--mut)}
+
+/* ─── الأظرف الثلاثة — بطاقات بعمق ثلاثي الأبعاد ─── */
+.env-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px}
+.env{position:relative;background:linear-gradient(180deg,#161618,#121214);border:1px solid var(--hair);border-radius:var(--r-lg);padding:24px 22px 20px;transform-style:preserve-3d;transition:box-shadow .3s, transform .3s;box-shadow:0 1px 0 rgba(255,255,255,.05) inset, 0 14px 28px rgba(0,0,0,.42)}
+.env:hover{transform:translateY(-6px) rotateX(2.5deg);box-shadow:0 1px 0 rgba(255,255,255,.07) inset, 0 30px 50px rgba(0,0,0,.55), 0 12px 40px rgba(242,98,7,.10)}
+.env .pct{position:absolute;top:18px;left:18px;font-size:26px;font-weight:700;color:var(--a);opacity:.92;text-shadow:0 2px 8px rgba(242,98,7,.3)}
+.env .name{font-size:16px;font-weight:600}
+.env .latin{font-size:10px;letter-spacing:.3em;color:var(--dim);margin-top:2px}
+.env .amt{font-size:27px;font-weight:700;margin:16px 0 2px}
+.env .eq{color:var(--dim);font-size:11.5px}
+.env .bar{height:7px;background:#0a0a0b;border-radius:99px;margin-top:16px;overflow:hidden;border:1px solid var(--hair)}
+.env .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--a),var(--a-hi));border-radius:99px;box-shadow:0 0 10px rgba(242,98,7,.5)}
+.env .spend{color:var(--mut);font-size:11.5px;margin-top:10px}
+
+/* ─── رسم الشهر ─── */
+.chart-card{background:#101013;border:1px solid var(--hair);border-radius:var(--r-lg);padding:22px}
+.chart-card .head{display:flex;gap:16px;align-items:baseline;margin-bottom:14px;flex-wrap:wrap}
+.chart-card .head b{font-size:14px}
+.legend{display:flex;gap:14px;margin-inline-start:auto;font-size:11px;color:var(--dim)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-inline-end:5px;vertical-align:-1px}
+svg.chart{width:100%;height:150px;display:block}
+
+/* ─── آخر العمليات ─── */
+.rows{border-top:1px solid var(--hair)}
+.row-op{display:flex;align-items:center;gap:14px;padding:15px 6px;border-bottom:1px solid var(--hair);transition:opacity .25s}
+.row-op:hover{opacity:.75}
+.row-op .ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-size:15px;flex:none;border:1px solid var(--hair2)}
+.row-op .ic.inc{color:var(--a);background:rgba(242,98,7,.08)}
+.row-op .ic.exp{color:var(--mut);background:#0a0a0b}
+.row-op .mid{flex:1;min-width:0}
+.row-op .mid b{display:block;font-size:14px}
+.row-op .mid span{font-size:11px;color:var(--dim)}
+.row-op .amt{font-weight:700;font-size:14.5px}
+.row-op .amt.inc{color:var(--a)}
+.row-op .amt.exp{color:var(--mut)}
+.row-op .del{background:none;border:none;color:var(--dim);cursor:pointer;font-size:14px;padding:6px;transition:color .2s}
+.row-op .del:hover{color:#ff6b6b}
+
+/* ─── زر الإضافة العائم ─── */
+.fab{position:fixed;bottom:24px;inset-inline-start:24px;width:62px;height:62px;border-radius:50%;background:radial-gradient(circle at 32% 28%, var(--a-hi), var(--a) 62%, #b34a05);border:none;cursor:pointer;font-size:28px;color:#fff;z-index:60;box-shadow:0 14px 34px rgba(242,98,7,.4), inset 0 2px 6px rgba(255,255,255,.35), inset 0 -6px 12px rgba(0,0,0,.3);transition:transform .25s, box-shadow .25s}
+.fab:hover{transform:scale(1.06) translateY(-2px);box-shadow:0 20px 44px rgba(242,98,7,.5), inset 0 2px 6px rgba(255,255,255,.35)}
+.fab:active{transform:scale(.97)}
+
+/* ─── النافذة المنبثقة ─── */
+.sheet-bd{position:fixed;inset:0;background:rgba(0,0,0,.6);backdrop-filter:blur(4px);z-index:70;opacity:0;transition:opacity .25s}
+.sheet{position:fixed;bottom:0;inset-inline:0;margin-inline:auto;max-width:560px;width:100%;background:#121214;border:1px solid var(--hair2);border-bottom:none;border-radius:20px 20px 0 0;padding:20px 22px 30px;z-index:71;transform:translateY(60px);opacity:0;transition:transform .3s, opacity .3s}
+.sheet-wrap.on .sheet-bd{opacity:1}
+.sheet-wrap.on .sheet{transform:none;opacity:1}
+.grabber{width:44px;height:4px;border-radius:99px;background:var(--hair2);margin:0 auto 16px}
+.sheet h3{margin:0 0 16px;font-size:18px}
+.tabs{display:flex;gap:8px;margin-bottom:16px}
+.tabs button{flex:1;background:none;border:1px solid var(--hair2);border-radius:var(--r);padding:11px;cursor:pointer;font-size:14px;font-weight:600;transition:all .2s}
+.tabs button.on{border-color:var(--a);color:var(--a);background:rgba(242,98,7,.07)}
+.split-preview{background:#0c0c0e;border:1px solid var(--hair);border-radius:var(--r);padding:14px 16px;margin:12px 0;font-size:13px}
+.split-preview .li{display:flex;justify-content:space-between;padding:5px 0;color:var(--mut)}
+.split-preview .li b{color:var(--ink);font-weight:600}
+.split-preview .li .pc{color:var(--a)}
+
+/* ─── توست ─── */
+.toast{position:fixed;bottom:24px;inset-inline-end:24px;background:#161618;border:1px solid var(--hair2);border-inline-start:3px solid var(--a);border-radius:var(--r);padding:13px 20px;font-size:13.5px;z-index:90;animation:tin .3s ease}
+@keyframes tin{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+
+/* ─── عملات وشرائح ─── */
+.cur-badge{font-size:10.5px;color:var(--dim);border:1px solid var(--hair2);border-radius:6px;padding:2px 7px}
+.fx-note{font-size:11px;color:var(--dim);margin-top:8px}
+.fx-note.warn{color:#ffb454}
+.empty{color:var(--dim);text-align:center;padding:34px 10px;font-size:13.5px;line-height:2}
+
+@media(max-width:640px){.hero{padding:26px 20px}.env .amt{font-size:23px}.hero .total{font-size:clamp(34px,9vw,48px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

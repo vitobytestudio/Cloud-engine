@@ -1,0 +1,122 @@
+name: "KHAZINA — نشر الخزينة الخاصة المشفرة على workers.dev"
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "khazina/**"
+      - ".github/workflows/khazina-deploy.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "khazina/**"
+      - ".github/workflows/khazina-deploy.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: khazina-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      KHAZINA_URL: https://vito-khazina.vitobytestudio.workers.dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: تجهيز الحزم
+        working-directory: khazina
+        run: npm install --no-audit --no-fund
+
+      - name: فحص الأنواع (tsc صارم)
+        working-directory: khazina
+        run: npx tsc --noEmit
+
+      - name: بوابة الخزينة محلياً — دورة كاملة بالتشفير الفعلي قبل أي نشر
+        working-directory: khazina
+        run: |
+          npx wrangler d1 execute vito-khazina-db --local -y --file schema.sql >/dev/null
+          export KZ_TOKEN=$(openssl rand -hex 24)
+          echo "KZ_TOKEN=$KZ_TOKEN" >> $GITHUB_ENV
+          npx wrangler d1 execute vito-khazina-db --local -y --command "INSERT INTO settings (k, v) VALUES ('link_token', '$KZ_TOKEN') ON CONFLICT(k) DO UPDATE SET v=excluded.v" >/dev/null
+          npx wrangler dev --port 8799 --local > dev.log 2>&1 &
+          WPID=$!
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8799/health && break; sleep 2; done
+          node tests/local.mjs
+          kill $WPID 2>/dev/null || true
+
+      - name: قاعدة KHAZINA (إنشاء برمجي إن لم توجد)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        working-directory: khazina
+        run: |
+          ACC="$CLOUDFLARE_ACCOUNT_ID"
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          RESP=$(curl -s -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$ACC/d1/database?per_page=100")
+          D1_ID=$(echo "$RESP" | jq -r '.result[] | select(.name=="vito-khazina-db") | .uuid' | head -1)
+          if [ -z "$D1_ID" ]; then
+            CR=$(curl -s -X POST -H "$AUTH" -H "content-type: application/json" \
+              "https://api.cloudflare.com/client/v4/accounts/$ACC/d1/database" \
+              -d '{"name":"vito-khazina-db"}')
+            D1_ID=$(echo "$CR" | jq -r '.result.uuid // empty')
+            echo "::notice::أُنشئت قاعدة vito-khazina-db"
+          fi
+          [ -n "$D1_ID" ] || { echo "::error::تعذر تأمين قاعدة vito-khazina-db"; exit 1; }
+          sed -i "s/00000000-0000-0000-0000-000000000000/$D1_ID/" wrangler.toml
+          echo "::notice::D1 جاهز"
+
+      - name: السكيما والنشر
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        working-directory: khazina
+        run: |
+          sed -i 's/ENVIRONMENT = "development"/ENVIRONMENT = "production"/' wrangler.toml
+          npx wrangler d1 execute vito-khazina-db --remote -y --file schema.sql
+          npx wrangler deploy
+          echo "::notice::الخزينة حية على الحافة"
+
+      - name: الرابط السري — توليد مرة واحدة وحفظ في D1 (لا يُعرض إلا في ملخص هذه الدورة)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        working-directory: khazina
+        run: |
+          EXIST=$(npx wrangler d1 execute vito-khazina-db --remote -y --json --command "SELECT v FROM settings WHERE k='link_token'" | jq -r '.[0].results[0].v // empty')
+          if [ -n "$EXIST" ]; then
+            TOKEN="$EXIST"
+            echo "::notice::الرابط السري موجود من قبل — لم يُمس"
+          else
+            TOKEN=$(openssl rand -hex 24)
+            npx wrangler d1 execute vito-khazina-db --remote -y --command "INSERT INTO settings (k, v) VALUES ('link_token', '$TOKEN')"
+            echo "::notice::وُلّد رابط سري جديد — يُعرض في الملخص مرة واحدة"
+          fi
+          echo "KZ_LINK=$KHAZINA_URL/v/$TOKEN" >> $GITHUB_ENV
+
+      - name: فحص ما بعد النشر — الصحة والرابط السري والقفل
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          set +e
+          for i in $(seq 1 10); do curl -s -m 15 "$KHAZINA_URL/health" | grep -q '"ok":true' && OKH=1 && break; sleep 5; done
+          set -e
+          [ "${OKH:-0}" = "1" ] || { echo "::error::الصحة لا ترد"; exit 1; }
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "$KHAZINA_URL/v/$KZ_TOKEN")" = "200" ] || { echo "::error::الرابط السري لا يفتح"; exit 1; }
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "$KHAZINA_URL/v/0000000000000000000000000000000000000000000000000")" = "404" ] || { echo "::error::الرابط الخاطئ لا يُرفض"; exit 1; }
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "$KHAZINA_URL/")" = "404" ] || { echo "::error::الجذر مكشوف"; exit 1; }
+          echo "::notice::الإنتاج مُتحقق: الصحة ✓ الرابط السري ✓ الصمت للأجانب ✓"
+
+      - name: رابط المالك — يُعرض مرة واحدة في الملخص
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          echo "## 🔐 رابط خزينتك السري — احفظه في متصفحك الخاص ولا تنشره" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "\`$KZ_LINK\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "أول زيارة: أنشئ كلمة سرك (مفتاح التشفير يُشتق منها في متصفحك — لا يمكن استعادتها إن نسيتها)." >> $GITHUB_STEP_SUMMARY
