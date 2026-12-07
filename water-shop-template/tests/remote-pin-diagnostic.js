@@ -38,6 +38,10 @@ export default {
     try {
       const login = await post(env, '/api/login', { pin: env.APP_PIN });
       if (login.status !== 200 || !login.cookie) throw new Error(`bootstrap login HTTP ${login.status}`);
+      step = 'tenant-id';
+      const stateResponse = await app.fetch(new Request(`${origin}/api/state`, { headers: { cookie: login.cookie } }), env);
+      const stateBody = await stateResponse.json();
+      if (stateResponse.status !== 200 || stateBody.shopId !== env.SHOP_ID) throw new Error(`state tenant ID HTTP ${stateResponse.status}`);
       step = 'change-pin';
       const change = await post(env, '/api/change-pin', {
         currentPin: env.APP_PIN,
@@ -55,7 +59,7 @@ export default {
       step = 'old-bootstrap-rejection';
       const oldLogin = await post(env, '/api/login', { pin: env.APP_PIN });
       if (oldLogin.status !== 401) throw new Error(`old bootstrap unexpectedly returned HTTP ${oldLogin.status}`);
-      diagnosticResult = { state: 'complete', ok: true, tested: ['bootstrap-login', 'change-pin', 'new-pin-login', 'old-pin-rejected'] };
+      diagnosticResult = { state: 'complete', ok: true, tested: ['bootstrap-login', 'isolated-tenant-id', 'change-pin', 'new-pin-login', 'old-pin-rejected'] };
       console.log('PIN_DIAG_PASSED', JSON.stringify(diagnosticResult));
     } catch (error) {
       diagnosticResult = {
@@ -70,7 +74,10 @@ export default {
       try {
         await env.DB.batch([
           env.DB.prepare('DELETE FROM auth_attempts WHERE shop_id = ?').bind(env.SHOP_ID),
-          env.DB.prepare('DELETE FROM auth_credentials WHERE shop_id = ?').bind(env.SHOP_ID)
+          env.DB.prepare('DELETE FROM auth_credentials WHERE shop_id = ?').bind(env.SHOP_ID),
+          env.DB.prepare('DELETE FROM shop_records WHERE shop_id = ?').bind(env.SHOP_ID),
+          env.DB.prepare('DELETE FROM store_profiles WHERE shop_id = ?').bind(env.SHOP_ID),
+          env.DB.prepare('DELETE FROM store_meta WHERE shop_id = ?').bind(env.SHOP_ID)
         ]);
       } catch (error) {
         console.error('PIN_DIAG_CLEANUP_FAILED', error?.name || 'Error', String(error?.message || 'unknown').slice(0, 160));

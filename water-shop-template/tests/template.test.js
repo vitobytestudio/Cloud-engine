@@ -10,6 +10,7 @@ assert.match(api, /state\.products\.length > 1000/, 'full-state response guard a
 assert.match(api, /counts\.product > 1000/, 'incremental sync guard allows at most 1,000 products');
 assert.match(api, /const results = await env\.DB\.batch\(/, 'PIN credential update and rate-limit cleanup are committed atomically');
 assert.match(api, /template-api-failure/, 'unexpected API failures receive a safe diagnostic reference without logging secrets');
+assert.match(api, /shopId \}\);/, 'authorized state responses expose only the non-secret tenant ID for safe backup matching');
 assert.match(api, /const PIN_ITERATIONS = 100_000/, 'PIN derivation stays within the Cloudflare Workers Web Crypto limit');
 assert.match(api, /iterations > PIN_ITERATIONS/, 'saved PIN hashes above the runtime-supported limit are rejected safely');
 assert.match(api, /env\.APP_PIN/, 'a Worker Secret is used only as the initial bootstrap PIN');
@@ -64,7 +65,7 @@ window.fetch = async (url, options = {}) => {
     }
     return { ok: true, status: 200, json: async () => ({ ok: true, revision: ++revision }) };
   }
-  return { ok: true, status: 200, json: async () => ({ state: serverState, revision }) };
+  return { ok: true, status: 200, json: async () => ({ state: serverState, revision, shopId: 'test-shop-tenant' }) };
 };
 window.eval(app);
 await new Promise(resolve => setTimeout(resolve, 50));
@@ -75,6 +76,7 @@ assert.deepEqual(state.sales, [], 'template has no seeded sales');
 assert.deepEqual(state.purchases, [], 'template has no seeded purchases');
 assert.equal(window.document.documentElement.dataset.theme, 'orange', 'orange is the default theme');
 assert.equal(window.document.querySelector('#brandShopName').textContent, 'اسم المتجر');
+assert.equal(window.localStorage.getItem('customer-shop-template-active-shop-id-v1'), 'test-shop-tenant', 'tenant identity is persisted for offline, tenant-bound backups');
 assert.equal(window.document.querySelector('#shopAvatar img'), null, 'untrusted logo data cannot inject an image attribute');
 const mobileMenu = window.document.querySelector('#mobileMenu');
 mobileMenu.click();
@@ -154,6 +156,43 @@ assert.ok(!window.document.querySelector('#purchaseHodna'));
 assert.ok(!window.document.querySelector('#purchaseArwa'));
 assert.ok(window.document.querySelector('#addPurchase'), 'general purchase entry remains available');
 assert.match(window.document.querySelector('#content').textContent, /لا توجد فواتير شراء بعد/);
+let downloadedBlob;
+window.URL.createObjectURL = blob => { downloadedBlob = blob; return 'blob:test-backup'; };
+window.URL.revokeObjectURL = () => {};
+window.HTMLAnchorElement.prototype.click = function () {};
+const nativeSetTimeout = window.setTimeout.bind(window);
+window.setTimeout = (callback, delay, ...args) => nativeSetTimeout(callback, delay === 60000 ? 0 : delay, ...args);
+window.document.querySelector('#backupBtn').click();
+const exportedBackupText = await new Promise((resolve, reject) => { const reader = new window.FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsText(downloadedBlob); });
+const exportedBackup = JSON.parse(exportedBackupText);
+assert.equal(exportedBackup.backupVersion, 1, 'exported backups have a versioned format');
+assert.equal(exportedBackup.shopId, 'test-shop-tenant', 'exported backups are bound to the active tenant');
+profileButton.click();
+async function selectBackup(backup) {
+  const input = modal.querySelector('#restoreBackupFile');
+  const text = JSON.stringify(backup);
+  Object.defineProperty(input, 'files', { configurable: true, value: [{ size: text.length, text: async () => text }] });
+  input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await new Promise(resolve => setTimeout(resolve, 10));
+}
+await selectBackup({ backupVersion: 99, shop: { name: 'غير صالح', owner: 'مالك', logo: '' }, settings: { theme: 'orange' }, products: [], sales: [], purchases: [] });
+assert.equal(modal.querySelector('#confirmBackupRestore'), null, 'unsupported backup versions are rejected before confirmation');
+await selectBackup({ backupVersion: 1, shopId: 'other-shop-tenant', shop: { name: 'متجر آخر', owner: 'مالك', logo: '' }, settings: { theme: 'orange' }, products: [], sales: [], purchases: [] });
+assert.equal(modal.querySelector('#confirmBackupRestore'), null, 'a backup tagged for another tenant is rejected');
+await selectBackup({ backupVersion: 1, shopId: 'test-shop-tenant', shop: { name: 'غير آمن', owner: 'مالك', logo: 'javascript:alert(1)' }, settings: { theme: 'orange' }, products: [], sales: [], purchases: [] });
+assert.equal(modal.querySelector('#confirmBackupRestore'), null, 'unsafe logo URLs are rejected in uploaded backups');
+const restoreBackup = { backupVersion: 1, shopId: 'test-shop-tenant', shop: { name: 'نسخة مستعادة', owner: 'مالك النسخة', logo: '' }, settings: { theme: 'green' }, products: [], sales: [], purchases: [] };
+await selectBackup(restoreBackup);
+assert.ok(modal.querySelector('#confirmBackupRestore'), 'a valid backup requires explicit confirmation');
+modal.querySelector('#cancelBackupRestore').click();
+assert.equal(serverState.shop.name, 'متجر تجريبي', 'canceling restore leaves the live tenant untouched');
+profileButton.click();
+await selectBackup(restoreBackup);
+modal.querySelector('#confirmBackupRestore').click();
+await new Promise(resolve => setTimeout(resolve, 250));
+assert.equal(serverState.shop.name, 'نسخة مستعادة', 'restore synchronizes the selected backup profile');
+assert.equal(serverState.products.length, 0, 'restore deletes tenant records missing from the backup');
+assert.equal(window.document.documentElement.dataset.theme, 'green', 'restore applies the backup theme');
 // Load a fully populated 1,000-product shop to exercise pagination and search end-to-end.
 const largeWindow = new JSDOM(html, { runScripts: 'outside-only', url: 'https://large-template.test/', pretendToBeVisual: true }).window;
 largeWindow.scrollTo = () => {};

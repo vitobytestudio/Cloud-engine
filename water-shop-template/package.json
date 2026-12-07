@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --ip 0.0.0.0 --port 8794 --local --var SHOP_ID:local-template-shop-0001",
-    "check": "node --check src/index.js && node --check public/app.js && node --check public/sw.js",
+    "check": "node --check src/index.js && node --check public/app.js && node --check public/sw.js && node --check tests/remote-pin-diagnostic.js",
     "test": "node tests/template.test.js"
   },
   "devDependencies": {
