@@ -217,7 +217,14 @@ jobs:
             echo '::error::Remote Wrangler diagnostic runtime did not become ready.'
             exit 1
           fi
-          curl -fsS http://127.0.0.1:8798/__scheduled >/dev/null
+          scheduled_body="$RUNNER_TEMP/pincheck-response-$GITHUB_RUN_ID.txt"
+          scheduled_status="$(curl -sS -o "$scheduled_body" -w '%{http_code}' http://127.0.0.1:8798/__scheduled || true)"
+          if [[ "$scheduled_status" != "200" ]]; then
+            echo "Scheduled diagnostic returned HTTP $scheduled_status; response: $(tr '\\r\\n' ' ' < "$scheduled_body" | cut -c1-500)" >> "$GITHUB_STEP_SUMMARY"
+            grep -E 'PIN_DIAG_(FAILED|CLEANUP_FAILED)|template-api-failure|Error:' "$log_file" | tail -n 12 || true
+            echo "::error::Remote scheduled PIN diagnostic returned HTTP $scheduled_status."
+            exit 1
+          fi
           for _ in $(seq 1 60); do
             if grep -q 'PIN_DIAG_' "$log_file"; then break; fi
             sleep 1
