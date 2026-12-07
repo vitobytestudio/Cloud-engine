@@ -2,8 +2,8 @@
    التنقل: شبكة أولاً (يدعم تدوير الرابط) وكاش عند الفشل — الأصول: كاش أولاً.
    الواجهات /api و /health و /rates: شبكة حصراً — لا تُخزَّن أبداً. */
 "use strict";
-const CACHE = "kz-v2";
-const STATIC = ["/app.css?v=102", "/app.js?v=102"];
+const CACHE = "kz-v4";
+const STATIC = ["/app.css?v=104", "/app.js?v=104"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(STATIC)).then(() => self.skipWaiting()));
