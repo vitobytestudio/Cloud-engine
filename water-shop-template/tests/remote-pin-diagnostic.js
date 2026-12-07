@@ -1,5 +1,15 @@
 import app from '../src/index.js';
 
+let diagnosticResult = { state: 'pending' };
+let apiFailure = null;
+const originalConsoleError = console.error.bind(console);
+console.error = (...args) => {
+  if (args[0] === 'template-api-failure') {
+    apiFailure = { name: String(args[4] || 'UnknownError'), detail: String(args[5] || '').slice(0, 220) };
+  }
+  originalConsoleError(...args);
+};
+
 const origin = 'https://pin-diagnostic.invalid';
 
 async function post(env, path, body, cookie = '') {
@@ -17,7 +27,10 @@ async function post(env, path, body, cookie = '') {
 }
 
 export default {
-  async fetch() {
+  async fetch(request) {
+    if (new URL(request.url).pathname === '/__diagnostic-result') {
+      return Response.json(diagnosticResult, { headers: { 'cache-control': 'no-store' } });
+    }
     return new Response('Not found', { status: 404 });
   },
   async scheduled(_event, env) {
@@ -42,10 +55,17 @@ export default {
       step = 'old-bootstrap-rejection';
       const oldLogin = await post(env, '/api/login', { pin: env.APP_PIN });
       if (oldLogin.status !== 401) throw new Error(`old bootstrap unexpectedly returned HTTP ${oldLogin.status}`);
-      console.log('PIN_DIAG_PASSED', JSON.stringify({ bootstrapLogin: 200, changePin: 200, newPinLogin: 200, oldPinRejected: 401 }));
+      diagnosticResult = { state: 'complete', ok: true, tested: ['bootstrap-login', 'change-pin', 'new-pin-login', 'old-pin-rejected'] };
+      console.log('PIN_DIAG_PASSED', JSON.stringify(diagnosticResult));
     } catch (error) {
-      console.error('PIN_DIAG_FAILED', step, error?.name || 'Error', String(error?.message || 'unknown').replace(/[\r\n\t]+/g, ' ').slice(0, 220));
-      throw error;
+      diagnosticResult = {
+        state: 'complete',
+        ok: false,
+        step,
+        error: String(error?.message || 'unknown').replace(/[\r\n\t]+/g, ' ').slice(0, 220),
+        apiFailure
+      };
+      console.error('PIN_DIAG_FAILED', JSON.stringify(diagnosticResult));
     } finally {
       try {
         await env.DB.batch([

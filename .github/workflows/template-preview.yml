@@ -226,15 +226,22 @@ jobs:
             exit 1
           fi
           for _ in $(seq 1 60); do
-            if grep -q 'PIN_DIAG_' "$log_file"; then break; fi
+            diag_result="$(curl -fsS http://127.0.0.1:8798/__diagnostic-result 2>/dev/null || echo '{"state":"unavailable"}')"
+            state="$(printf '%s' "$diag_result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", "invalid"))' 2>/dev/null || echo invalid)"
+            [[ "$state" == "complete" ]] && break
             sleep 1
           done
-          if grep -q 'PIN_DIAG_PASSED' "$log_file"; then
-            grep 'PIN_DIAG_PASSED' "$log_file" | tail -n 1 >> "$GITHUB_STEP_SUMMARY"
+          report="$(printf '%s' "$diag_result" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("PASS: remote D1 PIN change, new PIN login, and old PIN rejection" if d.get("ok") else "FAIL at {}: {}; Worker API detail: {} {}".format(d.get("step", "unknown step"),d.get("error", "no diagnostic result"),d.get("apiFailure", {}).get("name", ""),d.get("apiFailure", {}).get("detail", "")))')"
+          if [[ "$report" == PASS:* ]]; then
+            echo "${report#PASS: }" >> "$GITHUB_STEP_SUMMARY"
             echo '::notice::Remote D1 PIN change/relogin diagnostic passed without exposing PIN values.'
           else
-            grep -E 'PIN_DIAG_(FAILED|CLEANUP_FAILED)|template-api-failure|Error:' "$log_file" | tail -n 12 || true
-            echo '::error::Remote D1 PIN diagnostic failed; see the filtered diagnostic lines above.'
+            echo "$report" >> "$GITHUB_STEP_SUMMARY"
+            python3 - "$report" <<'PY'
+          import sys
+          message=sys.argv[1].replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          print('::error::Remote D1 PIN diagnostic ' + message)
+          PY
             exit 1
           fi
       - name: Publish preview URL
