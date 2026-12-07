@@ -15,6 +15,123 @@
   const num = (n) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(Math.round(n * 100) / 100);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+  /* ─── اللغة: زر واحد يبدّل الواجهة كلها بين العربية والإنجليزية — بلا أي خليط ─── */
+  let LANG = "ar";
+  try { LANG = localStorage.getItem("kz_lang") === "en" ? "en" : "ar"; } catch {}
+  const STR = {
+    ar: {
+      brand: "الخزينـة <b>الخاصة</b>", locked: "الخزينة <b>مقفلة</b>",
+      setup_sub: "أول مرة هنا — أنشئ كلمة سرك السرية.<br>مفتاح تشفير أموالك يُولَّد منها في متصفحك ولا يغادره أبداً — لا يمكن استعادتها إن نسيتها.",
+      pw_ph: "كلمة السر (8 أحرف على الأقل)", pw2_ph: "أعدها للتأكيد", create_btn: "أنشئ الخزينة",
+      err_short: "كلمة السر قصيرة — 8 أحرف على الأقل.", err_mismatch: "التأكيد غير مطابق.",
+      gen_keys: "أولّد مفاتيح التشفير…", setup_rejected: "التهيئة مرفوضة — ",
+      login_sub: "أموالك مشفرة بمفتاح يُشتق من كلمة سرك في هذا المتصفح.<br>الخادم لا يرى مبلغاً ولا ملاحظة — فقط رموزاً عمياء.",
+      login_pw_ph: "كلمة السر", open_btn: "افتح الخزينة", derive_keys: "أشتق المفاتيح…",
+      wrong_pw: "كلمة السر غير صحيحة.", login_fail: "تعذر الدخول — حاول لاحقاً.", err_link: "الرابط أو الاتصال غير متاح.",
+      nav_lock: "قفل", tab_home: "نظرة عامة", tab_reports: "التقارير", tab_ops: "السجل", fab_title: "إضافة عملية",
+      k_overview: "النظرة العامة", k_split: "قسمة كل دخل", k_emergency: "الاحتياطي", badge3: "3 أشهر",
+      lbl_balance: "الرصيد الكلي", f_totalin: "دخل كلي", f_totalout: "مصروف كلي", f_today: "اليوم",
+      em_ok: "احتياطيك يغطي هدف الأشهر الثلاثة ✓", em_build: "ما زال الاحتياطي يُبنى — هرّ به كل شهر",
+      legend_done: "مُحقق", em_current: "الاحتياطي الحالي (رصيد الادخار)", em_target: "الهدف",
+      em_surplus: "فائض مريح", em_short: "ينقصك",
+      em_note3: "متوسط مصروف آخر 3 أشهر", em_note_n: "متوسط مصروف {n} أشهر مكتملة",
+      em_note_one: "شهر واحد فقط بعد — التقدير مؤقت ويتحسن كل شهر", em_formula: "الهدف = المتوسط × 3",
+      k_flow: "حركة 30 يوماً", chart_head: "الدخل مقابل المصروف", lg_in: "دخل", lg_out: "مصروف",
+      k_recent: "آخر العمليات", btn_all: "كل العمليات والسجل الكامل ←",
+      empty_ops: "لا عمليات بعد —<br>اضغط زر + وسجّل أول دخل، والخزينة تقسمه لك فوراً.",
+      inc_split: "دخل مقسّم ‏50/30/20", bk_generic: "مصروف", no_note: "بدون ملاحظة", del_title: "حذف",
+      env_from: "من دخل", env_spend: "صُرف منها",
+      k_reports: "التقارير الشهرية", m_prev_t: "الشهر السابق", m_next_t: "الشهر التالي",
+      sum_in: "دخل الشهر", sum_out: "مصروف الشهر", sum_net: "صافي الشهر",
+      k_vs: "مقارنة بالشهر السابق", dl_in: "الدخل", dl_out: "المصروف", dl_net: "الصافي",
+      k_envdist: "توزيع الشهر على الأظرف", th_env: "الظرف", th_min: "دخل الشهر", th_mout: "صرف الشهر", th_left: "المتبقي",
+      k_top: "أكبر مصاريف الشهر", empty_exp: "لا مصاريف في هذا الشهر", k_daily: "حركة الشهر يوماً بيوم",
+      empty_month: "لا بيانات في {m} بعد",
+      k_all: "السجل الكامل", q_ph: "ابحث في الملاحظات والمبالغ…", f_all: "الكل", f_inc: "الدخل فقط", f_exp: "المصاريف فقط",
+      empty_results: "لا نتائج مطابقة",
+      add_ttl: "عملية جديدة", t_inc: "دخل ↓", t_exp: "مصروف ↑", amt_ph: "المبلغ",
+      cur_dzd: "دينار جزائري · دج", cur_usd: "دولار · $", cur_eur: "يورو · €",
+      note_ph: "ملاحظة (اختياري)", save_btn: "حفظ مشفراً ✓",
+      ttl_inc: "دخل جديد — يُقسم فوراً", ttl_exp: "مصروف — من أي ظرف؟",
+      pv_head: "قسمة فورية عند الحفظ:", err_amt: "المبلغ غير صحيح.",
+      toast_inc: "دخل سُجّل وقُسم ✓", toast_exp: "مصروف سُجّل ✓",
+      toast_del: "حُذفت ✓", toast_sync: "مُزامن مع السحابة ✓",
+      toast_netfail: "تعذر الوصول للسحابة — أعد المحاولة", toast_offline: "لا اتصال ولا نسخة محلية — أعد المحاولة عند العودة",
+      banner_off: "أنت أوفلاين — كل شيء يعمل ويُحفظ محلياً ✓ وسيُرفع للسحابة تلقائياً عند العودة",
+      banner_q: "يعود الاتصال — تُرفع {n} عملية معلقة إلى السحابة…",
+      confirm_del: "حذف هذه العملية نهائياً؟",
+      fx_none: "أسعار الصرف غير متاحة الآن — تُعرض المجاميع بالعملات الأصلية فقط.",
+      fx_stale: "تُعرض بآخر سعر رسمي معروف (قديم قليلاً) — عُد لاحقاً للسعر الحي.",
+      fx_live: "أسعار الصرف الرسمية الحية — آخر تحديث", fx_at: "· EUR={e} دج · USD={u} دج",
+    },
+    en: {
+      brand: "KHAZINA <b>Private</b>", locked: "Vault <b>Locked</b>",
+      setup_sub: "First time here — create your secret password.<br>The encryption key for your money is derived from it in your browser and never leaves — it cannot be recovered if lost.",
+      pw_ph: "Password (at least 8 characters)", pw2_ph: "Repeat to confirm", create_btn: "Create Vault",
+      err_short: "Password too short — at least 8 characters.", err_mismatch: "Confirmation doesn't match.",
+      gen_keys: "Generating encryption keys…", setup_rejected: "Setup rejected — ",
+      login_sub: "Your money is encrypted with a key derived from your password in this browser.<br>The server sees no amounts, no notes — only blind tokens.",
+      login_pw_ph: "Password", open_btn: "Open Vault", derive_keys: "Deriving keys…",
+      wrong_pw: "Incorrect password.", login_fail: "Couldn't sign in — try again later.", err_link: "Link or connection unavailable.",
+      nav_lock: "Lock", tab_home: "Overview", tab_reports: "Reports", tab_ops: "History", fab_title: "Add entry",
+      k_overview: "Overview", k_split: "The Split", k_emergency: "Emergency Fund", badge3: "3 MONTHS",
+      lbl_balance: "Total Balance", f_totalin: "Total income", f_totalout: "Total spent", f_today: "Today",
+      em_ok: "Your fund covers the 3-month goal ✓", em_build: "Your fund is still building — feed it monthly",
+      legend_done: "achieved", em_current: "Current fund (savings balance)", em_target: "Target",
+      em_surplus: "comfortable surplus", em_short: "you need",
+      em_note3: "avg spending of last 3 months", em_note_n: "avg spending of {n} completed months",
+      em_note_one: "Only one month so far — the estimate improves every month", em_formula: "Target = average × 3",
+      k_flow: "30-day flow", chart_head: "Income vs Spending", lg_in: "Income", lg_out: "Spent",
+      k_recent: "Recent", btn_all: "All entries & full history →",
+      empty_ops: "No entries yet —<br>tap + to record your first income and the vault splits it instantly.",
+      inc_split: "Split income 50/30/20", bk_generic: "Spending", no_note: "No note", del_title: "Delete",
+      env_from: "from income", env_spend: "spent",
+      k_reports: "Monthly Reports", m_prev_t: "Previous month", m_next_t: "Next month",
+      sum_in: "Month income", sum_out: "Month spending", sum_net: "Month net",
+      k_vs: "vs previous month", dl_in: "Income", dl_out: "Spending", dl_net: "Net",
+      k_envdist: "Month across envelopes", th_env: "Envelope", th_min: "Income", th_mout: "Spent", th_left: "Left",
+      k_top: "Biggest expenses", empty_exp: "No spending this month", k_daily: "Daily flow of the month",
+      empty_month: "No data in {m} yet",
+      k_all: "All operations", q_ph: "Search notes & amounts…", f_all: "All", f_inc: "Income only", f_exp: "Expenses only",
+      empty_results: "No matching results",
+      add_ttl: "New entry", t_inc: "Income ↓", t_exp: "Expense ↑", amt_ph: "Amount",
+      cur_dzd: "Algerian Dinar · DA", cur_usd: "US Dollar · $", cur_eur: "Euro · €",
+      note_ph: "Note (optional)", save_btn: "Save encrypted ✓",
+      ttl_inc: "New income — split instantly", ttl_exp: "Expense — from which envelope?",
+      pv_head: "Instant split on save:", err_amt: "Invalid amount.",
+      toast_inc: "Income recorded & split ✓", toast_exp: "Expense recorded ✓",
+      toast_del: "Deleted ✓", toast_sync: "Synced with cloud ✓",
+      toast_netfail: "Couldn't reach the cloud — try again", toast_offline: "No connection and no local copy — retry when back",
+      banner_off: "You're offline — everything works and saves locally ✓, uploads automatically when you're back",
+      banner_q: "Connection back — uploading {n} pending entries to the cloud…",
+      confirm_del: "Delete this entry permanently?",
+      fx_none: "Exchange rates unavailable — totals shown in original currencies.",
+      fx_stale: "Shown at the last known official rate (slightly stale) — come back later for live rates.",
+      fx_live: "Live official rates — updated", fx_at: " · EUR={e} DA · USD={u} DA",
+    },
+  };
+  const tr = (k) => (STR[LANG] && STR[LANG][k]) || STR.ar[k] || k;
+  const LO = () => (LANG === "ar" ? "ar-DZ" : "en-GB");
+  const curSym = (c) => (LANG === "ar" ? { DZD: "دج", USD: "$", EUR: "€" } : { DZD: "DA", USD: "$", EUR: "€" })[c] || c;
+  const bn = (b) => (LANG === "ar" ? b.ar : b.en);
+  const bkName = (id) => { const b = BUCKETS.find((x) => x.id === id); return b ? bn(b) : tr("bk_generic"); };
+  const MN = () => (LANG === "ar"
+    ? ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"]
+    : ["January","February","March","April","May","June","July","August","September","October","November","December"]);
+  function setDir() {
+    document.documentElement.dir = LANG === "ar" ? "rtl" : "ltr";
+    document.documentElement.lang = LANG;
+    document.title = LANG === "ar" ? "الخزينة الخاصة" : "KHAZINA — Private Vault";
+  }
+  setDir();
+  let GATE = "setup";
+  const langBtn = (id) => `<button class="icon-btn lang-btn" id="${id}" title="العربية / English">${LANG === "ar" ? "EN" : "ع"}</button>`;
+  function switchLang() {
+    LANG = LANG === "ar" ? "en" : "ar";
+    try { localStorage.setItem("kz_lang", LANG); } catch {}
+    setDir();
+  }
+
   async function pbkdf2Bits(pw, salt) {
     const k = await crypto.subtle.importKey("raw", te.encode(pw), "PBKDF2", false, ["deriveBits"]);
     return crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: te.encode(salt), iterations: 200000 }, k, 256);
@@ -120,11 +237,11 @@
     if (!ONLINE) {
       b.style.display = "block";
       b.style.background = "#1a140c"; b.style.color = "#ffb454"; b.style.borderBottom = "1px solid rgba(255,180,84,.25)";
-      b.textContent = "أنت أوفلاين — كل شيء يعمل ويُحفظ محلياً ✓ وسيُرفع للسحابة تلقائياً عند العودة";
+      b.textContent = tr("banner_off");
     } else if (QUEUE.length) {
       b.style.display = "block";
       b.style.background = "#0c1a12"; b.style.color = "#3ddc97"; b.style.borderBottom = "1px solid rgba(61,220,151,.25)";
-      b.textContent = "يعود الاتصال — تُرفع " + QUEUE.length + " عملية معلقة إلى السحابة…";
+      b.textContent = tr("banner_q").replace("{n}", QUEUE.length);
     } else b.style.display = "none";
   }
     async function reconnect() {
@@ -163,7 +280,7 @@
     }
     await saveLocal();
     SYNCING = false;
-    if (allOk && !QUEUE.length) { toast("مُزامن مع السحابة ✓"); await loadRates(); renderApp(); }
+    if (allOk && !QUEUE.length) { toast(tr("toast_sync")); await loadRates(); renderApp(); }
     else netBanner();
     if (QUEUE.length) setTimeout(sync, 8000);
   }
@@ -171,20 +288,18 @@
   /* ─── الحالة ─── */
   let KEY = null, CSRF = "", RECS = [], RATE = null;
   const BUCKETS = [
-    { id: "marketing", ar: "التسويق والمشاريع", en: "MARKETING · PROJECTS", pct: 50 },
-    { id: "invest", ar: "الادخار والاستثمار", en: "SAVINGS · INVEST", pct: 30 },
-    { id: "personal", ar: "المصروف الشخصي", en: "PERSONAL", pct: 20 },
+    { id: "marketing", ar: "التسويق والمشاريع", en: "Marketing & Projects", pct: 50 },
+    { id: "invest", ar: "الادخار والاستثمار", en: "Savings & Invest", pct: 30 },
+    { id: "personal", ar: "المصروف الشخصي", en: "Personal", pct: 20 },
   ];
-  const CURS = { DZD: "دج", USD: "$", EUR: "€" };
-  const fmtAmt = (amt, cur) => `${num(amt)} ${CURS[cur] || cur}`;
+  const fmtAmt = (amt, cur) => `${num(amt)} ${curSym(cur)}`;
 
   /* ─── الصفحات والشهور ─── */
   let PAGE = "home";
   let RPT = new Date().toISOString().slice(0, 7);
   let OPS_Q = "", OPS_F = "all";
-  const M_NAMES = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
   const curMonth = () => new Date().toISOString().slice(0, 7);
-  const monthName = (m) => { const [y, mm] = m.split("-").map(Number); return M_NAMES[mm - 1] + " " + y; };
+  const monthName = (m) => { const [y, mm] = m.split("-").map(Number); return MN()[mm - 1] + " " + y; };
   const shiftMonth = (m, d) => { const [y, mm] = m.split("-").map(Number); const dt = new Date(y, mm - 1 + d, 1); return dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0"); };
 
   function monthStats(m) {
@@ -218,8 +333,8 @@
       if (s.out > 0) { sum += s.out; cnt++; }
     }
     let avg, note;
-    if (cnt > 0) { avg = sum / cnt; note = `متوسط مصروف ${cnt === 3 ? "آخر 3 أشهر" : cnt + " شهر مكتمل"}`; }
-    else { avg = monthStats(nowM).out; note = "شهر واحد فقط بعد — التقدير مؤقت ويتحسن كل شهر"; }
+    if (cnt > 0) { avg = sum / cnt; note = cnt === 3 ? tr("em_note3") : tr("em_note_n").replace("{n}", cnt); }
+    else { avg = monthStats(nowM).out; note = tr("em_note_one"); }
     const target = avg * 3;
     const c = compute();
     const saved = c.envs.invest.income - c.envs.invest.spend; /* رصيد ظرف الادخار هو الاحتياطي */
@@ -257,10 +372,11 @@
     return amt;
   }
   const rateNote = () => {
-    if (!RATE) return `<div class="fx-note warn">أسعار الصرف غير متاحة الآن — تُعرض المجاميع بالعملات الأصلية فقط.</div>`;
-    if (RATE.stale) return `<div class="fx-note warn">تُعرض بآخر سعر رسمي معروف (قديم قليلاً) — عُد لاحقاً للسعر الحي.</div>`;
+    if (!RATE) return `<div class="fx-note warn">${tr("fx_none")}</div>`;
+    if (RATE.stale) return `<div class="fx-note warn">${tr("fx_stale")}</div>`;
     const d = new Date(RATE.fetched_at);
-    return `<div class="fx-note">أسعار الصرف الرسمية الحية — آخر تحديث ${d.toLocaleDateString("ar-DZ")} ${d.toLocaleTimeString("ar-DZ", { hour: "2-digit", minute: "2-digit" })} · EUR=${num(RATE.rates.DZD)} دج · USD=${num(RATE.rates.DZD / RATE.rates.USD)} دج</div>`;
+    const when = `${d.toLocaleDateString(LO())} ${d.toLocaleTimeString(LO(), { hour: "2-digit", minute: "2-digit" })}`;
+    return `<div class="fx-note">${tr("fx_live")} ${when} ${tr("fx_at").replace("{e}", num(RATE.rates.DZD)).replace("{u}", num(RATE.rates.DZD / RATE.rates.USD))}</div>`;
   };
 
   /* ─── الحسابات ─── */
@@ -293,46 +409,50 @@
     app.innerHTML = `<div class="lock"><div class="card">
       <div class="shield"></div>
       <div class="kick">VITO KHAZINA · PRIVATE</div>
+      ${langBtn("glang")}
       <h1>${title}</h1>${inner}</div></div>`;
+    $("#glang").onclick = () => { switchLang(); if (GATE === "setup") viewSetup(); else viewLogin(); };
   }
 
   function viewSetup() {
-    lockShell("الخزينـة <b>الخاصة</b>", `
-      <p class="sub">أول مرة هنا — أنشئ كلمة سرك السرية.<br>مفتاح تشفير أموالك يُولَّد منها في متصفحك ولا يغادره أبداً — لا يمكن استعادتها إن نسيتها.</p>
-      <input id="pw" class="fld" type="password" placeholder="كلمة السر (8 أحرف على الأقل)" autocomplete="new-password">
-      <input id="pw2" class="fld" type="password" placeholder="أعدها للتأكيد" autocomplete="new-password">
+    GATE = "setup";
+    lockShell(tr("brand"), `
+      <p class="sub">${tr("setup_sub")}</p>
+      <input id="pw" class="fld" type="password" placeholder="${tr("pw_ph")}" autocomplete="new-password">
+      <input id="pw2" class="fld" type="password" placeholder="${tr("pw2_ph")}" autocomplete="new-password">
       <div class="err" id="err"></div>
-      <button class="btn" id="go">أنشئ الخزينة</button>`);
+      <button class="btn" id="go">${tr("create_btn")}</button>`);
     $("#go").onclick = async () => {
       const pw = $("#pw").value;
-      if (pw.length < 8) { $("#err").textContent = "كلمة السر قصيرة — 8 أحرف على الأقل."; return; }
-      if (pw !== $("#pw2").value) { $("#err").textContent = "التأكيد غير مطابق."; return; }
-      $("#go").disabled = true; $("#err").textContent = "أولّد مفاتيح التشفير…";
+      if (pw.length < 8) { $("#err").textContent = tr("err_short"); return; }
+      if (pw !== $("#pw2").value) { $("#err").textContent = tr("err_mismatch"); return; }
+      $("#go").disabled = true; $("#err").textContent = tr("gen_keys");
       const salt = "khazina:v1:" + TOKEN;
       const bits = await pbkdf2Bits(pw, salt + ":data");
       KEY = await aesKey(bits);
       const authBits = await pbkdf2Bits(pw, salt + ":auth");
       const k0auth = [...new Uint8Array(authBits)].map((b) => b.toString(16).padStart(2, "0")).join("");
       try { await api("/setup", { method: "POST", body: { k0auth } }); }
-      catch (e) { $("#err").textContent = "التهيئة مرفوضة — " + (e.error || e.status); $("#go").disabled = false; return; }
+      catch (e) { $("#err").textContent = tr("setup_rejected") + (e.error || e.status); $("#go").disabled = false; return; }
       await login(pw, salt, true);
     };
   }
 
   function viewLogin(msg = "") {
-    lockShell("الخزينة <b>مقفلة</b>", `
-      <p class="sub">أموالك مشفرة بمفتاح يُشتق من كلمة سرك في هذا المتصفح.<br>الخادم لا يرى مبلغاً ولا ملاحظة — فقط رموزاً عمياء.</p>
-      <input id="pw" class="fld" type="password" placeholder="كلمة السر" autocomplete="current-password">
+    GATE = "login";
+    lockShell(tr("locked"), `
+      <p class="sub">${tr("login_sub")}</p>
+      <input id="pw" class="fld" type="password" placeholder="${tr("login_pw_ph")}" autocomplete="current-password">
       <div class="err" id="err">${esc(msg)}</div>
-      <button class="btn" id="go">افتح الخزينة</button>`);
+      <button class="btn" id="go">${tr("open_btn")}</button>`);
     $("#pw").focus();
     const act = async () => {
       const pw = $("#pw").value;
-      $("#go").disabled = true; $("#err").textContent = "أشتق المفاتيح…";
+      $("#go").disabled = true; $("#err").textContent = tr("derive_keys");
       const salt = "khazina:v1:" + TOKEN;
       await login(pw, salt, false).catch((e) => {
         $("#go").disabled = false;
-        $("#err").textContent = e.error === "wrong_password" ? "كلمة السر غير صحيحة." : "تعذر الدخول — حاول لاحقاً.";
+        $("#err").textContent = e.error === "wrong_password" ? tr("wrong_pw") : tr("login_fail");
         if (e.error === "wrong_password") $("#pw").value = "";
       });
     };
@@ -356,7 +476,7 @@
     if (r) await enterApp();
     else {
       ONLINE = navigator.onLine !== false; netBanner();
-      if (!cached) toast(netFail ? "تعذر الوصول للسحابة — أعد المحاولة" : "لا اتصال ولا نسخة محلية — أعد المحاولة عند العودة");
+      if (!cached) toast(netFail ? tr("toast_netfail") : tr("toast_offline"));
     }
     if (cached && r) sync();
   }
@@ -408,18 +528,21 @@
     ops: '<svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>',
   };
   function renderApp() {
+    GATE = "app";
     app.innerHTML = `
-      <nav class="nav"><span class="brand">الخزينـة <b>الخاصة</b></span><span class="sp"></span>
-        <button class="icon-btn" id="out">قفل</button></nav>
+      <nav class="nav"><span class="brand">${tr("brand")}</span><span class="sp"></span>
+        ${langBtn("lang")}
+        <button class="icon-btn" id="out">${tr("nav_lock")}</button></nav>
       <div class="wrap" id="pagebox"></div>
       <div style="height:110px"></div>
-      <button class="fab" id="fab" title="إضافة عملية">+</button>
+      <button class="fab" id="fab" title="${tr("fab_title")}">+</button>
       <nav class="tabbar">
-        <button data-page="home" class="on">${ICONS.home}<span>نظرة عامة</span></button>
-        <button data-page="reports">${ICONS.reports}<span>التقارير</span></button>
-        <button data-page="ops">${ICONS.ops}<span>السجل</span></button>
+        <button data-page="home" class="on">${ICONS.home}<span>${tr("tab_home")}</span></button>
+        <button data-page="reports">${ICONS.reports}<span>${tr("tab_reports")}</span></button>
+        <button data-page="ops">${ICONS.ops}<span>${tr("tab_ops")}</span></button>
       </nav>`;
     $("#out").onclick = async () => { await api("/logout", { method: "POST" }); location.reload(); };
+    $("#lang").onclick = () => { switchLang(); renderApp(); };
     $("#fab").onclick = openAdd;
     $$(".tabbar button").forEach((b) => { b.onclick = () => go(b.dataset.page); });
     go(PAGE || "home"); /* أقم على الصفحة الحالية — الإضافة لا تطردك للرئيسية */
@@ -441,37 +564,38 @@
   function renderHome(box) {
     const c = compute();
     const em = emergencyStats();
+    const DA = curSym("DZD");
     box.innerHTML = `
-      <section class="sec"><div class="kick-row"><span>النظرة العامة · OVERVIEW</span><i></i></div>
-        <div class="hero"><div class="lbl">الرصيد الكلي · TOTAL BALANCE</div>
-          <div class="total num"><span class="cur">${CURS.DZD}</span> ${num(c.balance)}</div>
-          <div class="foot">دخل كلي <b class="num">${num(c.totalIn)}</b> دج · مصروف كلي <b class="num">${num(c.totalOut)}</b> دج · اليوم <b class="num">${num(c.todayOut)}</b> دج</div>
+      <section class="sec"><div class="kick-row"><span>${tr("k_overview")}</span><i></i></div>
+        <div class="hero"><div class="lbl">${tr("lbl_balance")}</div>
+          <div class="total num"><span class="cur">${DA}</span> ${num(c.balance)}</div>
+          <div class="foot">${tr("f_totalin")} <b class="num">${num(c.totalIn)}</b> ${DA} · ${tr("f_totalout")} <b class="num">${num(c.totalOut)}</b> ${DA} · ${tr("f_today")} <b class="num">${num(c.todayOut)}</b> ${DA}</div>
           ${rateNote()}
         </div>
       </section>
-      <section class="sec"><div class="kick-row"><span>قسمة كل دخل · THE SPLIT</span><i></i><b class="en">50 / 30 / 20</b></div>
+      <section class="sec"><div class="kick-row"><span>${tr("k_split")}</span><i></i><b class="en">50 / 30 / 20</b></div>
         <div class="env-grid" id="envs"></div>
       </section>
-      <section class="sec"><div class="kick-row"><span>الاحتياطي · EMERGENCY FUND</span><i></i><b class="en">3 MONTHS</b></div>
-        <div class="chart-card"><div class="head"><b>${em.diff >= 0 ? "احتياطيك يغطي هدف الأشهر الثلاثة ✓" : "ما زال الاحتياطي يُبنى — هرّ به كل شهر"}</b>
-          <span class="legend"><span><i style="background:var(--a)"></i>مُحقق ${Math.round(em.pct)}%</span></span></div>
+      <section class="sec"><div class="kick-row"><span>${tr("k_emergency")}</span><i></i><b class="en">${tr("badge3")}</b></div>
+        <div class="chart-card"><div class="head"><b>${em.diff >= 0 ? tr("em_ok") : tr("em_build")}</b>
+          <span class="legend"><span><i style="background:var(--a)"></i>${tr("legend_done")} ${Math.round(em.pct)}%</span></span></div>
           <div class="bar" style="height:9px;margin:4px 0 14px"><i style="width:${em.pct}%"></i></div>
           <div class="foot" style="color:var(--mut);font-size:12.5px">
-            الاحتياطي الحالي (رصيد الادخار) <b class="num">${num(em.saved)}</b> دج · الهدف <b class="num">${num(em.target)}</b> دج
-            ${em.diff >= 0 ? `· فائض مريح <b class="num" style="color:#3ddc97">+${num(em.diff)}</b> دج` : `· ينقصك <b class="num" style="color:#ff6b6b">${num(-em.diff)}</b> دج`}
-            <br><span style="color:var(--dim)">${em.note} — الهدف = المتوسط × 3</span>
+            ${tr("em_current")} <b class="num">${num(em.saved)}</b> ${DA} · ${tr("em_target")} <b class="num">${num(em.target)}</b> ${DA}
+            ${em.diff >= 0 ? `· ${tr("em_surplus")} <b class="num" style="color:#3ddc97">+${num(em.diff)}</b> ${DA}` : `· ${tr("em_short")} <b class="num" style="color:#ff6b6b">${num(-em.diff)}</b> ${DA}`}
+            <br><span style="color:var(--dim)">${em.note} — ${tr("em_formula")}</span>
           </div>
         </div>
       </section>
-      <section class="sec"><div class="kick-row"><span>حركة 30 يوماً · MONTH FLOW</span><i></i></div>
-        <div class="chart-card"><div class="head"><b>الدخل مقابل المصروف</b>
-          <span class="legend"><span><i style="background:var(--a)"></i>دخل</span><span><i style="background:#3a3a3f"></i>مصروف</span></span></div>
+      <section class="sec"><div class="kick-row"><span>${tr("k_flow")}</span><i></i></div>
+        <div class="chart-card"><div class="head"><b>${tr("chart_head")}</b>
+          <span class="legend"><span><i style="background:var(--a)"></i>${tr("lg_in")}</span><span><i style="background:#3a3a3f"></i>${tr("lg_out")}</span></span></div>
           <svg class="chart" id="chart" viewBox="0 0 1120 150" preserveAspectRatio="none"></svg>
         </div>
       </section>
-      <section class="sec"><div class="kick-row"><span>آخر العمليات · RECENT</span><i></i></div>
+      <section class="sec"><div class="kick-row"><span>${tr("k_recent")}</span><i></i></div>
         <div class="rows" id="ops"></div>
-        <button class="more-btn" id="more">كل العمليات والسجل الكامل ←</button>
+        <button class="more-btn" id="more">${tr("btn_all")}</button>
       </section>`;
     $("#more").onclick = () => go("ops");
     renderEnvs(); renderChart(); renderOps();
@@ -484,11 +608,11 @@
       const pctLeft = e.income > 0 ? Math.max(0, Math.min(100, (bal / e.income) * 100)) : 100;
       return `<div class="env">
         <span class="pct num en">${b.pct}%</span>
-        <div class="name">${b.ar}</div><div class="latin en">${b.en}</div>
-        <div class="amt num">${num(bal)} <span style="font-size:14px;color:var(--dim)">${CURS.DZD}</span></div>
-        <div class="eq">من دخل ${num(e.income)} دج</div>
+        <div class="name">${bn(b)}</div>
+        <div class="amt num">${num(bal)} <span style="font-size:14px;color:var(--dim)">${curSym("DZD")}</span></div>
+        <div class="eq">${tr("env_from")} ${num(e.income)} ${curSym("DZD")}</div>
         <div class="bar"><i style="width:${pctLeft}%"></i></div>
-        <div class="spend">صُرف منها ${num(e.spend)} دج</div>
+        <div class="spend">${tr("env_spend")} ${num(e.spend)} ${curSym("DZD")}</div>
       </div>`;
     }).join("");
   }
@@ -502,8 +626,8 @@
     bars.forEach((d, i) => {
       const x = 8 + i * (BW + GAP);
       const hi = Math.max(2, (d.inc / max) * 128), he = Math.max(2, (d.exp / max) * 128);
-      out.push(`<rect x="${x}" y="${142 - hi}" width="${BW}" height="${hi}" rx="3" fill="var(--a)" opacity="${d.inc ? 0.95 : 0.15}"><title>دخل ${num(d.inc)} دج</title></rect>`);
-      out.push(`<rect x="${x}" y="${142 - he}" width="${BW / 2}" height="${he}" rx="2" fill="#3a3a3f"><title>مصروف ${num(d.exp)} دج</title></rect>`);
+      out.push(`<rect x="${x}" y="${142 - hi}" width="${BW}" height="${hi}" rx="3" fill="var(--a)" opacity="${d.inc ? 0.95 : 0.15}"><title>${tr("lg_in")} ${num(d.inc)} ${curSym("DZD")}</title></rect>`);
+      out.push(`<rect x="${x}" y="${142 - he}" width="${BW / 2}" height="${he}" rx="2" fill="#3a3a3f"><title>${tr("lg_out")} ${num(d.exp)} ${curSym("DZD")}</title></rect>`);
       if (labels && labels[i]) out.push(`<text x="${x + BW / 2}" y="149" font-size="8" fill="#6e6e74" text-anchor="middle">${labels[i]}</text>`);
     });
     out.push(`<line x1="0" y1="142.5" x2="${W}" y2="142.5" stroke="var(--hair)" stroke-width="1"/>`);
@@ -525,16 +649,16 @@
 
   function renderOps() {
     const box = $("#ops");
-    if (!RECS.length) { box.innerHTML = `<div class="empty">لا عمليات بعد —<br>اضغط زر + وسجّل أول دخل، والخزينة تقسمه لك فوراً.</div>`; return; }
+    if (!RECS.length) { box.innerHTML = `<div class="empty">${tr("empty_ops")}</div>`; return; }
     box.innerHTML = RECS.slice(0, 5).map((r) => {
       const d = new Date(r.ts);
       const inc = r.t === "inc";
       return `<div class="row-op">
         <span class="ic ${inc ? "inc" : "exp"}">${inc ? "↓" : "↑"}</span>
-        <span class="mid"><b>${inc ? "دخل مقسّم ‏50/30/20" : (BUCKETS.find((x) => x.id === r.bucket)?.ar || "مصروف")}</b>
-          <span>${esc(r.note || "بدون ملاحظة")} · ${d.toLocaleDateString("ar-DZ")} ${d.toLocaleTimeString("ar-DZ", { hour: "2-digit", minute: "2-digit" })}</span></span>
+        <span class="mid"><b>${inc ? tr("inc_split") : bkName(r.bucket)}</b>
+          <span>${esc(r.note || tr("no_note"))} · ${d.toLocaleDateString(LO())} ${d.toLocaleTimeString(LO(), { hour: "2-digit", minute: "2-digit" })}</span></span>
         <span class="amt num ${inc ? "inc" : "exp"}">${inc ? "+" : "−"}${fmtAmt(r.amt, r.cur)}</span>
-        <button class="del" data-del="${r.id}" title="حذف">✕</button>
+        <button class="del" data-del="${r.id}" title="${tr("del_title")}">✕</button>
       </div>`;
     }).join("");
     wireDel();
@@ -543,13 +667,13 @@
   function wireDel() {
     $$("[data-del]").forEach((btn) => {
       btn.onclick = async () => {
-        if (!confirm("حذف هذه العملية نهائياً؟")) return;
+        if (!confirm(tr("confirm_del"))) return;
         const delId = btn.dataset.del;
         const rec = RECS.find((x) => x.id === delId);
         RECS = RECS.filter((r) => r.id !== delId);
         await saveLocal();
         renderPage();
-        toast("حُذفت ✓");
+        toast(tr("toast_del"));
         if (ONLINE && KEY && rec && !rec.cid) {
           try { await api("/del", { method: "POST", body: { id: delId } }); }
           catch (e) { if (e.status !== 409 && e.status !== 404) QUEUE.push({ t: "del", id: delId }); }
@@ -570,47 +694,48 @@
     const isFuture = m > curMonth();
     const [yy_, mm_] = m.split("-").map(Number);
     const daysN = new Date(yy_, mm_, 0).getDate();
+    const DA = curSym("DZD");
     box.innerHTML = `
-      <section class="sec"><div class="kick-row"><span>التقارير الشهرية · MONTHLY REPORTS</span><i></i></div>
+      <section class="sec"><div class="kick-row"><span>${tr("k_reports")}</span><i></i></div>
         <div class="mnav">
-          <button id="m-prev" title="الشهر السابق">‹</button>
+          <button id="m-prev" title="${tr("m_prev_t")}">‹</button>
           <b>${monthName(m)}</b>
-          <button id="m-next" title="الشهر التالي" ${m >= curMonth() ? "disabled" : ""}>›</button>
+          <button id="m-next" title="${tr("m_next_t")}" ${m >= curMonth() ? "disabled" : ""}>›</button>
         </div>
         <div class="sum3">
-          <div class="sc a"><div class="l">دخل الشهر</div><div class="v num">${num(st.in)} دج</div></div>
-          <div class="sc n"><div class="l">مصروف الشهر</div><div class="v num">${num(st.out)} دج</div></div>
-          <div class="sc"><div class="l">صافي الشهر</div><div class="v num" style="color:${net >= 0 ? "var(--a)" : "#ff6b6b"}">${num(net)} دج</div></div>
+          <div class="sc a"><div class="l">${tr("sum_in")}</div><div class="v num">${num(st.in)} ${DA}</div></div>
+          <div class="sc n"><div class="l">${tr("sum_out")}</div><div class="v num">${num(st.out)} ${DA}</div></div>
+          <div class="sc"><div class="l">${tr("sum_net")}</div><div class="v num" style="color:${net >= 0 ? "var(--a)" : "#ff6b6b"}">${num(net)} ${DA}</div></div>
         </div>
-        <div class="kick-row"><span>مقارنة بالشهر السابق · vs ${monthName(prev)}</span><i></i></div>
+        <div class="kick-row"><span>${tr("k_vs")} · ${monthName(prev)}</span><i></i></div>
         <div class="chart-card" style="margin-bottom:26px">
-          <div class="dl"><span class="k">الدخل</span><span class="${di === null ? "" : di >= 0 ? "up" : "dn"}">${arrow(di)}</span></div>
-          <div class="dl"><span class="k">المصروف</span><span class="${dOut === null ? "" : dOut >= 0 ? "dn" : "up"}">${arrow(dOut)}</span></div>
-          <div class="dl"><span class="k">الصافي</span><span class="${dNet === null ? "" : dNet >= 0 ? "up" : "dn"}">${arrow(dNet)}</span></div>
+          <div class="dl"><span class="k">${tr("dl_in")}</span><span class="${di === null ? "" : di >= 0 ? "up" : "dn"}">${arrow(di)}</span></div>
+          <div class="dl"><span class="k">${tr("dl_out")}</span><span class="${dOut === null ? "" : dOut >= 0 ? "dn" : "up"}">${arrow(dOut)}</span></div>
+          <div class="dl"><span class="k">${tr("dl_net")}</span><span class="${dNet === null ? "" : dNet >= 0 ? "up" : "dn"}">${arrow(dNet)}</span></div>
         </div>
-        <div class="kick-row"><span>توزيع الشهر على الأظرف · ${monthName(m)}</span><i></i></div>
+        <div class="kick-row"><span>${tr("k_envdist")} · ${monthName(m)}</span><i></i></div>
         <div class="env-tbl chart-card" style="padding:6px 16px 2px">
-          <div class="et head"><span>الظرف</span><span>دخل الشهر</span><span>صرف الشهر</span><span class="hide-m">المتبقي</span></div>
+          <div class="et head"><span>${tr("th_env")}</span><span>${tr("th_min")}</span><span>${tr("th_mout")}</span><span class="hide-m">${tr("th_left")}</span></div>
           ${BUCKETS.map((b) => {
             const e = st.envs[b.id], bal = e.income - e.spend;
-            return `<div class="et"><b>${b.ar} <span class="num" style="color:var(--dim);font-size:11px">${b.pct}%</span></b>
+            return `<div class="et"><b>${bn(b)} <span class="num" style="color:var(--dim);font-size:11px">${b.pct}%</span></b>
               <span class="c num">${num(e.income)}</span><span class="c num">${num(e.spend)}</span>
               <span class="hide-m num" style="color:${bal >= 0 ? "var(--a)" : "#ff6b6b"}">${num(bal)}</span></div>`;
           }).join("")}
         </div>
-        <div class="kick-row" style="margin-top:26px"><span>أكبر مصاريف الشهر · TOP 5</span><i></i></div>
+        <div class="kick-row" style="margin-top:26px"><span>${tr("k_top")}</span><i></i></div>
         <div class="rows">${st.tops.length ? st.tops.slice(0, 5).map((t, i) => `
           <div class="row-op"><span class="ic exp">${i + 1}</span>
-            <span class="mid"><b>${BUCKETS.find((x) => x.id === t.bucket)?.ar || "مصروف"}</b>
-            <span>${esc(t.note || "بدون ملاحظة")} · ${new Date(t.ts).toLocaleDateString("ar-DZ")}</span></span>
-            <span class="amt num exp">−${num(t.amt)} دج</span></div>`).join("") : `<div class="empty">لا مصاريف في هذا الشهر</div>`}
+            <span class="mid"><b>${bkName(t.bucket)}</b>
+            <span>${esc(t.note || tr("no_note"))} · ${new Date(t.ts).toLocaleDateString(LO())}</span></span>
+            <span class="amt num exp">−${num(t.amt)} ${DA}</span></div>`).join("") : `<div class="empty">${tr("empty_exp")}</div>`}
         </div>
-        <div class="kick-row" style="margin-top:26px"><span>حركة الشهر يوماً بيوم · DAILY FLOW</span><i></i></div>
-        <div class="chart-card"><div class="head"><b>الدخل مقابل المصروف</b>
-          <span class="legend"><span><i style="background:var(--a)"></i>دخل</span><span><i style="background:#3a3a3f"></i>مصروف</span></span></div>
+        <div class="kick-row" style="margin-top:26px"><span>${tr("k_daily")}</span><i></i></div>
+        <div class="chart-card"><div class="head"><b>${tr("chart_head")}</b>
+          <span class="legend"><span><i style="background:var(--a)"></i>${tr("lg_in")}</span><span><i style="background:#3a3a3f"></i>${tr("lg_out")}</span></span></div>
           <svg class="chart" id="rchart" viewBox="0 0 1120 150" preserveAspectRatio="none"></svg>
         </div>
-        ${isFuture || (st.in === 0 && st.out === 0) ? `<div class="empty">لا بيانات في ${monthName(m)} بعد</div>` : ""}
+        ${isFuture || (st.in === 0 && st.out === 0) ? `<div class="empty">${tr("empty_month").replace("{m}", monthName(m))}</div>` : ""}
       </section>`;
     $("#m-prev").onclick = () => { RPT = shiftMonth(RPT, -1); renderPage(); };
     const nx = $("#m-next");
@@ -626,14 +751,14 @@
   /* ═══ صفحة السجل الكامل — بحث وفلترة وتجميع بالأيام ═══ */
   function renderOpsPage(box) {
     box.innerHTML = `
-      <section class="sec"><div class="kick-row"><span>السجل الكامل · ALL OPERATIONS</span><i></i><b class="num">${RECS.length}</b></div>
+      <section class="sec"><div class="kick-row"><span>${tr("k_all")}</span><i></i><b class="num">${RECS.length}</b></div>
         <div class="ops-tools">
-          <input id="ops-q" class="fld" placeholder="ابحث في الملاحظات…" value="${esc(OPS_Q)}">
+          <input id="ops-q" class="fld" placeholder="${tr("q_ph")}" value="${esc(OPS_Q)}">
           <select id="ops-f" class="fld">
-            <option value="all">الكل</option>
-            <option value="inc">الدخل فقط</option>
-            <option value="exp">المصاريف فقط</option>
-            ${BUCKETS.map((b) => `<option value="b:${b.id}">${b.ar}</option>`).join("")}
+            <option value="all">${tr("f_all")}</option>
+            <option value="inc">${tr("f_inc")}</option>
+            <option value="exp">${tr("f_exp")}</option>
+            ${BUCKETS.map((b) => `<option value="b:${b.id}">${bn(b)}</option>`).join("")}
           </select>
         </div>
         <div class="rows" id="ops-all"></div>
@@ -652,19 +777,19 @@
         return true;
       });
       const boxOps = $("#ops-all");
-      if (!list.length) { boxOps.innerHTML = `<div class="empty">لا نتائج مطابقة</div>`; return; }
+      if (!list.length) { boxOps.innerHTML = `<div class="empty">${tr("empty_results")}</div>`; return; }
       let html = "", lastDay = "";
       for (const r of list) {
         const d = new Date(r.ts);
-        const dayK = d.toLocaleDateString("ar-DZ", { weekday: "long", day: "numeric", month: "long" });
+        const dayK = d.toLocaleDateString(LO(), { weekday: "long", day: "numeric", month: "long" });
         if (dayK !== lastDay) { html += `<div class="day-h">${dayK}</div>`; lastDay = dayK; }
         const inc = r.t === "inc";
         html += `<div class="row-op">
           <span class="ic ${inc ? "inc" : "exp"}">${inc ? "↓" : "↑"}</span>
-          <span class="mid"><b>${inc ? "دخل مقسّم ‏50/30/20" : (BUCKETS.find((x) => x.id === r.bucket)?.ar || "مصروف")}</b>
-            <span>${esc(r.note || "بدون ملاحظة")} · ${d.toLocaleTimeString("ar-DZ", { hour: "2-digit", minute: "2-digit" })}</span></span>
+          <span class="mid"><b>${inc ? tr("inc_split") : bkName(r.bucket)}</b>
+            <span>${esc(r.note || tr("no_note"))} · ${d.toLocaleTimeString(LO(), { hour: "2-digit", minute: "2-digit" })}</span></span>
           <span class="amt num ${inc ? "inc" : "exp"}">${inc ? "+" : "−"}${fmtAmt(r.amt, r.cur)}</span>
-          <button class="del" data-del="${r.id}" title="حذف">✕</button>
+          <button class="del" data-del="${r.id}" title="${tr("del_title")}">✕</button>
         </div>`;
       }
       boxOps.innerHTML = html;
@@ -677,21 +802,21 @@
     const root = $("#modal-root");
     root.innerHTML = `<div class="sheet-wrap on"><div class="sheet-bd" id="bd"></div>
       <div class="sheet"><div class="grabber"></div>
-      <h3 id="ttl">عملية جديدة</h3>
-      <div class="tabs"><button id="t-inc" class="on">دخل ↓</button><button id="t-exp">مصروف ↑</button></div>
-      <input id="amt" class="fld num" type="number" inputmode="decimal" step="0.01" min="0" placeholder="المبلغ">
+      <h3 id="ttl">${tr("add_ttl")}</h3>
+      <div class="tabs"><button id="t-inc" class="on">${tr("t_inc")}</button><button id="t-exp">${tr("t_exp")}</button></div>
+      <input id="amt" class="fld num" type="number" inputmode="decimal" step="0.01" min="0" placeholder="${tr("amt_ph")}">
       <select id="cur" class="fld">
-        <option value="DZD">دينار جزائري · دج</option>
-        <option value="USD">دولار · $</option>
-        <option value="EUR">يورو · €</option>
+        <option value="DZD">${tr("cur_dzd")}</option>
+        <option value="USD">${tr("cur_usd")}</option>
+        <option value="EUR">${tr("cur_eur")}</option>
       </select>
       <select id="bucket" class="fld" style="display:none">
-        ${BUCKETS.map((b) => `<option value="${b.id}">${b.ar} (${b.pct}%)</option>`).join("")}
+        ${BUCKETS.map((b) => `<option value="${b.id}">${bn(b)} (${b.pct}%)</option>`).join("")}
       </select>
-      <input id="note" class="fld" placeholder="ملاحظة (اختياري)">
+      <input id="note" class="fld" placeholder="${tr("note_ph")}">
       <div class="split-preview" id="pv" style="display:none"></div>
       <div class="err" id="err"></div>
-      <button class="btn" id="save">حفظ مشفراً ✓</button></div></div>`;
+      <button class="btn" id="save">${tr("save_btn")}</button></div></div>`;
     let mode = "inc";
     const close = () => { root.innerHTML = ""; };
     $("#bd").onclick = close;
@@ -700,7 +825,7 @@
       $("#t-inc").classList.toggle("on", m === "inc");
       $("#t-exp").classList.toggle("on", m === "exp");
       $("#bucket").style.display = m === "exp" ? "block" : "none";
-      $("#ttl").textContent = m === "inc" ? "دخل جديد — يُقسم فوراً" : "مصروف — من أي ظرف؟";
+      $("#ttl").textContent = m === "inc" ? tr("ttl_inc") : tr("ttl_exp");
       pv();
     };
     $("#t-inc").onclick = () => setMode("inc");
@@ -711,13 +836,13 @@
       if (!(a > 0) || mode !== "inc") { pvBox.style.display = "none"; return; }
       const dzd = toDZD(a, $("#cur").value);
       pvBox.style.display = "block";
-      pvBox.innerHTML = `<div style="font-size:11px;color:var(--dim);margin-bottom:6px">قسمة فورية عند الحفظ:</div>` +
-        BUCKETS.map((b) => `<div class="li"><span>${b.ar} <span class="pc num en">${b.pct}%</span></span><b class="num">${num(dzd * b.pct / 100)} دج</b></div>`).join("");
+      pvBox.innerHTML = `<div style="font-size:11px;color:var(--dim);margin-bottom:6px">${tr("pv_head")}</div>` +
+        BUCKETS.map((b) => `<div class="li"><span>${bn(b)} <span class="pc num en">${b.pct}%</span></span><b class="num">${num(dzd * b.pct / 100)} ${curSym("DZD")}</b></div>`).join("");
     };
     ["#amt", "#cur"].forEach((s) => { $(s).oninput = pv; $(s).onchange = pv; });
     $("#save").onclick = async () => {
       const a = parseFloat($("#amt").value);
-      if (!(a > 0)) { $("#err").textContent = "المبلغ غير صحيح."; return; }
+      if (!(a > 0)) { $("#err").textContent = tr("err_amt"); return; }
       const rec = {
         t: mode, cur: $("#cur").value, amt: a,
         bucket: mode === "inc" ? "split" : $("#bucket").value,
@@ -728,7 +853,7 @@
       RECS = [{ id: "local:" + cid, ts: Date.now(), ...rec }, ...RECS];
       await saveLocal();
       close();
-      toast(mode === "inc" ? "دخل سُجّل وقُسم ✓" : "مصروف سُجّل ✓");
+      toast(mode === "inc" ? tr("toast_inc") : tr("toast_exp"));
       renderApp();
       if (ONLINE && KEY) {
         try {
@@ -757,7 +882,7 @@
       const st = await api("/state");
       if (st.authed) { try { const me = await api("/me"); CSRF = me.csrf; await enterApp(); return; } catch {} }
       if (!st.has_verifier) viewSetup(); else viewLogin();
-    } catch { viewLogin("الرابط أو الاتصال غير متاح."); }
+    } catch { viewLogin(tr("err_link")); }
   })();
-  window.__kz = { get recs() { return RECS.length; }, get page() { return PAGE; }, get view() { return PAGE; } };
+  window.__kz = { get recs() { return RECS.length; }, get page() { return PAGE; }, get view() { return PAGE; }, get lang() { return LANG; } };
 })();
