@@ -10,7 +10,10 @@ assert.match(api, /state\.products\.length > 1000/, 'full-state response guard a
 assert.match(api, /counts\.product > 1000/, 'incremental sync guard allows at most 1,000 products');
 assert.match(api, /const results = await env\.DB\.batch\(/, 'PIN credential update and rate-limit cleanup are committed atomically');
 assert.match(api, /template-api-failure/, 'unexpected API failures receive a safe diagnostic reference without logging secrets');
+assert.match(api, /const PIN_ITERATIONS = 100_000/, 'PIN derivation stays within the Cloudflare Workers Web Crypto limit');
+assert.match(api, /iterations > PIN_ITERATIONS/, 'saved PIN hashes above the runtime-supported limit are rejected safely');
 assert.match(api, /env\.APP_PIN/, 'a Worker Secret is used only as the initial bootstrap PIN');
+assert.match(app, /const safeLogo=s=>typeof s==='string'&&s\.length<=1500000/, 'stored shop logos are constrained to bounded JPEG data URLs');
 assert.match(api, /!credential && !env\.APP_PIN/, 'the initial bootstrap is used only before a PIN hash exists');
 const window = new JSDOM(html, {
   runScripts: 'outside-only',
@@ -27,7 +30,7 @@ window.HTMLCanvasElement.prototype.getContext = () => ({
   createLinearGradient: () => ({ addColorStop() {} })
 });
 let changePayload, changePinFailure = false, revision = 0;
-let serverState = { shop: { name: 'اسم المتجر', owner: 'المالك', logo: '' }, settings: { theme: 'orange' }, products: [], sales: [], purchases: [] };
+let serverState = { shop: { name: 'اسم المتجر', owner: 'المالك', logo: '" onerror="alert(1)' }, settings: { theme: 'orange' }, products: [], sales: [], purchases: [] };
 const readCache = async key => {
   const db = await new Promise((resolve, reject) => {
     const request = indexedDB.open('customer-shop-template-offline-v1', 1);
@@ -72,9 +75,18 @@ assert.deepEqual(state.sales, [], 'template has no seeded sales');
 assert.deepEqual(state.purchases, [], 'template has no seeded purchases');
 assert.equal(window.document.documentElement.dataset.theme, 'orange', 'orange is the default theme');
 assert.equal(window.document.querySelector('#brandShopName').textContent, 'اسم المتجر');
+assert.equal(window.document.querySelector('#shopAvatar img'), null, 'untrusted logo data cannot inject an image attribute');
+const mobileMenu = window.document.querySelector('#mobileMenu');
+mobileMenu.click();
+assert.equal(mobileMenu.getAttribute('aria-expanded'), 'true', 'mobile navigation exposes its expanded state');
+window.document.querySelector('[data-page="products"]').click();
+assert.equal(mobileMenu.getAttribute('aria-expanded'), 'false', 'mobile navigation closes after selecting a page');
 
-window.document.querySelector('#profileButton').click();
+const profileButton = window.document.querySelector('#profileButton');
+profileButton.focus();
+profileButton.click();
 const modal = window.document.querySelector('#modal');
+assert.equal(window.document.activeElement, modal.querySelector('#closeModal'), 'opening a dialog moves keyboard focus into it');
 assert.match(modal.textContent, /تغيير رمز الدخول من هنا/);
 assert.equal(modal.querySelector('#pinInput'), null, 'settings do not expose a login-page PIN field');
 for (const id of ['currentPinInput', 'newPinInput', 'confirmPinInput']) {
@@ -109,7 +121,8 @@ assert.match(modal.querySelector('#pinChangeStatus').textContent, /تم تغيي
 assert.ok(!String(await readCache('customer-shop-template-v1')).includes('new-strong-passphrase-2026'), 'new PIN never enters app data storage');
 assert.equal(modal.querySelector('#confirmPinInput').value, '', 'form secrets clear after success');
 modal.querySelector('#closeModal').click();
-window.document.querySelector('#profileButton').click();
+assert.equal(window.document.activeElement, profileButton, 'closing a dialog restores focus to its opener');
+profileButton.click();
 modal.querySelector('#currentPinInput').value = 'new-strong-passphrase-2026';
 modal.querySelector('#newPinInput').value = 'another-strong-passphrase';
 modal.querySelector('#confirmPinInput').value = 'another-strong-passphrase';

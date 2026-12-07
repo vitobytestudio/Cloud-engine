@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: customer-store-deploy
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -30,6 +30,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run check
+          npm test
       - name: Validate required secrets and target database
         id: config
         run: |
@@ -37,6 +38,7 @@ jobs:
           [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::Set CLOUDFLARE_API_TOKEN in repository Actions secrets"; exit 1; }
           [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "::error::Set CLOUDFLARE_ACCOUNT_ID in repository Actions secrets"; exit 1; }
           [ -n "$SESSION_SECRET" ] || { echo "::error::Set a separate random SESSION_SECRET in repository Actions secrets"; exit 1; }
+          python3 -c 'import os,sys; sys.exit(0 if len(os.environ["SESSION_SECRET"].encode()) >= 32 else 1)' || { echo "::error::SESSION_SECRET must contain at least 32 bytes; its value is not displayed"; exit 1; }
           if grep -Eq 'REPLACE_WITH_SHARED_SHARD_D1_DATABASE_ID|REPLACE_WITH_UNIQUE_SHOP_ID|00000000-0000-0000-0000-000000000000' wrangler.toml; then
             echo "::error::Set a real shared-shard D1 ID and unique SHOP_ID in wrangler.toml"; exit 1
           fi
