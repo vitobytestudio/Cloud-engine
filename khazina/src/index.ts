@@ -21,12 +21,13 @@ const SHELL_HTML = (token: string) => `<!doctype html><html lang="ar" dir="rtl">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23000'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23f26207'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Reem+Kufi:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/app.css?v=101">
+<link rel="stylesheet" href="/app.css?v=102">
 </head><body data-token="${token}">
 <div id="app"></div>
 <div id="modal-root"></div>
 <div id="toast-root"></div>
-<script src="/app.js?v=101" defer></script>
+<script src="/app.js?v=102" defer></script>
+<script>if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});</script>
 </body></html>`;
 
 /* ═══ المسارات ═══ */
@@ -38,7 +39,7 @@ export default {
     const https = url.protocol === "https:";
 
     if (p === "/health") return json({ ok: true, app: "vito-khazina", env: env.ENVIRONMENT || "production" });
-    if (p === "/app.css" || p === "/app.js" || p.startsWith("/icon")) {
+    if (p === "/app.css" || p === "/app.js" || p === "/sw.js" || p.startsWith("/icon")) {
       return env.ASSETS ? env.ASSETS.fetch(req) : new Response(null, { status: 404 });
     }
     if (p === "/" || p === "/favicon.ico") return new Response(null, { status: 404 }); /* لا شيء للعابرين */
@@ -111,11 +112,19 @@ export default {
     if (api === "/api/rec" && req.method === "POST") {
       if (!(await rl(env, "write:" + ip, 200, 3600))) return bad("too_many", 429);
       const b = await body(req);
-      const iv = str(b, "iv"), ct = str(b, "ct");
+      const iv = str(b, "iv"), ct = str(b, "ct"), cid = str(b, "cid");
       if (!/^[0-9a-zA-Z+/]{16,32}={0,2}$/.test(iv) || ct.length < 24 || ct.length > 4000) return bad("invalid");
+      if (cid) {
+        /* إزالة التكرار للمعلق المزامن: نفس cid مرتين → يرد بمعرف القائم بلا كتابة (المزامنة آمنة للتكرار) */
+        const c0 = await env.DB.prepare("SELECT id FROM recs WHERE id LIKE ?1").bind("dup_" + cid + "_%").first<{ id: string }>();
+        if (c0?.id) {
+          const real = c0.id.slice(4 + cid.length + 1);
+          return json({ ok: true, id: real, ts: 0, dupe: true });
+        }
+      }
       const c = await env.DB.prepare("SELECT COUNT(*) AS n FROM recs").first<{ n: number }>();
       if ((c?.n ?? 0) >= 8000) return bad("full", 409);
-      const id = hex(12), ts = now();
+      const id = cid ? "dup_" + cid + "_" + hex(12) : hex(12), ts = now();
       await env.DB.prepare("INSERT INTO recs (id, ts, iv, ct) VALUES (?1, ?2, ?3, ?4)").bind(id, ts, iv, ct).run();
       return json({ ok: true, id, ts }, 201);
     }
