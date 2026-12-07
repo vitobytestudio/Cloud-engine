@@ -85,14 +85,23 @@ jobs:
           npx wrangler deploy
           echo "::notice::الخزينة حية على الحافة"
 
-      - name: الرابط السري — توليد مرة واحدة وحفظ في D1 (لا يُعرض إلا في ملخص هذه الدورة)
+      - name: الرابط السري — سر المالك KHAZINA_LINK هو المقبض (توليد أول مرة، وتدوير عند تغيير السر)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         working-directory: khazina
         run: |
           EXIST=$(npx wrangler d1 execute vito-khazina-db --remote -y --json --command "SELECT v FROM settings WHERE k='link_token'" | jq -r '.[0].results[0].v // empty')
-          if [ -n "$EXIST" ]; then
+          SECRET_TOK=$(echo "${{ secrets.KHAZINA_LINK }}" | grep -o '[0-9a-f]\{48\}' | head -1 || true)
+          if [ -n "$SECRET_TOK" ]; then
+            TOKEN="$SECRET_TOK"
+            if [ "$EXIST" != "$TOKEN" ]; then
+              npx wrangler d1 execute vito-khazina-db --remote -y --command "INSERT INTO settings (k, v) VALUES ('link_token', '$TOKEN') ON CONFLICT(k) DO UPDATE SET v=excluded.v"
+              if [ -n "$EXIST" ]; then echo "::notice::دُوّر الرابط السري من سر المالك — الرابط القديم مات فوراً"; else echo "::notice::رُبط الرابط السري من سر المالك"; fi
+            else
+              echo "::notice::الرابط السري مطابق لسر المالك — لم يُمس"
+            fi
+          elif [ -n "$EXIST" ]; then
             TOKEN="$EXIST"
-            echo "::notice::الرابط السري موجود من قبل — لم يُمس"
+            echo "::notice::الرابط السري موجود في القاعدة — لم يُمس (ضَع سر KHAZINA_LINK ليصبح بيدك)"
           else
             TOKEN=$(openssl rand -hex 24)
             npx wrangler d1 execute vito-khazina-db --remote -y --command "INSERT INTO settings (k, v) VALUES ('link_token', '$TOKEN')"
