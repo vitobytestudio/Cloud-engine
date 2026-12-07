@@ -142,14 +142,28 @@ jobs:
           echo "url=$preview_url" >> "$GITHUB_OUTPUT"
       - name: Reset only the isolated preview PIN credential
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.reset_preview_pin == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          secret_list="$(npx wrangler secret list --format json)"
-          has_bootstrap_pin="$(printf '%s' "$secret_list" | python3 -c 'import json,sys; data=json.load(sys.stdin); rows=data if isinstance(data,list) else data.get("result",[]); print(int(any(row.get("name")=="APP_PIN" for row in rows)))')"
-          [[ "$has_bootstrap_pin" == "1" ]] || { echo '::error::Set APP_PIN as a Worker Secret for the isolated preview Worker first; no D1 rows were changed.'; exit 1; }
+          repo_private="$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')"
+          [[ "$repo_private" == "true" ]] || { echo '::error::Make the repository private before resetting the preview PIN; no D1 rows were changed.'; exit 1; }
+          preview_pin="$(openssl rand -hex 16)"
+          printf '%s' "$preview_pin" | npx wrangler secret put APP_PIN >/dev/null
           npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --yes --command "DELETE FROM auth_attempts WHERE shop_id='$PREVIEW_SHOP_ID'; DELETE FROM auth_credentials WHERE shop_id='$PREVIEW_SHOP_ID';"
-          echo 'Reset the PIN credential and login throttling rows for the isolated preview tenant only. Store data was not touched.' >> "$GITHUB_STEP_SUMMARY"
+          remaining="$(npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --json --command "SELECT CASE WHEN EXISTS (SELECT 1 FROM auth_credentials WHERE shop_id='$PREVIEW_SHOP_ID') THEN 1 ELSE 0 END AS configured;" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(data[0]["results"][0]["configured"])')"
+          [[ "$remaining" == "0" ]] || { echo '::error::Preview PIN reset could not be verified; no PIN was displayed.'; exit 1; }
+          {
+            echo '### Isolated preview login reset'
+            echo 'This random bootstrap PIN is for the isolated template preview only. Change it in Settings after signing in.'
+            echo
+            printf '**Preview PIN:** `%s`\n' "$preview_pin"
+            echo
+            echo 'Only auth_credentials and auth_attempts for the isolated preview tenant were reset; store data was not touched.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Isolated preview PIN::$preview_pin"
+          unset preview_pin
       - name: Test PIN change against a temporary remote D1 tenant
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_pin_diagnostic == true }}
         shell: bash
