@@ -1,6 +1,7 @@
 const COOKIE = 'customer_shop_template_session';
 const SESSION_SECONDS = 7 * 24 * 60 * 60;
-const PIN_ITERATIONS = 210_000;
+// Cloudflare Workers' Web Crypto currently rejects PBKDF2 counts above 100,000.
+const PIN_ITERATIONS = 100_000;
 const PIN_MIN_LENGTH = 12;
 const PIN_MAX_BYTES = 128;
 const MAX_STATE_BYTES = 20_000_000;
@@ -50,7 +51,7 @@ async function verifyPin(pin, env, credential) {
   if (credential) {
     try {
       const iterations = Number(credential.iterations), salt = fromB64url(credential.pin_salt);
-      if (!Number.isSafeInteger(iterations) || iterations < 100_000 || iterations > 500_000 || salt.length !== 16) return false;
+      if (!Number.isSafeInteger(iterations) || iterations < 100_000 || iterations > PIN_ITERATIONS || salt.length !== 16) return false;
       return await equalSecret(await derivePin(pin, salt, iterations), credential.pin_hash);
     }
     catch { return false; }
