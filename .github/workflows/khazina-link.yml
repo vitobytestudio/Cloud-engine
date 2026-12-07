@@ -1,0 +1,54 @@
+name: "KHAZINA — اعرض رابطي السري (نقرة واحدة)"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: khazina-deploy
+  cancel-in-progress: false
+
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: تجهيز الحزم
+        working-directory: khazina
+        run: npm install --no-audit --no-fund
+
+      - name: حسم معرف القاعدة
+        working-directory: khazina
+        run: |
+          ACC="$CLOUDFLARE_ACCOUNT_ID"
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          D1_ID=$(curl -s -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$ACC/d1/database?per_page=100" | jq -r '.result[] | select(.name=="vito-khazina-db") | .uuid' | head -1)
+          [ -n "$D1_ID" ] || { echo "::error::قاعدة vito-khazina-db غير موجودة"; exit 1; }
+          sed -i "s/00000000-0000-0000-0000-000000000000/$D1_ID/" wrangler.toml
+
+      - name: قراءة الرابط السري من D1 (مصدر الحقيقة) ومطابقته مع سر المالك
+        working-directory: khazina
+        run: |
+          TOKEN=$(npx wrangler d1 execute vito-khazina-db --remote -y --json --command "SELECT v FROM settings WHERE k='link_token'" | jq -r '.[0].results[0].v // empty')
+          [ -n "$TOKEN" ] || { echo "::error::لا رابط سري في القاعدة بعد — شغّل دورة نشر أولاً"; exit 1; }
+          SEC_TOK=$(echo "${{ secrets.KHAZINA_LINK }}" | grep -o '[0-9a-f]\{48\}' | head -1 || true)
+          if [ -n "$SEC_TOK" ] && [ "$SEC_TOK" != "$TOKEN" ]; then
+            echo "::warning::سر KHAZINA_LINK لا يطابق الرابط الحي في القاعدة — الحي هو المعتمد؛ حدّث السر أو دورّه بتغيير السر ثم أي نشر"
+          fi
+          echo "## 🔐 رابط خزينتك السري — نقرة واحدة" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "\`https://vito-khazina.vitobytestudio.workers.dev/v/$TOKEN\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "هذا الملخص مرئي لمن يملك وصولاً للمستودع — وهو لك وحدك." >> $GITHUB_STEP_SUMMARY
+          echo "::notice::الرابط معروض في ملخص هذه الدورة"
