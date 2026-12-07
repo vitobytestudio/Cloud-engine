@@ -3,6 +3,7 @@
 "use strict";
 (() => {
   const $ = (s) => document.querySelector(s);
+  const $$ = (s) => [...document.querySelectorAll(s)];
   const TOKEN = document.body.dataset.token || "";
   const API = "/v/" + TOKEN + "/api";
   const te = new TextEncoder(), tdec = new TextDecoder();
@@ -29,6 +30,142 @@
   async function decRec(iv, ct) {
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(iv) }, KEY, unb64(ct));
     return JSON.parse(tdec.decode(pt));
+  }
+
+  /* ─── الخزنة المحلية المشفرة: كل البيانات تُخزَّن هنا بنفس تشفير السحابة — فوراً ودائماً وأوفلاين ─── */
+  const LKEY = "kz_cache_v1";
+  let LOCAL = { recs: [], ts: 0 }; /* سجلات مفكوكة بأوقاتها — تُشغل التطبيق قبل أن تنكلم الشبكة */
+  const idb = {
+    db: null,
+    async open() {
+      return new Promise((res) => {
+        try {
+          const rq = indexedDB.open("khazina", 1);
+          rq.onupgradeneeded = () => rq.result.createObjectStore("kv");
+          rq.onsuccess = () => { this.db = rq.result; res(true); };
+          rq.onerror = () => res(false);
+        } catch { res(false); }
+      });
+    },
+    async put(v) {
+      try { localStorage.setItem(LKEY, JSON.stringify({ k: b64(v), ts: Date.now() })); } catch {}
+      if (!this.db) return;
+      try {
+        const tx = this.db.transaction("kv", "readwrite");
+        tx.objectStore("kv").put(v, LKEY);
+      } catch {}
+    },
+    async get() {
+      if (this.db) {
+        try {
+          const v = await new Promise((res) => {
+            const rq = this.db.transaction("kv", "readonly").objectStore("kv").get(LKEY);
+            rq.onsuccess = () => res(rq.result || null);
+            rq.onerror = () => res(null);
+          });
+          if (v) return v;
+        } catch {}
+      }
+      try {
+        const raw = JSON.parse(localStorage.getItem(LKEY) || "null");
+        if (raw && raw.k) return unb64(raw.k);
+      } catch {}
+      return null;
+    },
+    async clear() {
+      try { localStorage.removeItem(LKEY); } catch {}
+      if (this.db) try { this.db.transaction("kv", "readwrite").objectStore("kv").delete(LKEY); } catch {}
+    },
+  };
+  /* مفتاح محلي مستقل من كلمة السر نفسها — يبقى صفر-معرفة: الخزنة المحلية مشفرة كالسحابة تماماً */
+  let LKEY_ = null;
+  async function openLocalVault(pw, salt) {
+    LKEY_ = await aesKey(await pbkdf2Bits(pw, salt + ":local"));
+  }
+  async function encLocal(obj) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, LKEY_, te.encode(JSON.stringify(obj)));
+    return b64(iv) + "." + b64(ct);
+  }
+  async function decLocal(payload) {
+    const [iv, ct] = payload.split(".");
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(iv) }, LKEY_, unb64(ct));
+    return JSON.parse(tdec.decode(pt));
+  }
+  async function saveLocal() {
+    if (!LKEY_) return;
+    await idb.put(await encLocal({ recs: RECS, queue: QUEUE, ts: Date.now() }));
+  }
+  async function loadLocal() {
+    const raw = await idb.get();
+    if (!raw) return false;
+    try {
+      const d = await decLocal(raw);
+      RECS = d.recs || [];
+      QUEUE = d.queue || [];
+      return RECS.length > 0 || d.ts > 0 || QUEUE.length > 0;
+    }
+    catch { return false; }
+  }
+
+  /* ─── المزامنة: طابور عمليات معلقة يصعد للسحابة لحظة العودة — والشبكة تعلن عن نفسها بأمانة ─── */
+  let QUEUE = [], ONLINE = navigator.onLine !== false, SYNCING = false;
+  function netBanner() {
+    let b = $("#net-banner");
+    if (!b) {
+      b = document.createElement("div"); b.id = "net-banner";
+      b.style.cssText = "position:fixed;top:0;inset-inline:0;z-index:80;padding:9px 16px;text-align:center;font-size:12.5px;font-weight:600;";
+      document.body.appendChild(b);
+    }
+    if (!ONLINE) {
+      b.style.display = "block";
+      b.style.background = "#1a140c"; b.style.color = "#ffb454"; b.style.borderBottom = "1px solid rgba(255,180,84,.25)";
+      b.textContent = "أنت أوفلاين — كل شيء يعمل ويُحفظ محلياً ✓ وسيُرفع للسحابة تلقائياً عند العودة";
+    } else if (QUEUE.length) {
+      b.style.display = "block";
+      b.style.background = "#0c1a12"; b.style.color = "#3ddc97"; b.style.borderBottom = "1px solid rgba(61,220,151,.25)";
+      b.textContent = "يعود الاتصال — تُرفع " + QUEUE.length + " عملية معلقة إلى السحابة…";
+    } else b.style.display = "none";
+  }
+    async function reconnect() {
+    ONLINE = true; netBanner();
+    /* الجلسة حية بالكوكي لكن الشهادة ماتت مع الصفحة — استعادتها أولاً ثم كل شيء يتزامن */
+    if (!CSRF && KEY) {
+      try { CSRF = (await api("/me")).csrf; await enterApp(); return; }
+      catch { /* لا جلسة أصلاً — يبقى على القفل */ }
+    }
+    sync();
+  }
+  window.addEventListener("online", reconnect);
+  window.addEventListener("offline", () => { ONLINE = false; netBanner(); });
+
+  async function sync() {
+    if (!ONLINE || SYNCING || !QUEUE.length || !KEY) return;
+    SYNCING = true;
+    const q = QUEUE.slice(); QUEUE = [];
+    let allOk = true;
+    for (const op of q) {
+      try {
+        if (op.t === "add") {
+          const { iv, ct } = await encRec(op.rec);
+          const r = await api("/rec", { method: "POST", body: { iv, ct, cid: op.cid } });
+          const rec = RECS.find((x) => x.cid === op.cid);
+          if (rec) { rec.id = r.id; rec.ts = r.ts; rec.cid = undefined; }
+        } else if (op.t === "del") {
+          const rec = RECS.find((x) => x.id === op.id);
+          if (rec && rec.cid) continue; /* لم تصعد بعد — إزالتها محلية تكفي */
+          await api("/del", { method: "POST", body: { id: op.id } });
+        }
+      } catch (e) {
+        if (e.status === 409 || e.status === 404) continue; /* مكرر (منفذ سابقاً) أو مفقود — تجاهل آمن */
+        allOk = false; QUEUE.push(op);
+      }
+    }
+    await saveLocal();
+    SYNCING = false;
+    if (allOk && !QUEUE.length) { toast("مُزامن مع السحابة ✓"); await loadRates(); renderApp(); }
+    else netBanner();
+    if (QUEUE.length) setTimeout(sync, 8000);
   }
 
   /* ─── الحالة ─── */
@@ -156,24 +293,54 @@
   async function login(pw, salt, alreadyKeyed) {
     const authBits = await pbkdf2Bits(pw, salt + ":auth");
     const k0auth = [...new Uint8Array(authBits)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    const r = await api("/login", { method: "POST", body: { k0auth } });
-    CSRF = r.csrf;
+    const r = await api("/login", { method: "POST", body: { k0auth } }).catch(() => null);
+    if (r) CSRF = r.csrf;
     if (!alreadyKeyed) KEY = await aesKey(await pbkdf2Bits(pw, salt + ":data"));
+    await openLocalVault(pw, salt);
     pw = "";
-    await enterApp();
+    /* الفوري: المحلية أولاً — حتى دون شبكة يدخل التطبيق بكل بياناته */
+    const cached = await loadLocal();
+    if (cached) { renderApp(); netBanner(); }
+    if (r) await enterApp(); else { ONLINE = navigator.onLine !== false; netBanner(); if (!cached) { toast("لا اتصال ولا نسخة محلية — أعد المحاولة عند العودة"); } }
+    if (cached && r) sync();
   }
 
-  /* ═══ التطبيق ═══ */
+  /* ═══ التطبيق — السحابة مصدر الحقيقة وتُدمج فوق المحلية (بإسناد cid للمعلق المرفوع) ═══ */
   async function enterApp() {
-    const [me, recs, rates_] = await Promise.all([api("/me"), api("/recs"), loadRates().then(() => null).catch(() => null)]);
+    const me = await api("/me");
     CSRF = me.csrf;
-    RECS = [];
-    for (const row of recs.recs) {
-      try { RECS.push({ id: row.id, ts: row.ts, ...(await decRec(row.iv, row.ct)) }); }
-      catch { /* سجل بمفتاح قديم — يُتخطى بأمان */ }
+    let server = [];
+    try {
+      const recs = await api("/recs");
+      for (const row of recs.recs) {
+        try { server.push({ id: row.id, ts: row.ts, ...(await decRec(row.iv, row.ct)) }); }
+        catch { /* سجل بمفتاح قديم — يُتخطى بأمان */ }
+      }
+    } catch {}
+    /* الدمج الذكي: السحابة أساس — والمعلق المحلي يُصالح بالـcid فيُبنى موقعه أو يُرفع إن لم يصل */
+    const serverCids = new Set(server.map((x) => x.cid).filter(Boolean));
+    const have = new Set(server.map((x) => x.id));
+    const merged = [];
+    for (const x of RECS) {
+      if (x.cid && serverCids.has(x.cid)) {
+        const s2 = server.find((y) => y.cid === x.cid);
+        merged.push({ ...s2, cid: undefined }); /* وصل للسحابة — تبنَّ نسخة الخادم */
+      } else if (!x.cid && have.has(x.id)) {
+        merged.push(x);
+      } else {
+        merged.push(x); /* معلق لم يصل أو محلي جديد — يبقى ويُرفع */
+      }
     }
+    RECS = merged.concat(server.filter((y) => !y.cid && !have.has(y.id) && !merged.some((x) => x.id === y.id))).sort((a, b) => b.ts - a.ts);
+    for (const x of RECS) {
+      if (x.id && String(x.id).startsWith("local:") && x.cid && !QUEUE.some((q) => q.cid === x.cid) && !serverCids.has(x.cid))
+        QUEUE.push({ t: "add", rec: { t: x.t, cur: x.cur, amt: x.amt, bucket: x.bucket, note: x.note, cid: x.cid }, cid: x.cid });
+    }
+    await saveLocal();
     await loadRates();
     renderApp();
+    netBanner();
+    if (QUEUE.length) sync();
   }
 
   function renderApp() {
@@ -265,9 +432,17 @@
     $$("[data-del]").forEach((btn) => {
       btn.onclick = async () => {
         if (!confirm("حذف هذه العملية نهائياً؟")) return;
-        await api("/del", { method: "POST", body: { id: btn.dataset.del } });
-        RECS = RECS.filter((r) => r.id !== btn.dataset.del);
-        renderEnvs(); renderChart(); renderOps(); toast("حُذفت ✓");
+        const delId = btn.dataset.del;
+        const rec = RECS.find((x) => x.id === delId);
+        RECS = RECS.filter((r) => r.id !== delId);
+        await saveLocal();
+        renderApp();
+        toast("حُذفت ✓");
+        if (ONLINE && KEY && rec && !rec.cid) {
+          try { await api("/del", { method: "POST", body: { id: delId } }); }
+          catch (e) { if (e.status !== 409 && e.status !== 404) QUEUE.push({ t: "del", id: delId }); }
+        } else if (rec && !rec.cid) QUEUE.push({ t: "del", id: delId });
+        netBanner();
       };
     });
   }
@@ -323,12 +498,28 @@
         bucket: mode === "inc" ? "split" : $("#bucket").value,
         note: $("#note").value.trim().slice(0, 120),
       };
-      try {
-        const { iv, ct } = await encRec(rec);
-        await api("/rec", { method: "POST", body: { iv, ct } });
-      } catch (e) { $("#err").textContent = "تعذر الحفظ — " + (e.error || ""); return; }
-      close(); toast(mode === "inc" ? "دخل سُجّل وقُسم ✓" : "مصروف سُجّل ✓");
-      await enterApp();
+      const cid = hex2(12);
+      rec.cid = cid;
+      RECS = [{ id: "local:" + cid, ts: Date.now(), ...rec }, ...RECS];
+      await saveLocal();
+      close();
+      toast(mode === "inc" ? "دخل سُجّل وقُسم ✓" : "مصروف سُجّل ✓");
+      renderApp();
+      if (ONLINE && KEY) {
+        try {
+          const { iv, ct } = await encRec(rec);
+          const r = await api("/rec", { method: "POST", body: { iv, ct, cid } });
+          const rec2 = RECS.find((x) => x.cid === cid);
+          if (rec2) { rec2.id = r.id; rec2.ts = r.ts; delete rec2.cid; }
+          await saveLocal();
+          await loadRates();
+          renderApp();
+        } catch (e) {
+          if (e.status === 409 || e.status === 404) { /* مكرر/مفقود — المحلي يكفي */ }
+          else QUEUE.push({ t: "add", rec, cid });
+        }
+      } else QUEUE.push({ t: "add", rec, cid });
+      netBanner();
     };
     setMode("inc");
     $("#amt").focus();
@@ -336,6 +527,7 @@
 
   /* ─── البداية ─── */
   (async () => {
+    await idb.open();
     try {
       const st = await api("/state");
       if (st.authed) { try { const me = await api("/me"); CSRF = me.csrf; await enterApp(); return; } catch {} }
