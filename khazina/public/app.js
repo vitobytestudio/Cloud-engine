@@ -178,6 +178,56 @@
   const CURS = { DZD: "دج", USD: "$", EUR: "€" };
   const fmtAmt = (amt, cur) => `${num(amt)} ${CURS[cur] || cur}`;
 
+  /* ─── الصفحات والشهور ─── */
+  let PAGE = "home";
+  let RPT = new Date().toISOString().slice(0, 7);
+  let OPS_Q = "", OPS_F = "all";
+  const M_NAMES = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
+  const curMonth = () => new Date().toISOString().slice(0, 7);
+  const monthName = (m) => { const [y, mm] = m.split("-").map(Number); return M_NAMES[mm - 1] + " " + y; };
+  const shiftMonth = (m, d) => { const [y, mm] = m.split("-").map(Number); const dt = new Date(y, mm - 1 + d, 1); return dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0"); };
+
+  function monthStats(m) {
+    const st = { in: 0, out: 0, envs: Object.fromEntries(BUCKETS.map((b) => [b.id, { income: 0, spend: 0 }])), days: {}, tops: [] };
+    for (const r of RECS) {
+      const dk = new Date(r.ts).toISOString().slice(0, 7);
+      if (dk !== m) continue;
+      const c = toDZD(r.amt, r.cur);
+      const dayK = new Date(r.ts).toISOString().slice(0, 10);
+      (st.days[dayK] ??= { inc: 0, exp: 0 });
+      if (r.t === "inc") {
+        st.in += c; st.days[dayK].inc += c;
+        if (r.bucket === "split") { for (const b of BUCKETS) st.envs[b.id].income += c * b.pct / 100; }
+        else if (st.envs[r.bucket]) st.envs[r.bucket].income += c;
+      } else {
+        st.out += c; st.days[dayK].exp += c;
+        if (st.envs[r.bucket]) st.envs[r.bucket].spend += c;
+        st.tops.push({ amt: c, note: r.note, ts: r.ts, bucket: r.bucket });
+      }
+    }
+    st.tops.sort((a, b) => b.amt - a.amt);
+    return st;
+  }
+
+  /* ─── الاحتياطي: يجب أن يغطي 3 أشهر من متوسط المصروف ─── */
+  function emergencyStats() {
+    const nowM = curMonth();
+    let sum = 0, cnt = 0;
+    for (let i = 1; i <= 3; i++) {
+      const s = monthStats(shiftMonth(nowM, -i));
+      if (s.out > 0) { sum += s.out; cnt++; }
+    }
+    let avg, note;
+    if (cnt > 0) { avg = sum / cnt; note = `متوسط مصروف ${cnt === 3 ? "آخر 3 أشهر" : cnt + " شهر مكتمل"}`; }
+    else { avg = monthStats(nowM).out; note = "شهر واحد فقط بعد — التقدير مؤقت ويتحسن كل شهر"; }
+    const target = avg * 3;
+    const c = compute();
+    const saved = c.envs.invest.income - c.envs.invest.spend; /* رصيد ظرف الادخار هو الاحتياطي */
+    const pct = target > 0 ? Math.max(0, Math.min(100, (saved / target) * 100)) : (saved > 0 ? 100 : 0);
+    const diff = saved - target;
+    return { target, saved, pct, diff, note };
+  }
+
   async function api(path, opts = {}) {
     const h = { "content-type": "application/json", ...(opts.headers || {}) };
     if (CSRF && (opts.method || "GET") !== "GET") h["x-csrf"] = CSRF;
@@ -293,15 +343,21 @@
   async function login(pw, salt, alreadyKeyed) {
     const authBits = await pbkdf2Bits(pw, salt + ":auth");
     const k0auth = [...new Uint8Array(authBits)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    const r = await api("/login", { method: "POST", body: { k0auth } }).catch(() => null);
-    if (r) CSRF = r.csrf;
+    let r = null, netFail = false;
+    try { r = await api("/login", { method: "POST", body: { k0auth } }); }
+    catch (e) { if (e && e.status === 401) throw e; netFail = true; } /* كلمة السر الخاطئة تعرض رسالتها الأصلية */
+    if (r && r.csrf) CSRF = r.csrf;
     if (!alreadyKeyed) KEY = await aesKey(await pbkdf2Bits(pw, salt + ":data"));
     await openLocalVault(pw, salt);
     pw = "";
     /* الفوري: المحلية أولاً — حتى دون شبكة يدخل التطبيق بكل بياناته */
     const cached = await loadLocal();
     if (cached) { renderApp(); netBanner(); }
-    if (r) await enterApp(); else { ONLINE = navigator.onLine !== false; netBanner(); if (!cached) { toast("لا اتصال ولا نسخة محلية — أعد المحاولة عند العودة"); } }
+    if (r) await enterApp();
+    else {
+      ONLINE = navigator.onLine !== false; netBanner();
+      if (!cached) toast(netFail ? "تعذر الوصول للسحابة — أعد المحاولة" : "لا اتصال ولا نسخة محلية — أعد المحاولة عند العودة");
+    }
     if (cached && r) sync();
   }
 
@@ -310,13 +366,15 @@
     const me = await api("/me");
     CSRF = me.csrf;
     let server = [];
+    window.__kz.recErr = ""; window.__kz.decFail = 0; window.__kz.rows = 0;
     try {
       const recs = await api("/recs");
+      window.__kz.rows = recs.recs ? recs.recs.length : -1;
       for (const row of recs.recs) {
         try { server.push({ id: row.id, ts: row.ts, ...(await decRec(row.iv, row.ct)) }); }
-        catch { /* سجل بمفتاح قديم — يُتخطى بأمان */ }
+        catch { window.__kz.decFail++; /* سجل بمفتاح قديم — يُتخطى بأمان */ }
       }
-    } catch {}
+    } catch (e) { window.__kz.recErr = String((e && e.status) || e).slice(0, 60); }
     /* الدمج الذكي: السحابة أساس — والمعلق المحلي يُصالح بالـcid فيُبنى موقعه أو يُرفع إن لم يصل */
     const serverCids = new Set(server.map((x) => x.cid).filter(Boolean));
     const have = new Set(server.map((x) => x.id));
@@ -331,7 +389,8 @@
         merged.push(x); /* معلق لم يصل أو محلي جديد — يبقى ويُرفع */
       }
     }
-    RECS = merged.concat(server.filter((y) => !y.cid && !have.has(y.id) && !merged.some((x) => x.id === y.id))).sort((a, b) => b.ts - a.ts);
+    /* صفوف الخادم كلها تدخل الخزنة — تُستبعد فقط المكررة بالمُدمج المحلي */
+    RECS = merged.concat(server.filter((y) => !merged.some((x) => x.id === y.id))).sort((a, b) => b.ts - a.ts);
     for (const x of RECS) {
       if (x.id && String(x.id).startsWith("local:") && x.cid && !QUEUE.some((q) => q.cid === x.cid) && !serverCids.has(x.cid))
         QUEUE.push({ t: "add", rec: { t: x.t, cur: x.cur, amt: x.amt, bucket: x.bucket, note: x.note, cid: x.cid }, cid: x.cid });
@@ -343,35 +402,78 @@
     if (QUEUE.length) sync();
   }
 
+  const ICONS = {
+    home: '<svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21h-6v-6h-6v6H3z"/></svg>',
+    reports: '<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+    ops: '<svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>',
+  };
   function renderApp() {
     app.innerHTML = `
       <nav class="nav"><span class="brand">الخزينـة <b>الخاصة</b></span><span class="sp"></span>
         <button class="icon-btn" id="out">قفل</button></nav>
-      <div class="wrap">
-        <section class="sec"><div class="kick-row"><span>النظرة العامة · OVERVIEW</span><i></i></div>
-          <div class="hero"><div class="lbl">الرصيد الكلي · TOTAL BALANCE</div>
-            <div class="total num"><span class="cur">${CURS.DZD}</span> ${num(compute().balance)}</div>
-            <div class="foot">دخل كلي <b class="num">${num(compute().totalIn)}</b> دج · مصروف كلي <b class="num">${num(compute().totalOut)}</b> دج · اليوم <b class="num">${num(compute().todayOut)}</b> دج</div>
-            ${rateNote()}
-          </div>
-        </section>
-        <section class="sec"><div class="kick-row"><span>قسمة كل دخل · THE SPLIT</span><i></i><b class="en">50 / 30 / 20</b></div>
-          <div class="env-grid" id="envs"></div>
-        </section>
-        <section class="sec"><div class="kick-row"><span>حركة 30 يوماً · MONTH FLOW</span><i></i></div>
-          <div class="chart-card"><div class="head"><b>الدخل مقابل المصروف</b>
-            <span class="legend"><span><i style="background:var(--a)"></i>دخل</span><span><i style="background:#3a3a3f"></i>مصروف</span></span></div>
-            <svg class="chart" id="chart" viewBox="0 0 1120 150" preserveAspectRatio="none"></svg>
-          </div>
-        </section>
-        <section class="sec"><div class="kick-row"><span>آخر العمليات · RECENT</span><i></i></div>
-          <div class="rows" id="ops"></div>
-        </section>
-        <div style="height:90px"></div>
-      </div>
-      <button class="fab" id="fab" title="إضافة عملية">+</button>`;
+      <div class="wrap" id="pagebox"></div>
+      <div style="height:110px"></div>
+      <button class="fab" id="fab" title="إضافة عملية">+</button>
+      <nav class="tabbar">
+        <button data-page="home" class="on">${ICONS.home}<span>نظرة عامة</span></button>
+        <button data-page="reports">${ICONS.reports}<span>التقارير</span></button>
+        <button data-page="ops">${ICONS.ops}<span>السجل</span></button>
+      </nav>`;
     $("#out").onclick = async () => { await api("/logout", { method: "POST" }); location.reload(); };
     $("#fab").onclick = openAdd;
+    $$(".tabbar button").forEach((b) => { b.onclick = () => go(b.dataset.page); });
+    go(PAGE || "home"); /* أقم على الصفحة الحالية — الإضافة لا تطردك للرئيسية */
+  }
+  function go(p) {
+    PAGE = p;
+    renderPage();
+    window.scrollTo({ top: 0 });
+  }
+  function renderPage() {
+    const box = $("#pagebox");
+    $$(".tabbar button").forEach((b) => b.classList.toggle("on", b.dataset.page === PAGE));
+    if (PAGE === "home") renderHome(box);
+    else if (PAGE === "reports") renderReports(box);
+    else renderOpsPage(box);
+  }
+
+  /* ═══ صفحة النظرة العامة ═══ */
+  function renderHome(box) {
+    const c = compute();
+    const em = emergencyStats();
+    box.innerHTML = `
+      <section class="sec"><div class="kick-row"><span>النظرة العامة · OVERVIEW</span><i></i></div>
+        <div class="hero"><div class="lbl">الرصيد الكلي · TOTAL BALANCE</div>
+          <div class="total num"><span class="cur">${CURS.DZD}</span> ${num(c.balance)}</div>
+          <div class="foot">دخل كلي <b class="num">${num(c.totalIn)}</b> دج · مصروف كلي <b class="num">${num(c.totalOut)}</b> دج · اليوم <b class="num">${num(c.todayOut)}</b> دج</div>
+          ${rateNote()}
+        </div>
+      </section>
+      <section class="sec"><div class="kick-row"><span>قسمة كل دخل · THE SPLIT</span><i></i><b class="en">50 / 30 / 20</b></div>
+        <div class="env-grid" id="envs"></div>
+      </section>
+      <section class="sec"><div class="kick-row"><span>الاحتياطي · EMERGENCY FUND</span><i></i><b class="en">3 MONTHS</b></div>
+        <div class="chart-card"><div class="head"><b>${em.diff >= 0 ? "احتياطيك يغطي هدف الأشهر الثلاثة ✓" : "ما زال الاحتياطي يُبنى — هرّ به كل شهر"}</b>
+          <span class="legend"><span><i style="background:var(--a)"></i>مُحقق ${Math.round(em.pct)}%</span></span></div>
+          <div class="bar" style="height:9px;margin:4px 0 14px"><i style="width:${em.pct}%"></i></div>
+          <div class="foot" style="color:var(--mut);font-size:12.5px">
+            الاحتياطي الحالي (رصيد الادخار) <b class="num">${num(em.saved)}</b> دج · الهدف <b class="num">${num(em.target)}</b> دج
+            ${em.diff >= 0 ? `· فائض مريح <b class="num" style="color:#3ddc97">+${num(em.diff)}</b> دج` : `· ينقصك <b class="num" style="color:#ff6b6b">${num(-em.diff)}</b> دج`}
+            <br><span style="color:var(--dim)">${em.note} — الهدف = المتوسط × 3</span>
+          </div>
+        </div>
+      </section>
+      <section class="sec"><div class="kick-row"><span>حركة 30 يوماً · MONTH FLOW</span><i></i></div>
+        <div class="chart-card"><div class="head"><b>الدخل مقابل المصروف</b>
+          <span class="legend"><span><i style="background:var(--a)"></i>دخل</span><span><i style="background:#3a3a3f"></i>مصروف</span></span></div>
+          <svg class="chart" id="chart" viewBox="0 0 1120 150" preserveAspectRatio="none"></svg>
+        </div>
+      </section>
+      <section class="sec"><div class="kick-row"><span>آخر العمليات · RECENT</span><i></i></div>
+        <div class="rows" id="ops"></div>
+        <button class="more-btn" id="more">كل العمليات والسجل الكامل ←</button>
+      </section>`;
+    $("#more").onclick = () => go("ops");
     renderEnvs(); renderChart(); renderOps();
   }
 
@@ -391,34 +493,40 @@
     }).join("");
   }
 
-  function renderChart() {
-    const c = compute();
-    const svg = $("#chart");
+  function drawBars(svg, bars, labels) {
     const out = [];
-    const now_ = new Date();
     let max = 1;
-    const bars = [];
-    for (let i = 29; i >= 0; i--) {
-      const d = new Date(now_); d.setDate(d.getDate() - i);
-      const k = d.toISOString().slice(0, 10);
-      const day = c.days[k] || { inc: 0, exp: 0 };
-      bars.push(day); max = Math.max(max, day.inc, day.exp);
-    }
-    const W = 1120, BW = 14, GAP = (W - 30 * BW) / 31;
+    for (const d of bars) max = Math.max(max, d.inc, d.exp);
+    const W = 1120, BW = Math.max(6, Math.min(14, (W - 40) / bars.length - 6));
+    const GAP = (W - 16 - bars.length * BW) / (bars.length + 1);
     bars.forEach((d, i) => {
       const x = 8 + i * (BW + GAP);
       const hi = Math.max(2, (d.inc / max) * 128), he = Math.max(2, (d.exp / max) * 128);
-      out.push(`<rect x="${x}" y="${142 - hi}" width="${BW}" height="${hi}" rx="3" fill="var(--a)" opacity="${d.inc ? 0.95 : 0.15}"/>`);
-      out.push(`<rect x="${x}" y="${142 - he}" width="${BW / 2}" height="${he}" rx="2" fill="#3a3a3f"/>`);
+      out.push(`<rect x="${x}" y="${142 - hi}" width="${BW}" height="${hi}" rx="3" fill="var(--a)" opacity="${d.inc ? 0.95 : 0.15}"><title>دخل ${num(d.inc)} دج</title></rect>`);
+      out.push(`<rect x="${x}" y="${142 - he}" width="${BW / 2}" height="${he}" rx="2" fill="#3a3a3f"><title>مصروف ${num(d.exp)} دج</title></rect>`);
+      if (labels && labels[i]) out.push(`<text x="${x + BW / 2}" y="149" font-size="8" fill="#6e6e74" text-anchor="middle">${labels[i]}</text>`);
     });
     out.push(`<line x1="0" y1="142.5" x2="${W}" y2="142.5" stroke="var(--hair)" stroke-width="1"/>`);
     svg.innerHTML = out.join("");
+  }
+  function renderChart() {
+    const c = compute();
+    const svg = $("#chart");
+    if (!svg) return;
+    const bars = [];
+    const now_ = new Date();
+    for (let i = 29; i >= 0; i--) {
+      const d = new Date(now_); d.setDate(d.getDate() - i);
+      const k = d.toISOString().slice(0, 10);
+      bars.push(c.days[k] || { inc: 0, exp: 0 });
+    }
+    drawBars(svg, bars);
   }
 
   function renderOps() {
     const box = $("#ops");
     if (!RECS.length) { box.innerHTML = `<div class="empty">لا عمليات بعد —<br>اضغط زر + وسجّل أول دخل، والخزينة تقسمه لك فوراً.</div>`; return; }
-    box.innerHTML = RECS.slice(0, 10).map((r) => {
+    box.innerHTML = RECS.slice(0, 5).map((r) => {
       const d = new Date(r.ts);
       const inc = r.t === "inc";
       return `<div class="row-op">
@@ -429,6 +537,10 @@
         <button class="del" data-del="${r.id}" title="حذف">✕</button>
       </div>`;
     }).join("");
+    wireDel();
+  }
+
+  function wireDel() {
     $$("[data-del]").forEach((btn) => {
       btn.onclick = async () => {
         if (!confirm("حذف هذه العملية نهائياً؟")) return;
@@ -436,7 +548,7 @@
         const rec = RECS.find((x) => x.id === delId);
         RECS = RECS.filter((r) => r.id !== delId);
         await saveLocal();
-        renderApp();
+        renderPage();
         toast("حُذفت ✓");
         if (ONLINE && KEY && rec && !rec.cid) {
           try { await api("/del", { method: "POST", body: { id: delId } }); }
@@ -445,6 +557,119 @@
         netBanner();
       };
     });
+  }
+
+  /* ═══ صفحة التقارير الشهرية ═══ */
+  function renderReports(box) {
+    const m = RPT, prev = shiftMonth(m, -1);
+    const st = monthStats(m), pv = monthStats(prev);
+    const net = st.in - st.out, pnet = pv.in - pv.out;
+    const dl = (cur, old_) => old_ > 0 ? ((cur - old_) / old_ * 100) : null;
+    const di = dl(st.in, pv.in), dOut = dl(st.out, pv.out), dNet = dl(net, pnet);
+    const arrow = (x) => x === null ? "—" : (x >= 0 ? `▲ +${Math.round(x)}%` : `▼ ${Math.round(x)}%`);
+    const isFuture = m > curMonth();
+    const [yy_, mm_] = m.split("-").map(Number);
+    const daysN = new Date(yy_, mm_, 0).getDate();
+    box.innerHTML = `
+      <section class="sec"><div class="kick-row"><span>التقارير الشهرية · MONTHLY REPORTS</span><i></i></div>
+        <div class="mnav">
+          <button id="m-prev" title="الشهر السابق">‹</button>
+          <b>${monthName(m)}</b>
+          <button id="m-next" title="الشهر التالي" ${m >= curMonth() ? "disabled" : ""}>›</button>
+        </div>
+        <div class="sum3">
+          <div class="sc a"><div class="l">دخل الشهر</div><div class="v num">${num(st.in)} دج</div></div>
+          <div class="sc n"><div class="l">مصروف الشهر</div><div class="v num">${num(st.out)} دج</div></div>
+          <div class="sc"><div class="l">صافي الشهر</div><div class="v num" style="color:${net >= 0 ? "var(--a)" : "#ff6b6b"}">${num(net)} دج</div></div>
+        </div>
+        <div class="kick-row"><span>مقارنة بالشهر السابق · vs ${monthName(prev)}</span><i></i></div>
+        <div class="chart-card" style="margin-bottom:26px">
+          <div class="dl"><span class="k">الدخل</span><span class="${di === null ? "" : di >= 0 ? "up" : "dn"}">${arrow(di)}</span></div>
+          <div class="dl"><span class="k">المصروف</span><span class="${dOut === null ? "" : dOut >= 0 ? "dn" : "up"}">${arrow(dOut)}</span></div>
+          <div class="dl"><span class="k">الصافي</span><span class="${dNet === null ? "" : dNet >= 0 ? "up" : "dn"}">${arrow(dNet)}</span></div>
+        </div>
+        <div class="kick-row"><span>توزيع الشهر على الأظرف · ${monthName(m)}</span><i></i></div>
+        <div class="env-tbl chart-card" style="padding:6px 16px 2px">
+          <div class="et head"><span>الظرف</span><span>دخل الشهر</span><span>صرف الشهر</span><span class="hide-m">المتبقي</span></div>
+          ${BUCKETS.map((b) => {
+            const e = st.envs[b.id], bal = e.income - e.spend;
+            return `<div class="et"><b>${b.ar} <span class="num" style="color:var(--dim);font-size:11px">${b.pct}%</span></b>
+              <span class="c num">${num(e.income)}</span><span class="c num">${num(e.spend)}</span>
+              <span class="hide-m num" style="color:${bal >= 0 ? "var(--a)" : "#ff6b6b"}">${num(bal)}</span></div>`;
+          }).join("")}
+        </div>
+        <div class="kick-row" style="margin-top:26px"><span>أكبر مصاريف الشهر · TOP 5</span><i></i></div>
+        <div class="rows">${st.tops.length ? st.tops.slice(0, 5).map((t, i) => `
+          <div class="row-op"><span class="ic exp">${i + 1}</span>
+            <span class="mid"><b>${BUCKETS.find((x) => x.id === t.bucket)?.ar || "مصروف"}</b>
+            <span>${esc(t.note || "بدون ملاحظة")} · ${new Date(t.ts).toLocaleDateString("ar-DZ")}</span></span>
+            <span class="amt num exp">−${num(t.amt)} دج</span></div>`).join("") : `<div class="empty">لا مصاريف في هذا الشهر</div>`}
+        </div>
+        <div class="kick-row" style="margin-top:26px"><span>حركة الشهر يوماً بيوم · DAILY FLOW</span><i></i></div>
+        <div class="chart-card"><div class="head"><b>الدخل مقابل المصروف</b>
+          <span class="legend"><span><i style="background:var(--a)"></i>دخل</span><span><i style="background:#3a3a3f"></i>مصروف</span></span></div>
+          <svg class="chart" id="rchart" viewBox="0 0 1120 150" preserveAspectRatio="none"></svg>
+        </div>
+        ${isFuture || (st.in === 0 && st.out === 0) ? `<div class="empty">لا بيانات في ${monthName(m)} بعد</div>` : ""}
+      </section>`;
+    $("#m-prev").onclick = () => { RPT = shiftMonth(RPT, -1); renderPage(); };
+    const nx = $("#m-next");
+    if (nx && !nx.disabled) nx.onclick = () => { RPT = shiftMonth(RPT, 1); renderPage(); };
+    const bars = [];
+    for (let d = 1; d <= daysN; d++) {
+      const k = m + "-" + String(d).padStart(2, "0");
+      bars.push(st.days[k] || { inc: 0, exp: 0 });
+    }
+    drawBars($("#rchart"), bars);
+  }
+
+  /* ═══ صفحة السجل الكامل — بحث وفلترة وتجميع بالأيام ═══ */
+  function renderOpsPage(box) {
+    box.innerHTML = `
+      <section class="sec"><div class="kick-row"><span>السجل الكامل · ALL OPERATIONS</span><i></i><b class="num">${RECS.length}</b></div>
+        <div class="ops-tools">
+          <input id="ops-q" class="fld" placeholder="ابحث في الملاحظات…" value="${esc(OPS_Q)}">
+          <select id="ops-f" class="fld">
+            <option value="all">الكل</option>
+            <option value="inc">الدخل فقط</option>
+            <option value="exp">المصاريف فقط</option>
+            ${BUCKETS.map((b) => `<option value="b:${b.id}">${b.ar}</option>`).join("")}
+          </select>
+        </div>
+        <div class="rows" id="ops-all"></div>
+      </section>`;
+    $("#ops-q").oninput = (e) => { OPS_Q = e.target.value; fillOps(); };
+    $("#ops-f").onchange = (e) => { OPS_F = e.target.value; fillOps(); };
+    $("#ops-f").value = OPS_F;
+    fillOps();
+    function fillOps() {
+      const q = OPS_Q.trim().toLowerCase();
+      let list = RECS.filter((r) => {
+        if (OPS_F === "inc" && r.t !== "inc") return false;
+        if (OPS_F === "exp" && r.t !== "exp") return false;
+        if (OPS_F.startsWith("b:") && r.bucket !== OPS_F.slice(2)) return false;
+        if (q && !(r.note || "").toLowerCase().includes(q) && !String(r.amt).includes(q)) return false;
+        return true;
+      });
+      const boxOps = $("#ops-all");
+      if (!list.length) { boxOps.innerHTML = `<div class="empty">لا نتائج مطابقة</div>`; return; }
+      let html = "", lastDay = "";
+      for (const r of list) {
+        const d = new Date(r.ts);
+        const dayK = d.toLocaleDateString("ar-DZ", { weekday: "long", day: "numeric", month: "long" });
+        if (dayK !== lastDay) { html += `<div class="day-h">${dayK}</div>`; lastDay = dayK; }
+        const inc = r.t === "inc";
+        html += `<div class="row-op">
+          <span class="ic ${inc ? "inc" : "exp"}">${inc ? "↓" : "↑"}</span>
+          <span class="mid"><b>${inc ? "دخل مقسّم ‏50/30/20" : (BUCKETS.find((x) => x.id === r.bucket)?.ar || "مصروف")}</b>
+            <span>${esc(r.note || "بدون ملاحظة")} · ${d.toLocaleTimeString("ar-DZ", { hour: "2-digit", minute: "2-digit" })}</span></span>
+          <span class="amt num ${inc ? "inc" : "exp"}">${inc ? "+" : "−"}${fmtAmt(r.amt, r.cur)}</span>
+          <button class="del" data-del="${r.id}" title="حذف">✕</button>
+        </div>`;
+      }
+      boxOps.innerHTML = html;
+      wireDel();
+    }
   }
 
   /* ─── الإضافة — قسمة الدخل معاينة حية ─── */
@@ -534,4 +759,5 @@
       if (!st.has_verifier) viewSetup(); else viewLogin();
     } catch { viewLogin("الرابط أو الاتصال غير متاح."); }
   })();
+  window.__kz = { get recs() { return RECS.length; }, get page() { return PAGE; }, get view() { return PAGE; } };
 })();
