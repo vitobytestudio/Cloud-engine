@@ -13,6 +13,11 @@ on:
         required: false
         type: boolean
         default: false
+      reset_preview_pin:
+        description: Reset only the isolated preview tenant PIN after APP_PIN is set as a Worker Secret
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -135,18 +140,16 @@ jobs:
           preview_url="$(printf '%s\n' "$deploy_log" | grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' | tail -n 1 || true)"
           [[ -n "$preview_url" ]] || { echo '::error::Deployment succeeded but workers.dev URL was not found in Wrangler output'; exit 1; }
           echo "url=$preview_url" >> "$GITHUB_OUTPUT"
-      - name: Remove legacy APP_PIN from the isolated preview Worker
+      - name: Reset only the isolated preview PIN credential
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.reset_preview_pin == true }}
         shell: bash
         run: |
           set -euo pipefail
           secret_list="$(npx wrangler secret list --format json)"
-          has_legacy_pin="$(printf '%s' "$secret_list" | python3 -c 'import json,sys; data=json.load(sys.stdin); rows=data if isinstance(data,list) else data.get("result",[]); print(int(any(row.get("name")=="APP_PIN" for row in rows)))')"
-          if [[ "$has_legacy_pin" == "1" ]]; then
-            printf 'y\n' | npx wrangler secret delete APP_PIN
-            echo 'Removed the obsolete bootstrap PIN secret from the isolated preview Worker.'
-          else
-            echo 'No obsolete APP_PIN secret was present on the isolated preview Worker.'
-          fi
+          has_bootstrap_pin="$(printf '%s' "$secret_list" | python3 -c 'import json,sys; data=json.load(sys.stdin); rows=data if isinstance(data,list) else data.get("result",[]); print(int(any(row.get("name")=="APP_PIN" for row in rows)))')"
+          [[ "$has_bootstrap_pin" == "1" ]] || { echo '::error::Set APP_PIN as a Worker Secret for the isolated preview Worker first; no D1 rows were changed.'; exit 1; }
+          npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --yes --command "DELETE FROM auth_attempts WHERE shop_id='$PREVIEW_SHOP_ID'; DELETE FROM auth_credentials WHERE shop_id='$PREVIEW_SHOP_ID';"
+          echo 'Reset the PIN credential and login throttling rows for the isolated preview tenant only. Store data was not touched.' >> "$GITHUB_STEP_SUMMARY"
       - name: Test PIN change against a temporary remote D1 tenant
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_pin_diagnostic == true }}
         shell: bash
@@ -156,13 +159,14 @@ jobs:
           DIAG_CONFIG: .wrangler-pincheck.toml
         run: |
           set -euo pipefail
+          diag_pin="$(openssl rand -hex 16)"
           diag_next="$(openssl rand -hex 16)"
           diag_session="$(openssl rand -hex 32)"
           cleanup() {
             npx wrangler delete "$DIAG_WORKER_NAME" --config "$DIAG_CONFIG" --force >/dev/null 2>&1 || true
             npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --yes --command "DELETE FROM auth_attempts WHERE shop_id='$DIAG_SHOP_ID'; DELETE FROM auth_credentials WHERE shop_id='$DIAG_SHOP_ID';" >/dev/null 2>&1 || true
             rm -f "$DIAG_CONFIG"
-            unset diag_next diag_session
+            unset diag_pin diag_next diag_session
           }
           trap cleanup EXIT
           python3 - <<'PY'
@@ -176,11 +180,11 @@ jobs:
           deploy_log="$(npx wrangler deploy --config "$DIAG_CONFIG" 2>&1)" || { printf '%s\n' "$deploy_log"; exit 1; }
           diag_url="$(printf '%s\n' "$deploy_log" | grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' | tail -n 1 || true)"
           [[ -n "$diag_url" ]] || { echo '::error::Diagnostic Worker URL was not found'; exit 1; }
+          printf '%s' "$diag_pin" | npx wrangler secret put APP_PIN --name "$DIAG_WORKER_NAME" --config "$DIAG_CONFIG" >/dev/null
           printf '%s' "$diag_session" | npx wrangler secret put SESSION_SECRET --name "$DIAG_WORKER_NAME" --config "$DIAG_CONFIG" >/dev/null
-          DIAG_URL="$diag_url" DIAG_SHOP_ID="$DIAG_SHOP_ID" DIAG_SESSION="$diag_session" DIAG_NEXT="$diag_next" python3 - <<'PY'
-          import base64,hashlib,hmac,http.cookiejar,json,os,sys,time,urllib.error,urllib.request
+          DIAG_URL="$diag_url" DIAG_PIN="$diag_pin" DIAG_NEXT="$diag_next" python3 - <<'PY'
+          import http.cookiejar,json,os,sys,time,urllib.error,urllib.request
           base=os.environ['DIAG_URL']; origin=base
-          pin=base64.urlsafe_b64encode(hmac.new(os.environ['DIAG_SESSION'].encode(),f"customer-shop-template-setup-v1:{os.environ['DIAG_SHOP_ID']}".encode(),hashlib.sha256).digest()).rstrip(b'=').decode()
           client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
           def post(path,body):
               request=urllib.request.Request(base+path,data=json.dumps(body).encode(),headers={'Content-Type':'application/json','Origin':origin},method='POST')
@@ -198,13 +202,13 @@ jobs:
               last=None
               for _ in range(8):
                   try:
-                      status,_=post('/api/login',{'pin':pin})
+                      status,_=post('/api/login',{'pin':os.environ['DIAG_PIN']})
                       if status!=200: raise RuntimeError(f'login returned HTTP {status}')
                       break
                   except Exception as error:
                       last=error; time.sleep(3)
               else: raise last
-              status,body=post('/api/change-pin',{'currentPin':pin,'newPin':os.environ['DIAG_NEXT']})
+              status,body=post('/api/change-pin',{'currentPin':os.environ['DIAG_PIN'],'newPin':os.environ['DIAG_NEXT']})
               if status!=200 or not body.get('ok'): raise RuntimeError('change-pin did not confirm success')
               post('/api/logout',{})
               status,_=post('/api/login',{'pin':os.environ['DIAG_NEXT']})
