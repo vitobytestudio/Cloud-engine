@@ -2,8 +2,8 @@
    التنقل: شبكة أولاً (يدعم تدوير الرابط) وكاش عند الفشل — الأصول: كاش أولاً.
    الواجهات /api و /health و /rates: شبكة حصراً — لا تُخزَّن أبداً. */
 "use strict";
-const CACHE = "kz-v5";
-const STATIC = ["/app.css?v=105", "/app.js?v=105"];
+const CACHE = "kz-v6";
+const STATIC = ["/app.css?v=106", "/ledger.js?v=106", "/app.js?v=106"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(STATIC)).then(() => self.skipWaiting()));
@@ -31,7 +31,7 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   /* الأصول المحلية — كاش أولاً */
-  if (u.origin === self.location.origin && (u.pathname.startsWith("/app.") || u.pathname.startsWith("/icon") || u.pathname === "/sw.js")) {
+  if (u.origin === self.location.origin && (u.pathname.startsWith("/app.") || u.pathname.startsWith("/ledger.") || u.pathname.startsWith("/icon") || u.pathname === "/sw.js")) {
     e.respondWith(caches.open(CACHE).then(async (c) => {
       const hit = await c.match(e.request);
       if (hit) return hit;
