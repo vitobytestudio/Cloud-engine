@@ -18,6 +18,11 @@ on:
         required: false
         type: boolean
         default: false
+      inspect_preview_pin:
+        description: Report only whether the isolated preview has a saved PIN and its version timestamp
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -140,6 +145,15 @@ jobs:
           preview_url="$(printf '%s\n' "$deploy_log" | grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' | tail -n 1 || true)"
           [[ -n "$preview_url" ]] || { echo '::error::Deployment succeeded but workers.dev URL was not found in Wrangler output'; exit 1; }
           echo "url=$preview_url" >> "$GITHUB_OUTPUT"
+      - name: Inspect isolated preview PIN metadata only
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect_preview_pin == true }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --json --command "SELECT session_version, updated_at FROM auth_credentials WHERE shop_id='$PREVIEW_SHOP_ID';")"
+          summary="$(printf '%s' "$result" | python3 -c 'import json,sys; data=json.load(sys.stdin); rows=data[0]["results"]; print("no credential row" if not rows else "credential exists; session_version={}; updated_at={}".format(rows[0]["session_version"],rows[0]["updated_at"]))')"
+          echo "PIN metadata only: $summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Preview PIN metadata::$summary"
       - name: Reset only the isolated preview PIN credential
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.reset_preview_pin == true }}
         shell: bash
