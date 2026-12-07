@@ -107,7 +107,7 @@ jobs:
           for i in $(seq 1 10); do curl -s -m 15 "$KHAZINA_URL/health" | grep -q '"ok":true' && OKH=1 && break; sleep 5; done
           set -e
           [ "${OKH:-0}" = "1" ] || { echo "::error::الصحة لا ترد"; exit 1; }
-          [ "$(curl -s -o /dev/null -w '%{http_code}' "$KHAZINA_URL/v/$KZ_TOKEN")" = "200" ] || { echo "::error::الرابط السري لا يفتح"; exit 1; }
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "$KZ_LINK")" = "200" ] || { echo "::error::الرابط السري لا يفتح"; exit 1; }
           [ "$(curl -s -o /dev/null -w '%{http_code}' "$KHAZINA_URL/v/0000000000000000000000000000000000000000000000000")" = "404" ] || { echo "::error::الرابط الخاطئ لا يُرفض"; exit 1; }
           [ "$(curl -s -o /dev/null -w '%{http_code}' "$KHAZINA_URL/")" = "404" ] || { echo "::error::الجذر مكشوف"; exit 1; }
           echo "::notice::الإنتاج مُتحقق: الصحة ✓ الرابط السري ✓ الصمت للأجانب ✓"
