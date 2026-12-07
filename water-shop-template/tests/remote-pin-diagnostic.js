@@ -1,0 +1,60 @@
+import app from '../src/index.js';
+
+const origin = 'https://pin-diagnostic.invalid';
+
+async function post(env, path, body, cookie = '') {
+  const headers = new Headers({ 'content-type': 'application/json', origin });
+  if (cookie) headers.set('cookie', cookie);
+  const response = await app.fetch(new Request(`${origin}${path}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body)
+  }), env);
+  let result = {};
+  try { result = await response.json(); } catch {}
+  const setCookie = response.headers.get('set-cookie') || '';
+  return { status: response.status, result, cookie: setCookie.split(';', 1)[0] };
+}
+
+export default {
+  async fetch() {
+    return new Response('Not found', { status: 404 });
+  },
+  async scheduled(_event, env) {
+    let step = 'bootstrap-login';
+    try {
+      const login = await post(env, '/api/login', { pin: env.APP_PIN });
+      if (login.status !== 200 || !login.cookie) throw new Error(`bootstrap login HTTP ${login.status}`);
+      step = 'change-pin';
+      const change = await post(env, '/api/change-pin', {
+        currentPin: env.APP_PIN,
+        newPin: env.DIAG_NEXT_PIN
+      }, login.cookie);
+      if (change.status !== 200 || !change.result.ok || !change.cookie) {
+        throw new Error(`change-pin HTTP ${change.status}: ${change.result.error || 'no confirmation'}`);
+      }
+      step = 'logout';
+      const logout = await post(env, '/api/logout', {}, change.cookie);
+      if (logout.status !== 200) throw new Error(`logout HTTP ${logout.status}`);
+      step = 'new-pin-login';
+      const relogin = await post(env, '/api/login', { pin: env.DIAG_NEXT_PIN });
+      if (relogin.status !== 200) throw new Error(`new PIN login HTTP ${relogin.status}`);
+      step = 'old-bootstrap-rejection';
+      const oldLogin = await post(env, '/api/login', { pin: env.APP_PIN });
+      if (oldLogin.status !== 401) throw new Error(`old bootstrap unexpectedly returned HTTP ${oldLogin.status}`);
+      console.log('PIN_DIAG_PASSED', JSON.stringify({ bootstrapLogin: 200, changePin: 200, newPinLogin: 200, oldPinRejected: 401 }));
+    } catch (error) {
+      console.error('PIN_DIAG_FAILED', step, error?.name || 'Error', String(error?.message || 'unknown').replace(/[\r\n\t]+/g, ' ').slice(0, 220));
+      throw error;
+    } finally {
+      try {
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM auth_attempts WHERE shop_id = ?').bind(env.SHOP_ID),
+          env.DB.prepare('DELETE FROM auth_credentials WHERE shop_id = ?').bind(env.SHOP_ID)
+        ]);
+      } catch (error) {
+        console.error('PIN_DIAG_CLEANUP_FAILED', error?.name || 'Error', String(error?.message || 'unknown').slice(0, 160));
+      }
+    }
+  }
+};
