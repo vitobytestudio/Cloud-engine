@@ -65,7 +65,7 @@ jobs:
               return payload
           def annotate(title, message):
               def escape(value):
-                  return str(value).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A').replace(':', '%3A').replace(',', '%2C')
+                  return str(value).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
               print(f'::notice title={escape(title)}::{escape(message)}')
           def list_all(path):
               rows, page = [], 1
@@ -87,7 +87,7 @@ jobs:
           except SystemExit: domains = []; domains_error = True
           lines = ['## Cloudflare Worker URLs', '', f'Workers found: {len(workers)}', '']
           print(f'Workers found: {len(workers)}')
-          annotate('Worker count', str(len(workers)))
+          annotation_messages = [f'Workers found: {len(workers)}']
           for worker in workers:
               name = worker.get('id') or ''
               if not name: continue
@@ -98,12 +98,12 @@ jobs:
               if enabled and account_subdomain:
                   url = f'https://{name}.{account_subdomain}.workers.dev'
                   print(f'{name}\t{url}')
-                  annotate('Worker URL', f'{name} — {url}')
+                  annotation_messages.append(f'{name} — {url}')
                   lines.append(f'- **{name}** — {url}')
               else:
                   status = 'disabled or unavailable' if readable else 'status could not be read'
                   print(f'{name}\tworkers.dev {status}')
-                  annotate('Worker status', f'{name} — workers.dev {status}')
+                  annotation_messages.append(f'{name} — workers.dev {status}')
                   lines.append(f'- **{name}** — workers.dev {status}')
           if domains_error:
               lines.extend(['', 'Custom Worker domains could not be read with the configured API permissions.'])
@@ -114,8 +114,9 @@ jobs:
                   environment = domain.get('environment') or 'production'
                   if hostname:
                       print(f'{service}\t{environment}\thttps://{hostname}')
-                      annotate('Custom Worker domain', f'{service} ({environment}) — https://{hostname}')
+                      annotation_messages.append(f'{service} ({environment}) — https://{hostname}')
                       lines.append(f'- **{service}** ({environment}) — https://{hostname}')
+          annotate('Worker inventory', '\n'.join(annotation_messages))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
               output.write('\n'.join(lines) + '\n')
           PY
