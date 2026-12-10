@@ -151,12 +151,19 @@ jobs:
           if unresolved_d1:
               print('::warning title=Unmatched D1 bindings::These Worker binding IDs were absent from the account D1 inventory and will not be deleted: ' + ', '.join(unresolved_d1))
           print('Shared resources preserved: ' + (', '.join(f'{kind}:{identifier} (also used by {", ".join(users)})' for kind, identifier, users in shared) or 'none'))
-          # Remove exclusive Durable Object namespace data first so its Worker can be deleted cleanly.
+          # Delete Workers owning exclusive Durable Object namespaces first; Cloudflare rejects namespace deletion while the binding exists.
+          do_owners = sorted({worker for (kind, identifier), users in references.items() if kind == 'durable_object_namespace' and (kind, identifier) in unique for worker in users})
+          deleted_workers = set()
+          for name in do_owners:
+              request(f'/workers/scripts/{urllib.parse.quote(name, safe="")}', 'DELETE')
+              deleted_workers.add(name)
+              print(f'Deleted Worker {name} to release its exclusive Durable Object namespace.')
           for kind, identifier in unique:
               if kind == 'durable_object_namespace':
                   request(f'/workers/durable_objects/namespaces/{urllib.parse.quote(identifier, safe="")}', 'DELETE')
                   print(f'Deleted exclusive Durable Object namespace {identifier}.')
           for name in workers_to_delete:
+              if name in deleted_workers: continue
               request(f'/workers/scripts/{urllib.parse.quote(name, safe="")}', 'DELETE')
               print(f'Deleted Worker {name}.')
           for kind, identifier in unique:
