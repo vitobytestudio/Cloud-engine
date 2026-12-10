@@ -126,13 +126,23 @@ jobs:
               'kv_namespace': {str(item.get('id')) for item in list_all('/storage/kv/namespaces')},
               'durable_object_namespace': {str(item.get('id')) for item in list_all('/workers/durable_objects/namespaces')},
           }
+          unresolved_d1 = []
+          verified_unique = []
           for kind, identifier in unique:
-              if identifier not in resource_lists.get(kind, set()):
+              if identifier in resource_lists.get(kind, set()):
+                  verified_unique.append((kind, identifier))
+              elif kind == 'd1':
+                  # Do not guess at similarly named databases: the binding ID is not present in this account's D1 inventory.
+                  unresolved_d1.append(identifier)
+              else:
                   message = f'Aborted before deletion: exclusive {kind} resource {identifier} was not found in the account inventory.'
                   print(f'::error title=Cleanup stopped::{message}')
                   raise SystemExit(message)
+          unique = verified_unique
           print('Preflight passed: 21 requested Workers and all bound persistent data-resource inventories were readable.')
-          print('Exclusive resource IDs to delete: ' + (', '.join(f'{kind}:{identifier}' for kind, identifier in unique) or 'none'))
+          print('Exclusive verified resource IDs to delete: ' + (', '.join(f'{kind}:{identifier}' for kind, identifier in unique) or 'none'))
+          if unresolved_d1:
+              print('::warning title=Unmatched D1 bindings::These Worker binding IDs were absent from the account D1 inventory and will not be deleted: ' + ', '.join(unresolved_d1))
           print('Shared resources preserved: ' + (', '.join(f'{kind}:{identifier} (also used by {", ".join(users)})' for kind, identifier, users in shared) or 'none'))
           # Remove exclusive Durable Object namespace data first so its Worker can be deleted cleanly.
           for kind, identifier in unique:
@@ -149,10 +159,12 @@ jobs:
               elif kind == 'kv_namespace':
                   request(f'/storage/kv/namespaces/{urllib.parse.quote(identifier, safe="")}', 'DELETE')
                   print(f'Deleted exclusive KV namespace {identifier}.')
-          result = 'Deletion completed for all 21 selected Workers. Exclusive D1/KV/Durable Object resources were removed; resources referenced by any Worker outside the selected set were preserved.'
+          result = 'Deletion completed for all 21 selected Workers. Verified exclusive KV/Durable Object resources and any matched D1 resources were removed; resources referenced by Workers outside the selected set were preserved.'
+          if unresolved_d1:
+              result += ' D1 binding IDs absent from the account inventory were left untouched.'
           print('::notice title=Worker cleanup complete::' + result)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
-              output.write('## Worker cleanup\n\n' + result + '\n\nShared resources preserved: ' + (', '.join(f'{kind} {identifier} (used by {", ".join(users)})' for kind, identifier, users in shared) or 'none') + '\n')
+              output.write('## Worker cleanup\n\n' + result + '\n\nUnmatched D1 binding IDs not deleted: ' + (', '.join(unresolved_d1) or 'none') + '\n\nShared resources preserved: ' + (', '.join(f'{kind} {identifier} (used by {", ".join(users)})' for kind, identifier, users in shared) or 'none') + '\n')
           PY
 
   audit-selected-workers:
