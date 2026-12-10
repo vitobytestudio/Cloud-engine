@@ -23,6 +23,11 @@ on:
         required: false
         type: boolean
         default: false
+      inventory_workers:
+        description: List this account's Worker URLs without deploying or changing resources
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,7 +37,79 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  inventory-workers:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.inventory_workers == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - name: List Worker and custom-domain URLs (read only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.parse, urllib.request
+          token = os.environ.get('CLOUDFLARE_API_TOKEN', '')
+          account = os.environ['CLOUDFLARE_ACCOUNT_ID']
+          if not token: raise SystemExit('Cloudflare API token secret is not configured.')
+          base = f'https://api.cloudflare.com/client/v4/accounts/{account}'
+          def get(path):
+              request = urllib.request.Request(base + path, headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'})
+              try:
+                  with urllib.request.urlopen(request, timeout=20) as response: payload = json.load(response)
+              except urllib.error.HTTPError as error:
+                  raise SystemExit(f'Cloudflare read-only API request failed (HTTP {error.code}).')
+              if not payload.get('success'): raise SystemExit('Cloudflare read-only API request returned an error.')
+              return payload
+          def list_all(path):
+              rows, page = [], 1
+              while True:
+                  payload = get(f'{path}?page={page}&per_page=100')
+                  current = payload.get('result') or []
+                  rows.extend(current)
+                  info = payload.get('result_info') or {}
+                  if (info.get('total_pages') is not None and page >= int(info['total_pages'])) or len(current) < 100: break
+                  page += 1
+              return rows
+          account_subdomain = get('/workers/subdomain').get('result', {}).get('subdomain', '')
+          workers = list_all('/workers/scripts')
+          try: domains = list_all('/workers/domains'); domains_error = False
+          except SystemExit: domains = []; domains_error = True
+          lines = ['## Cloudflare Worker URLs', '', f'Workers found: {len(workers)}', '']
+          print(f'Workers found: {len(workers)}')
+          for worker in workers:
+              name = worker.get('id') or ''
+              if not name: continue
+              try:
+                  state = get(f'/workers/scripts/{urllib.parse.quote(name, safe="")}/subdomain').get('result', {})
+                  enabled, readable = bool(state.get('enabled')), True
+              except SystemExit: enabled, readable = False, False
+              if enabled and account_subdomain:
+                  url = f'https://{name}.{account_subdomain}.workers.dev'
+                  print(f'{name}\t{url}')
+                  lines.append(f'- **{name}** — {url}')
+              else:
+                  status = 'disabled or unavailable' if readable else 'status could not be read'
+                  print(f'{name}\tworkers.dev {status}')
+                  lines.append(f'- **{name}** — workers.dev {status}')
+          if domains_error:
+              lines.extend(['', 'Custom Worker domains could not be read with the configured API permissions.'])
+          else:
+              lines.extend(['', f'Custom Worker domains found: {len(domains)}', ''])
+              for domain in domains:
+                  hostname, service = domain.get('hostname') or '', domain.get('service') or ''
+                  environment = domain.get('environment') or 'production'
+                  if hostname:
+                      print(f'{service}\t{environment}\thttps://{hostname}')
+                      lines.append(f'- **{service}** ({environment}) — https://{hostname}')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
+              output.write('\n'.join(lines) + '\n')
+          PY
+
   deploy-preview:
+    if: ${{ inputs.inventory_workers != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
