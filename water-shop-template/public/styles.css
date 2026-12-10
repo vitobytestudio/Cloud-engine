@@ -112,6 +112,12 @@ h1{font-size:25px;font-weight:700;letter-spacing:0;color:#18342e}
 :root[data-theme="green"] .nav-link.active,
 :root[data-theme="green"] .help-icon,
 :root[data-theme="green"] .help-card button { color: #166b59; }
+:root[data-theme="green"] .primary-btn {
+  background: #166b59;
+  color: #fff;
+  box-shadow: 0 5px 12px #166b5928;
+}
+:root[data-theme="green"] .primary-btn:hover { background: #105a49; }
 :root[data-theme="green"] .login-card input:focus {
   border-color: #166b59;
   box-shadow: 0 0 0 3px #e7f3ee;

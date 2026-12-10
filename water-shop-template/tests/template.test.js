@@ -36,6 +36,7 @@ assert.doesNotMatch(styles, /:has\(/, 'modal and responsive styling does not dep
 assert.match(styles, /:root\[data-theme="orange"\] \.login-card input:focus[\s\S]*border-color: #f26207/, 'orange identity uses only its orange focus accent');
 assert.match(styles, /:root\[data-theme="orange"\] \.locked \.content[\s\S]*#fff1e8/, 'orange login backdrop uses a warm tint instead of green');
 assert.match(styles, /:root\[data-theme="green"\][\s\S]*--gold: #166b59/, 'green identity replaces gold accents with green');
+assert.match(styles, /:root\[data-theme="green"\] \.primary-btn \{[\s\S]*background: #166b59/, 'green identity does not inherit the orange primary button');
 assert.match(styles, /:root\[data-theme="green"\] \.sale-warning,[\s\S]*background: #f1f8f4/, 'green identity uses green-tinted warning surfaces instead of orange');
 assert.match(styles, /\.theme-swatch \{ display: none; \}/, 'settings selector does not display the alternate identity color swatch');
 assert.match(serviceWorker, /Promise\.all\(APP_FILES\.map\(path => cache\.add\(path\)\.catch\(\(\) => null\)\)\)/, 'a slow or failed optional shell fetch cannot block service worker installation');
