@@ -225,7 +225,9 @@ jobs:
           workers = list_all('/workers/scripts')
           by_name = {worker.get('id'): worker for worker in workers}
           missing = sorted(targets - set(by_name))
-          if missing: raise SystemExit('Read-only audit aborted: some requested Workers were not found: ' + ', '.join(missing))
+          present_targets = targets.intersection(by_name)
+          if missing:
+              print('::notice title=Selected Worker verification::Workers absent from the account: ' + ', '.join(missing))
           bindings_by_worker = {}
           for name in sorted(by_name):
               payload = get(f'/workers/scripts/{urllib.parse.quote(name, safe="")}/settings')
@@ -250,7 +252,7 @@ jobs:
               if identifier is None: return None
               return kind, str(identifier)
           rows = []
-          for worker in sorted(targets):
+          for worker in sorted(present_targets):
               for binding in bindings_by_worker[worker]:
                   key = resource_key(binding)
                   if not key: continue
@@ -262,7 +264,17 @@ jobs:
               'kv_namespace': {str(item.get('id')) for item in list_all('/storage/kv/namespaces')},
               'durable_object_namespace': {str(item.get('id')) for item in list_all('/workers/durable_objects/namespaces')},
           }
-          report = ['Selected Workers: ' + str(len(targets)), 'Only persistent-data/service bindings are shown. “Other Workers” lists references outside the selected set.']
+          report = [f'Requested Workers: {len(targets)}; still present: {len(present_targets)}; absent: {len(missing)}', 'Only persistent-data/service bindings are shown. “Other Workers” lists references outside the selected set.']
+          report.extend('Absent Worker: ' + name for name in missing)
+          known_resources = {
+              'd1': ('34f2302a-ad65-43cd-969b-61f1a1d709a2', '7afe460e-f38a-4d15-8360-cc94ba94c6a2', 'a7ce9cd8-aca7-4f99-8e30-4e32ab0147c4', 'bb95443c-a81e-4ca7-9868-d7d2dcb328ac', '222e5309-c8d6-440a-9d7a-8f3dfdb482c9', 'bf5b08ff-71db-4f86-844b-17c08be1d86b'),
+              'kv_namespace': ('a60b7f8bd2314e5e9c7d8ae9a5991f0d', 'fe78a670048644dca749b32f882bbace'),
+              'durable_object_namespace': ('9b3fcf54cce1454d96e96a24358933df',),
+          }
+          for kind, identifiers in known_resources.items():
+              for identifier in identifiers:
+                  state = 'present' if identifier in resource_lists[kind] else 'missing'
+                  report.append(f'KNOWN RESOURCE CHECK | {kind} | id={identifier} | {state}')
           for kind, values in resource_lists.items():
               report.append(f"{kind} inventory count={len(values)}; sample IDs={', '.join(sorted(values)[:8]) or 'none'}")
           if rows:
