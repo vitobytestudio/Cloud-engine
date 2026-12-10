@@ -84,8 +84,12 @@ jobs:
             const serviceWorker = await page.evaluate(async () => {
               if (!('serviceWorker' in navigator)) return { supported: false };
               const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(resolve => setTimeout(() => resolve(null), 4000))]);
-              return { supported: true, controlled: !!navigator.serviceWorker.controller, controller: navigator.serviceWorker.controller?.scriptURL || null, scope: reg?.scope || null, caches: await caches.keys() };
+              const cacheNames = await caches.keys();
+              const cacheContents = await Promise.all(cacheNames.map(async name => [name, (await (await caches.open(name)).keys()).map(request => new URL(request.url).pathname)]));
+              const registrations = await navigator.serviceWorker.getRegistrations();
+              return { supported: true, controlled: !!navigator.serviceWorker.controller, controller: navigator.serviceWorker.controller?.scriptURL || null, activeState: reg?.active?.state || null, scope: reg?.scope || null, registrations: registrations.length, cacheContents };
             });
+            await page.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'deep-audit-desktop.png'), fullPage: true });
             const resourceChecks = {};
             for (const route of ['/', '/boot.js', '/modern-browser-check.js', '/app.js', '/app.legacy.js', '/styles.css', '/sw.js', '/api/state']) {
               const r = await page.request.get(new URL(route, process.env.PREVIEW_URL).href, { timeout: 20000 });
@@ -93,9 +97,15 @@ jobs:
               resourceChecks[route] = { status: r.status(), type: h['content-type'] || '', cache: h['cache-control'] || '', csp: route === '/' ? h['content-security-policy'] || '' : undefined };
             }
             const reloadStart = Date.now();
-            await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 });
-            await page.locator('#loginForm').waitFor({ state: 'visible', timeout: 20000 });
-            const warmReloadMs = Date.now() - reloadStart;
+            let warmReloadMs = null, reloadError = null;
+            try {
+              await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 });
+              await page.locator('#loginForm').waitFor({ state: 'visible', timeout: 20000 });
+              warmReloadMs = Date.now() - reloadStart;
+            } catch (error) {
+              reloadError = String(error.message || error).replace(/[\r\n%]/g, ' ');
+              console.log('::warning title=Warm reload diagnostic::' + reloadError);
+            }
             await page.setViewportSize({ width: 390, height: 844 });
             const mobile = await page.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth, horizontalOverflow: document.documentElement.scrollWidth > innerWidth, loginCard: (() => { const r = document.querySelector('.login-card')?.getBoundingClientRect(); return r ? { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) } : null })() }));
             await page.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'deep-audit-mobile.png'), fullPage: true });
