@@ -37,7 +37,8 @@ concurrency:
 
 jobs:
   browser-deep-audit:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_browser_deep_audit == true }}
+    needs: [deploy-preview]
+    if: ${{ always() && (github.event_name == 'push' || inputs.run_browser_deep_audit == true) && (needs.deploy-preview.result == 'success' || needs.deploy-preview.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -66,7 +67,14 @@ jobs:
             const pageErrors = [], consoleErrors = [], failedRequests = [], assetResponses = {};
             page.on('pageerror', e => pageErrors.push(e.message));
             page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
-            page.on('requestfailed', r => failedRequests.push(`${new URL(r.url()).pathname}: ${r.failure()?.errorText || 'failed'}`));
+            page.on('requestfailed', r => {
+              const pathname = new URL(r.url()).pathname;
+              const error = r.failure()?.errorText || 'failed';
+              // The anonymous state probe is routinely cancelled by a document reload;
+              // this is expected and must not be reported as a broken asset/navigation.
+              if (pathname === '/api/state' && error === 'net::ERR_ABORTED') return;
+              failedRequests.push(`${pathname}: ${error}`);
+            });
             page.on('response', r => { const u = new URL(r.url()); if (u.hostname === new URL(process.env.PREVIEW_URL).hostname) assetResponses[u.pathname] = r.status(); });
             const started = Date.now();
             const landing = await page.goto(process.env.PREVIEW_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -132,10 +140,11 @@ jobs:
             const slowNetworkMs = Date.now() - slowStart;
             await slowPage.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'deep-audit-slow-network.png'), fullPage: true });
             const cspErrors = consoleErrors.filter(e => /content security policy|refused to load/i.test(e));
-            const report = { chromiumVersion: browser.version(), status: landing?.status(), initialMs, warmReloadMs, reloadError, noSwReloadMs, noSwReloadError, slowNetworkMs, slowStatus: slowResponse?.status(), desktop, mobile, serviceWorker, resourceChecks, observedAssetResponses: assetResponses, secretToggleWorks: revealed && maskedAgain, cspErrors, pageErrors, failedRequests, nonAuthConsoleErrors: consoleErrors.filter(e => !/401/.test(e)) };
+            const failedResources = Object.entries(resourceChecks).filter(([route, result]) => route !== '/api/state' && result.status !== 200);
+            const report = { chromiumVersion: browser.version(), status: landing?.status(), initialMs, warmReloadMs, reloadError, noSwReloadMs, noSwReloadError, slowNetworkMs, slowStatus: slowResponse?.status(), desktop, mobile, serviceWorker, resourceChecks, failedResources, observedAssetResponses: assetResponses, secretToggleWorks: revealed && maskedAgain, cspErrors, pageErrors, failedRequests, nonAuthConsoleErrors: consoleErrors.filter(e => !/401/.test(e)) };
             console.log('::notice title=Deep real-browser diagnostics::' + JSON.stringify(report));
             await browser.close();
-            if (landing?.status() !== 200 || slowResponse?.status() !== 200 || !desktop.appStarted || desktop.booting || !desktop.loginVisible || !revealed || !maskedAgain || mobile.horizontalOverflow || cspErrors.length || pageErrors.length || failedRequests.length) process.exit(1);
+            if (landing?.status() !== 200 || slowResponse?.status() !== 200 || !desktop.appStarted || desktop.booting || !desktop.loginVisible || !revealed || !maskedAgain || warmReloadMs === null || noSwReloadMs === null || noSwReloadError || !serviceWorker.controlled || !mobile.loginCard || mobile.horizontalOverflow || failedResources.length || cspErrors.length || pageErrors.length || failedRequests.length) process.exit(1);
           })().catch(error => { const message = String(error.message || error).replace(/[\r\n%]/g, ' '); console.log('::error title=Deep browser audit failed::' + message); console.error(error.stack || error); process.exit(1); });
           NODE
       - uses: actions/upload-artifact@v4

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'customer-shop-template-shell-v7';
+const CACHE_NAME = 'customer-shop-template-shell-v8';
 const APP_FILES = ['/index.html', '/boot.js', '/modern-browser-check.js', '/app.js', '/app.legacy.js', '/styles.css'];
 
 self.addEventListener('install', event => {
@@ -21,62 +21,39 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
-  const isAppFile = url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/boot.js' || url.pathname === '/modern-browser-check.js' || url.pathname === '/app.js' || url.pathname === '/app.legacy.js' || url.pathname === '/styles.css' || url.pathname.startsWith('/fonts/');
-  if (request.method !== 'GET' || url.origin !== self.location.origin || !isAppFile) return;
+  const isAppFile = url.pathname === '/index.html' || url.pathname === '/boot.js' || url.pathname === '/modern-browser-check.js' || url.pathname === '/app.js' || url.pathname === '/app.legacy.js' || url.pathname === '/styles.css' || url.pathname.startsWith('/fonts/');
+  // Let the browser own document navigations. Serving navigations from Cache Storage
+  // triggers ERR_FAILED on the deployed Workers preview during warm reloads, while
+  // static app resources remain cache-first for fast, low-bandwidth startup.
+  if (request.mode === 'navigate' || request.method !== 'GET' || url.origin !== self.location.origin || !isAppFile) return;
 
-  const cacheKey = url.pathname === '/' ? new URL('/index.html', self.location.origin).href : request;
   const cachePromise = caches.open(CACHE_NAME).catch(() => null);
-  const offlinePage = () => new Response('<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>المتجر دون اتصال</title><p>تعذّر الاتصال. أعد المحاولة عند عودة الإنترنت.</p></html>', {
-    status: 503,
-    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
-  });
-
-  const refresh = async () => {
+  const refreshPromise = (async () => {
     try {
       const response = await fetch(request);
       if (response.ok && response.type !== 'opaque') {
         const cache = await cachePromise;
         if (cache) {
-          try { await cache.put(cacheKey, response.clone()); } catch { /* Keep the network response usable if storage is unavailable. */ }
+          try { await cache.put(request, response.clone()); } catch { /* Keep the network response usable if storage is unavailable. */ }
         }
       }
       return response;
     } catch {
       return null;
     }
-  };
+  })();
 
+  // Extend the fetch event lifetime synchronously before awaiting cache operations.
+  event.waitUntil(refreshPromise.then(() => {}, () => {}));
   event.respondWith((async () => {
     try {
       const cache = await cachePromise;
-      const cached = cache ? await cache.match(cacheKey).catch(() => null) : null;
+      const cached = cache ? await cache.match(request).catch(() => null) : null;
+      if (cached) return cached;
 
-      // A cached document is returned without a competing navigation fetch. This keeps
-      // reloads independent of network races; the next uncached request can refresh it.
-      if (cached) {
-        if (request.mode !== 'navigate') {
-          event.waitUntil(refresh().then(() => {}, () => {}));
-        }
-        return cached;
-      }
-
-      const response = await refresh();
-      if (response) return response;
-
-      if (request.mode === 'navigate') {
-        const fallback = cache ? await cache.match(new URL('/index.html', self.location.origin).href).catch(() => null) : null;
-        return fallback || offlinePage();
-      }
-      return new Response('', { status: 503, headers: { 'cache-control': 'no-store' } });
+      const response = await refreshPromise;
+      return response || new Response('', { status: 503, headers: { 'cache-control': 'no-store' } });
     } catch {
-      if (request.mode === 'navigate') {
-        try {
-          const cache = await cachePromise;
-          const fallback = cache ? await cache.match(new URL('/index.html', self.location.origin).href) : null;
-          if (fallback) return fallback;
-        } catch { /* Return the explicit offline document below. */ }
-        return offlinePage();
-      }
       return new Response('', { status: 503, headers: { 'cache-control': 'no-store' } });
     }
   })());
