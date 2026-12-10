@@ -34,7 +34,7 @@ assert.match(modernBrowserCheck, /\?\.[\s\S]*\?\?/, 'the module probe detects op
 assert.match(html, /id="bootFallback"/, 'users see a useful startup message instead of an empty page while scripts load');
 assert.doesNotMatch(styles, /:has\(/, 'modal and responsive styling does not depend on CSS :has support');
 assert.match(styles, /:root\[data-theme="orange"\] \.login-card input:focus[\s\S]*border-color: #f26207/, 'orange identity uses only its orange focus accent');
-assert.match(styles, /:root\[data-theme="orange"\] \.locked \.content[\s\S]*#fff1e8/, 'orange login backdrop uses a warm tint instead of green');
+assert.match(styles, /:root\[data-theme="orange"\] \.locked \.content[\s\S]*#fff1e8 0, transparent 50%\), #fff/, 'orange login backdrop explicitly replaces the green tint with warm white');
 assert.match(styles, /:root\[data-theme="green"\][\s\S]*--gold: #166b59/, 'green identity replaces gold accents with green');
 assert.match(styles, /:root\[data-theme="green"\] \.primary-btn \{[\s\S]*background: #166b59/, 'green identity does not inherit the orange primary button');
 assert.match(styles, /:root\[data-theme="green"\] \.sale-warning,[\s\S]*background: #f1f8f4/, 'green identity uses green-tinted warning surfaces instead of orange');
@@ -45,7 +45,7 @@ assert.match(serviceWorker, /event\.waitUntil\(refreshPromise\.then\(/, 'backgro
 assert.match(serviceWorker, /if \(cached\) return cached/, 'cached application assets render immediately while refreshing in the background');
 assert.match(serviceWorker, /status: 503/, 'failed uncached static assets return a controlled fallback response');
 assert.doesNotMatch(serviceWorker, /Response\.error\(\)/, 'service-worker failures never turn requests into ERR_FAILED');
-assert.match(serviceWorker, /customer-shop-template-shell-v8/, 'the navigation-bypass strategy installs a clean shell cache version');
+assert.match(serviceWorker, /customer-shop-template-shell-v9/, 'the isolated color assets receive a fresh service-worker cache version');
 assert.doesNotMatch(serviceWorker, /APP_FILES = \[[^\]]*fonts\//, 'font downloads are deferred instead of blocking the offline shell cache');
 assert.match(serviceWorker, /APP_FILES = \['\/index\.html', '\/boot\.js', '\/modern-browser-check\.js', '\/app\.js', '\/app\.legacy\.js', '\/styles\.css'\]/, 'the CSP-safe bootstrap and compatibility bundles are cached for offline and low-bandwidth use');
 assert.match(app, /if\(!appReady&&localStorage\.getItem\(OFFLINE_KEY\)==='1'\)await renderCachedApp\(\)/, 'previously authorized users see local data before a slow API request finishes');

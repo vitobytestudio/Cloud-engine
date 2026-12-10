@@ -93,7 +93,7 @@ h1{font-size:25px;font-weight:700;letter-spacing:0;color:#18342e}
 :root[data-theme="orange"] .secure-dot,
 :root[data-theme="orange"] .live-dot { background: #ff9b35; }
 :root[data-theme="orange"] .locked .content {
-  background: radial-gradient(ellipse at 50% 20%, #fff1e8 0, transparent 50%), var(--paper);
+  background: radial-gradient(ellipse at 50% 20%, #fff1e8 0, transparent 50%), #fff;
 }
 :root[data-theme="orange"] .login-card input:focus {
   border-color: #f26207;

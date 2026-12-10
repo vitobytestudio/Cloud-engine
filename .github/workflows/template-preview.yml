@@ -93,6 +93,7 @@ jobs:
               const root = document.documentElement;
               const primary = document.querySelector('#loginSubmit');
               const pin = document.querySelector('#pinInput');
+              const loginBackdrop = document.querySelector('.locked .content');
               const sample = async theme => {
                 root.dataset.theme = theme;
                 pin.focus();
@@ -100,7 +101,8 @@ jobs:
                 await new Promise(resolve => setTimeout(resolve, 250));
                 return {
                   primary: getComputedStyle(primary).backgroundColor,
-                  focusBorder: getComputedStyle(pin).borderColor
+                  focusBorder: getComputedStyle(pin).borderColor,
+                  loginBackdrop: getComputedStyle(loginBackdrop).backgroundImage
                 };
               };
               const palette = { orange: await sample('orange'), green: await sample('green') };
@@ -110,8 +112,12 @@ jobs:
             });
             const themePaletteValid = themePaletteAudit.orange.primary === 'rgb(242, 98, 7)' &&
               themePaletteAudit.orange.focusBorder === 'rgb(242, 98, 7)' &&
+              themePaletteAudit.orange.loginBackdrop.includes('255, 241, 232') &&
+              !themePaletteAudit.orange.loginBackdrop.includes('233, 244, 237') &&
               themePaletteAudit.green.primary === 'rgb(22, 107, 89)' &&
-              themePaletteAudit.green.focusBorder === 'rgb(22, 107, 89)';
+              themePaletteAudit.green.focusBorder === 'rgb(22, 107, 89)' &&
+              themePaletteAudit.green.loginBackdrop.includes('233, 244, 237') &&
+              !themePaletteAudit.green.loginBackdrop.includes('255, 241, 232');
             const serviceWorker = await page.evaluate(async () => {
               if (!('serviceWorker' in navigator)) return { supported: false };
               const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(resolve => setTimeout(() => resolve(null), 4000))]);

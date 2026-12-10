@@ -1,4 +1,4 @@
-const CACHE_NAME = 'customer-shop-template-shell-v8';
+const CACHE_NAME = 'customer-shop-template-shell-v9';
 const APP_FILES = ['/index.html', '/boot.js', '/modern-browser-check.js', '/app.js', '/app.legacy.js', '/styles.css'];
 
 self.addEventListener('install', event => {
