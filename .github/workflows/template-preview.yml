@@ -89,19 +89,21 @@ jobs:
             const input = page.locator('#pinInput'), toggle = page.locator('[data-secret-toggle="pinInput"]');
             await toggle.click(); const revealed = await input.getAttribute('type') === 'text';
             await toggle.click(); const maskedAgain = await input.getAttribute('type') === 'password';
-            const themePaletteAudit = await page.evaluate(() => {
+            const themePaletteAudit = await page.evaluate(async () => {
               const root = document.documentElement;
               const primary = document.querySelector('#loginSubmit');
               const pin = document.querySelector('#pinInput');
-              const sample = theme => {
+              const sample = async theme => {
                 root.dataset.theme = theme;
                 pin.focus();
+                // Allow the primary button's intentional 200ms color transition to settle.
+                await new Promise(resolve => setTimeout(resolve, 250));
                 return {
                   primary: getComputedStyle(primary).backgroundColor,
                   focusBorder: getComputedStyle(pin).borderColor
                 };
               };
-              const palette = { orange: sample('orange'), green: sample('green') };
+              const palette = { orange: await sample('orange'), green: await sample('green') };
               root.dataset.theme = 'orange';
               pin.blur();
               return palette;
