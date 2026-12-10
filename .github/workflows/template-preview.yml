@@ -93,9 +93,20 @@ jobs:
               if not isinstance(settings.get('bindings'), list):
                   raise SystemExit(f'Read-only audit aborted: bindings could not be verified for Worker {name}.')
               bindings_by_worker[name] = settings['bindings']
+          identity_fields = {
+              'd1': ('id', 'database_id'),
+              'kv_namespace': ('namespace_id',),
+              'r2_bucket': ('bucket_name',),
+              'durable_object_namespace': ('namespace_id',),
+              'queue': ('queue_name',),
+              'vectorize': ('index_name',),
+              'hyperdrive': ('id',),
+              'workflow': ('workflow_name',),
+          }
           def resource_key(binding):
-              kind = binding.get('type') or 'unknown'
-              identifier = next((binding.get(key) for key in ('namespace_id', 'id', 'database_id', 'bucket_name', 'queue_name', 'name', 'class_name') if binding.get(key)), None)
+              kind = binding.get('type') or ''
+              fields = identity_fields.get(kind, ())
+              identifier = next((binding.get(key) for key in fields if binding.get(key)), None)
               if identifier is None: return None
               return kind, str(identifier)
           rows = []
@@ -104,14 +115,14 @@ jobs:
                   key = resource_key(binding)
                   if not key: continue
                   others = sorted(name for name, bindings in bindings_by_worker.items() if name not in targets and any(resource_key(item) == key for item in bindings))
-                  label = binding.get('name') or binding.get('bucket_name') or binding.get('queue_name') or binding.get('class_name') or key[1]
+                  label = binding.get('name') or binding.get('bucket_name') or binding.get('queue_name') or binding.get('index_name') or binding.get('workflow_name') or key[1]
                   rows.append({'worker': worker, 'type': key[0], 'resource': str(label), 'id': key[1], 'shared_with': others})
-          report = ['Selected Workers: ' + str(len(targets)), 'Bindings are listed below; “exclusive” means no other Worker script in this account references the same binding identifier.']
+          report = ['Selected Workers: ' + str(len(targets)), 'Only persistent-data/service bindings are shown. “Other Workers” lists references outside the selected set.']
           if rows:
               for row in rows:
                   shared = ', '.join(row['shared_with']) if row['shared_with'] else 'none found'
                   report.append(f"{row['worker']} | {row['type']} | {row['resource']} | id={row['id']} | other Workers: {shared}")
-          else: report.append('No data-resource bindings were returned for the selected Workers.')
+          else: report.append('No persistent-data bindings were returned for the selected Workers.')
           report.append('This is a read-only inventory. No Workers, databases, buckets, namespaces, or data were deleted.')
           text = '\n'.join(report)
           print(text)
@@ -208,7 +219,7 @@ jobs:
           PY
 
   deploy-preview:
-    if: ${{ inputs.inventory_workers != true }}
+    if: ${{ inputs.inventory_workers != true && inputs.audit_selected_workers != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
