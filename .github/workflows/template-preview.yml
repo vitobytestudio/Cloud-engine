@@ -74,7 +74,11 @@ jobs:
                   current = payload.get('result') or []
                   rows.extend(current)
                   info = payload.get('result_info') or {}
-                  if (info.get('total_pages') is not None and page >= int(info['total_pages'])) or len(current) < 100: break
+                  total_pages = info.get('total_pages')
+                  if total_pages is not None:
+                      if page >= int(total_pages): break
+                  elif len(current) < 100:
+                      break
                   page += 1
               return rows
           account_subdomain = get('/workers/subdomain').get('result', {}).get('subdomain', '')
@@ -83,6 +87,7 @@ jobs:
           except SystemExit: domains = []; domains_error = True
           lines = ['## Cloudflare Worker URLs', '', f'Workers found: {len(workers)}', '']
           print(f'Workers found: {len(workers)}')
+          annotate('Worker count', str(len(workers)))
           for worker in workers:
               name = worker.get('id') or ''
               if not name: continue
