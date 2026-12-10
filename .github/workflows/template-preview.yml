@@ -67,7 +67,7 @@ jobs:
             page.on('pageerror', error => pageErrors.push(error.message));
             page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
             page.on('requestfailed', request => failedRequests.push(`${request.url()} — ${request.failure()?.errorText || 'failed'}`));
-            const response = await page.goto(process.env.PREVIEW_URL, { waitUntil: 'networkidle', timeout: 60000 });
+            const response = await page.goto(process.env.PREVIEW_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
             await page.locator('#loginForm').waitFor({ state: 'visible', timeout: 20000 });
             const desktop = await page.evaluate(() => ({
               title: document.title, lang: document.documentElement.lang, dir: document.documentElement.dir,
@@ -95,7 +95,7 @@ jobs:
             console.log('::notice title=Real Chromium browser audit::' + JSON.stringify(report));
             await browser.close();
             if (response?.status() !== 200 || !desktop.heading || !revealed || !hiddenAgain || pageErrors.length) process.exit(1);
-          })().catch(error => { console.error(error.stack || error); process.exit(1); });
+          })().catch(error => { const message = String(error.message || error).replace(/[\r\n%]/g, ' '); console.log('::error title=Real Chromium browser audit failed::' + message); console.error(error.stack || error); process.exit(1); });
           NODE
       - uses: actions/upload-artifact@v4
         if: always()
