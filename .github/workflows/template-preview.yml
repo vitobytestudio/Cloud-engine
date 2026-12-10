@@ -147,6 +147,20 @@ jobs:
           preview_url="$(printf '%s\n' "$deploy_log" | grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' | tail -n 1 || true)"
           [[ -n "$preview_url" ]] || { echo '::error::Deployment succeeded but workers.dev URL was not found in Wrangler output'; exit 1; }
           echo "url=$preview_url" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Preview URL::$preview_url"
+      - name: Verify the public demo preview responds
+        if: success()
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for path in / /app.js /styles.css; do
+            status="$(curl --retry 6 --retry-connrefused --retry-delay 5 --retry-all-errors --max-time 20 -sS -o "$RUNNER_TEMP/preview-response" -w '%{http_code}' "$PREVIEW_URL$path")"
+            [[ "$status" == "200" ]] || { echo "::error::Preview health check failed for $path (HTTP $status)."; exit 1; }
+          done
+          echo 'Public demo URL and its core interface assets return HTTP 200.' >> "$GITHUB_STEP_SUMMARY"
+          echo '::notice::Public preview endpoint, JavaScript, and stylesheet returned HTTP 200.'
       - name: Inspect isolated preview PIN metadata only
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect_preview_pin == true }}
         shell: bash
