@@ -33,12 +33,13 @@ assert.match(modernBrowserCheck, /\?\.[\s\S]*\?\?/, 'the module probe detects op
 assert.match(html, /id="bootFallback"/, 'users see a useful startup message instead of an empty page while scripts load');
 assert.doesNotMatch(styles, /:has\(/, 'modal and responsive styling does not depend on CSS :has support');
 assert.match(serviceWorker, /Promise\.all\(APP_FILES\.map\(path => cache\.add\(path\)\.catch\(\(\) => null\)\)\)/, 'a slow or failed optional shell fetch cannot block service worker installation');
-assert.match(serviceWorker, /event\.waitUntil\(refreshPromise\.then\(/, 'service worker lifetime is extended synchronously for Chrome compatibility');
-assert.match(serviceWorker, /event\.respondWith\(\(async \(\) => \{[\s\S]*if \(cached\) return cached/, 'cached application files render immediately while they refresh');
+assert.match(serviceWorker, /event\.waitUntil\(refresh\(\)\.then\(/, 'background refresh is kept alive synchronously for Chrome compatibility');
+assert.match(serviceWorker, /if \(cached\) \{[\s\S]*request\.mode !== 'navigate'[\s\S]*return cached/, 'cached navigations return directly without a competing network fetch');
+assert.match(serviceWorker, /catch \{\n      if \(request\.mode === 'navigate'\)/, 'unexpected service-worker errors degrade to a visible navigation fallback');
 assert.match(serviceWorker, /new URL\('\/index\.html', self\.location\.origin\)/, 'root navigation uses an absolute, deterministic offline cache key');
 assert.match(serviceWorker, /status: 503/, 'failed uncached navigations return a visible HTTP fallback instead of a browser network error');
 assert.doesNotMatch(serviceWorker, /Response\.error\(\)/, 'service-worker failures never turn navigation into ERR_FAILED');
-assert.match(serviceWorker, /customer-shop-template-shell-v6/, 'the repaired fetch strategy installs a clean shell cache version');
+assert.match(serviceWorker, /customer-shop-template-shell-v7/, 'the repaired fetch strategy installs a clean shell cache version');
 assert.doesNotMatch(serviceWorker, /APP_FILES = \[[^\]]*fonts\//, 'font downloads are deferred instead of blocking the offline shell cache');
 assert.match(serviceWorker, /APP_FILES = \['\/index\.html', '\/boot\.js', '\/modern-browser-check\.js', '\/app\.js', '\/app\.legacy\.js', '\/styles\.css'\]/, 'the CSP-safe bootstrap and compatibility bundles are cached for offline and low-bandwidth use');
 assert.match(app, /if\(!appReady&&localStorage\.getItem\(OFFLINE_KEY\)==='1'\)await renderCachedApp\(\)/, 'previously authorized users see local data before a slow API request finishes');
