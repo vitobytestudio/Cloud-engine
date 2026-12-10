@@ -8,7 +8,7 @@
   <link rel="preload" href="/fonts/ibm-plex-arabic-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="locked booting">
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
       <div class="brand"><div class="brand-mark"><span>م</span><i></i></div><div><strong id="brandShopName">اسم المتجر</strong><small>نظام إدارة المتجر</small></div></div>
@@ -26,11 +26,31 @@
     </aside>
     <main class="main-area">
       <header class="topbar"><button class="mobile-menu icon-button" id="mobileMenu" aria-label="فتح القائمة" aria-expanded="false" aria-controls="sidebar">☰</button><div class="breadcrumb"><span>مساحة العمل</span><b>/</b><strong id="pageTitle">نظرة عامة</strong></div><div class="top-actions"><span class="today-label" id="todayLabel"></span><button type="button" class="sync-status checking" id="syncStatus" role="status" aria-live="polite" tabindex="0">جارٍ الاتصال</button><button class="icon-button bell" id="backupBtn" title="تنزيل نسخة احتياطية" aria-label="تنزيل نسخة احتياطية">⇩</button><button class="user-chip" id="profileButton"><span class="user-avatar" id="userAvatar">م</span><span><strong id="userName">مالك المحل</strong><small>المدير</small></span><span class="chevron">⌄</span></button></div></header>
-      <div class="content" id="content"></div>
+      <div class="content" id="content"><section class="boot-message" id="bootFallback" role="status" aria-live="polite"><div class="brand-mark">م</div><h1>جارٍ تشغيل المتجر</h1><p>قد يستغرق التحميل وقتاً أطول مع اتصال ضعيف.</p></section></div>
     </main>
   </div>
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
   <div class="modal-backdrop" id="modalBackdrop" hidden><section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></section></div>
-  <script src="app.js"></script>
+  <noscript><p dir="rtl">يلزم تفعيل JavaScript لتشغيل لوحة المتجر.</p></noscript>
+  <script>
+    (function () {
+      function showLoadError() {
+        var content = document.getElementById('content');
+        if (!content || document.body.getAttribute('data-app-started') === 'true') return;
+        document.body.classList.add('locked');
+        content.innerHTML = '<section class="login-card"><div class="brand-mark">م</div><h1>تعذّر تشغيل المتجر</h1><p>لم تكتمل ملفات الواجهة. تحقّق من الاتصال ثم أعد المحاولة.</p><button class="primary-btn" type="button" onclick="location.reload()">إعادة المحاولة</button></section>';
+      }
+      var script = document.createElement('script');
+      try {
+        if (new Function('return ({ value: 1 })?.value')() === 1) script.src = '/app.js';
+        else script.src = '/app.legacy.js';
+      } catch (_) {
+        script.src = '/app.legacy.js';
+      }
+      script.onerror = showLoadError;
+      document.head.appendChild(script);
+      window.setTimeout(showLoadError, 20000);
+    })();
+  </script>
 </body>
 </html>

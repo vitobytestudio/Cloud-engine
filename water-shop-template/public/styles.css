@@ -76,3 +76,5 @@ h1{font-size:25px;font-weight:700;letter-spacing:0;color:#18342e}
 :root[data-theme="orange"] .secret-toggle{border-color:#ead9ca;background:#fff8f2;color:#9d4e18}
 :root[data-theme="orange"] .secret-toggle:hover{background:#fff0e4;border-color:#e8a06a}
 :root[data-theme="orange"] .theme-option:hover{border-color:#e8a06a}
+
+.booting .sidebar,.booting .topbar{display:none}.booting .main-area{margin:0}.booting .content{min-height:100vh;display:grid;place-items:center;padding:22px}.boot-message{text-align:center;color:var(--muted);font-size:13px}.boot-message .brand-mark{margin:0 auto 14px}.boot-message h1{font-size:20px;color:var(--ink)}

@@ -5,6 +5,7 @@ import { IDBDatabase, indexedDB } from 'fake-indexeddb';
 
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+const legacyApp = await readFile(new URL('../public/app.legacy.js', import.meta.url), 'utf8');
 const api = await readFile(new URL('../src/index.js', import.meta.url), 'utf8');
 const styles = await readFile(new URL('../public/styles.css', import.meta.url), 'utf8');
 const serviceWorker = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
@@ -18,11 +19,15 @@ assert.match(app, /settings:\{theme:'orange',demoData:true\}/, 'fictional previe
 assert.match(app, /dateDefault=\$\('#purchaseDate'\)\?\.value\|\|todayISO\(\)/, 'new purchase invoices default to today instead of an invisible required date');
 assert.match(app, /const fetchWithTimeout=.*window\.AbortController/, 'API timeouts use a broadly supported AbortController fallback');
 assert.doesNotMatch(app, /AbortSignal\.timeout|\.flatMap\(|\.at\(|Object\.fromEntries/, 'app avoids newer convenience APIs that fail in older browser engines');
+assert.doesNotMatch(legacyApp, /\?\.|\?\?/, 'legacy bundle transpiles optional chaining and nullish coalescing for older Chrome');
+assert.match(html, /new Function\('return \(\{ value: 1 \}\)\?\.value'\)/, 'browser selects a compatible app bundle without parsing modern syntax first');
+assert.match(html, /id="bootFallback"/, 'users see a useful startup message instead of an empty page while scripts load');
 assert.doesNotMatch(styles, /:has\(/, 'modal and responsive styling does not depend on CSS :has support');
 assert.match(serviceWorker, /Promise\.all\(APP_FILES\.map\(path => cache\.add\(path\)\.catch\(\(\) => null\)\)\)/, 'a slow or failed optional shell fetch cannot block service worker installation');
 assert.match(serviceWorker, /event\.waitUntil\(refreshPromise\.then\(/, 'service worker lifetime is extended synchronously for Chrome compatibility');
 assert.match(serviceWorker, /event\.respondWith\(cachedPromise\.then\(cached => cached \|\| refreshPromise\)\)/, 'cached application files render immediately while they refresh');
 assert.doesNotMatch(serviceWorker, /APP_FILES = \[[^\]]*fonts\//, 'font downloads are deferred instead of blocking the offline shell cache');
+assert.match(serviceWorker, /APP_FILES = \['\/index\.html', '\/app\.js', '\/app\.legacy\.js', '\/styles\.css'\]/, 'the compatibility bundle is cached for offline and low-bandwidth use');
 assert.match(app, /if\(!appReady&&localStorage\.getItem\(OFFLINE_KEY\)==='1'\)await renderCachedApp\(\)/, 'previously authorized users see local data before a slow API request finishes');
 assert.match(api, /const PIN_ITERATIONS = 100_000/, 'PIN derivation stays within the Cloudflare Workers Web Crypto limit');
 assert.match(api, /iterations > PIN_ITERATIONS/, 'saved PIN hashes above the runtime-supported limit are rejected safely');
@@ -81,7 +86,7 @@ window.fetch = async (url, options = {}) => {
   }
   return { ok: true, status: 200, json: async () => ({ state: serverState, revision, shopId: 'test-shop-tenant' }) };
 };
-window.eval(app);
+window.eval(legacyApp);
 await new Promise(resolve => setTimeout(resolve, 50));
 
 const state = JSON.parse(await readCache('customer-shop-template-v1'));
