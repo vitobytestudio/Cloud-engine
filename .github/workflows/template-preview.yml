@@ -107,8 +107,10 @@ jobs:
                   lines.append(f'- **{name}** — workers.dev {status}')
           if domains_error:
               lines.extend(['', 'Custom Worker domains could not be read with the configured API permissions.'])
+              annotation_messages.append('Custom Worker domains: status could not be read')
           else:
               lines.extend(['', f'Custom Worker domains found: {len(domains)}', ''])
+              annotation_messages.append(f'Custom Worker domains found: {len(domains)}')
               for domain in domains:
                   hostname, service = domain.get('hostname') or '', domain.get('service') or ''
                   environment = domain.get('environment') or 'production'
