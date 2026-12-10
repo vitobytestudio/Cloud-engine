@@ -32,25 +32,6 @@
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
   <div class="modal-backdrop" id="modalBackdrop" hidden><section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></section></div>
   <noscript><p dir="rtl">يلزم تفعيل JavaScript لتشغيل لوحة المتجر.</p></noscript>
-  <script>
-    (function () {
-      function showLoadError() {
-        var content = document.getElementById('content');
-        if (!content || document.body.getAttribute('data-app-started') === 'true') return;
-        document.body.classList.add('locked');
-        content.innerHTML = '<section class="login-card"><div class="brand-mark">م</div><h1>تعذّر تشغيل المتجر</h1><p>لم تكتمل ملفات الواجهة. تحقّق من الاتصال ثم أعد المحاولة.</p><button class="primary-btn" type="button" onclick="location.reload()">إعادة المحاولة</button></section>';
-      }
-      var script = document.createElement('script');
-      try {
-        if (new Function('return ({ value: 1 })?.value')() === 1) script.src = '/app.js';
-        else script.src = '/app.legacy.js';
-      } catch (_) {
-        script.src = '/app.legacy.js';
-      }
-      script.onerror = showLoadError;
-      document.head.appendChild(script);
-      window.setTimeout(showLoadError, 20000);
-    })();
-  </script>
+  <script src="/boot.js"></script>
 </body>
 </html>

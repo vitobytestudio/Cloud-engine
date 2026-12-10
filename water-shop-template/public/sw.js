@@ -1,5 +1,5 @@
-const CACHE_NAME = 'customer-shop-template-shell-v4';
-const APP_FILES = ['/index.html', '/app.js', '/app.legacy.js', '/styles.css'];
+const CACHE_NAME = 'customer-shop-template-shell-v5';
+const APP_FILES = ['/index.html', '/boot.js', '/modern-browser-check.js', '/app.js', '/app.legacy.js', '/styles.css'];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
@@ -21,7 +21,7 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
-  const isAppFile = url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/app.js' || url.pathname === '/styles.css' || url.pathname.startsWith('/fonts/');
+  const isAppFile = url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/boot.js' || url.pathname === '/modern-browser-check.js' || url.pathname === '/app.js' || url.pathname === '/app.legacy.js' || url.pathname === '/styles.css' || url.pathname.startsWith('/fonts/');
   if (request.method !== 'GET' || url.origin !== self.location.origin || !isAppFile) return;
 
   const cacheKey = url.pathname === '/' ? '/index.html' : request;

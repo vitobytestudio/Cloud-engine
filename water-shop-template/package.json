@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler dev --ip 0.0.0.0 --port 8794 --local --var SHOP_ID:local-template-shop-0001",
     "build:legacy": "node scripts/build-legacy.js",
-    "check": "npm run build:legacy && node --check src/index.js && node --check public/app.js && node --check public/app.legacy.js && node --check public/sw.js && node --check tests/remote-pin-diagnostic.js",
+    "check": "npm run build:legacy && node --check src/index.js && node --check public/boot.js && node --check public/modern-browser-check.js && node --check public/app.js && node --check public/app.legacy.js && node --check public/sw.js && node --check tests/remote-pin-diagnostic.js",
     "test": "npm run build:legacy && node tests/template.test.js"
   },
   "devDependencies": {
