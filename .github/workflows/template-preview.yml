@@ -89,6 +89,27 @@ jobs:
             const input = page.locator('#pinInput'), toggle = page.locator('[data-secret-toggle="pinInput"]');
             await toggle.click(); const revealed = await input.getAttribute('type') === 'text';
             await toggle.click(); const maskedAgain = await input.getAttribute('type') === 'password';
+            const themePaletteAudit = await page.evaluate(() => {
+              const root = document.documentElement;
+              const primary = document.querySelector('#loginSubmit');
+              const pin = document.querySelector('#pinInput');
+              const sample = theme => {
+                root.dataset.theme = theme;
+                pin.focus();
+                return {
+                  primary: getComputedStyle(primary).backgroundColor,
+                  focusBorder: getComputedStyle(pin).borderColor
+                };
+              };
+              const palette = { orange: sample('orange'), green: sample('green') };
+              root.dataset.theme = 'orange';
+              pin.blur();
+              return palette;
+            });
+            const themePaletteValid = themePaletteAudit.orange.primary === 'rgb(242, 98, 7)' &&
+              themePaletteAudit.orange.focusBorder === 'rgb(242, 98, 7)' &&
+              themePaletteAudit.green.primary === 'rgb(22, 107, 89)' &&
+              themePaletteAudit.green.focusBorder === 'rgb(22, 107, 89)';
             const serviceWorker = await page.evaluate(async () => {
               if (!('serviceWorker' in navigator)) return { supported: false };
               const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(resolve => setTimeout(() => resolve(null), 4000))]);
@@ -141,10 +162,10 @@ jobs:
             await slowPage.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'deep-audit-slow-network.png'), fullPage: true });
             const cspErrors = consoleErrors.filter(e => /content security policy|refused to load/i.test(e));
             const failedResources = Object.entries(resourceChecks).filter(([route, result]) => route !== '/api/state' && result.status !== 200);
-            const report = { chromiumVersion: browser.version(), status: landing?.status(), initialMs, warmReloadMs, reloadError, noSwReloadMs, noSwReloadError, slowNetworkMs, slowStatus: slowResponse?.status(), desktop, mobile, serviceWorker, resourceChecks, failedResources, observedAssetResponses: assetResponses, secretToggleWorks: revealed && maskedAgain, cspErrors, pageErrors, failedRequests, nonAuthConsoleErrors: consoleErrors.filter(e => !/401/.test(e)) };
+            const report = { chromiumVersion: browser.version(), status: landing?.status(), initialMs, warmReloadMs, reloadError, noSwReloadMs, noSwReloadError, slowNetworkMs, slowStatus: slowResponse?.status(), desktop, mobile, themePaletteAudit, themePaletteValid, serviceWorker, resourceChecks, failedResources, observedAssetResponses: assetResponses, secretToggleWorks: revealed && maskedAgain, cspErrors, pageErrors, failedRequests, nonAuthConsoleErrors: consoleErrors.filter(e => !/401/.test(e)) };
             console.log('::notice title=Deep real-browser diagnostics::' + JSON.stringify(report));
             await browser.close();
-            if (landing?.status() !== 200 || slowResponse?.status() !== 200 || !desktop.appStarted || desktop.booting || !desktop.loginVisible || !revealed || !maskedAgain || warmReloadMs === null || noSwReloadMs === null || noSwReloadError || !serviceWorker.controlled || !mobile.loginCard || mobile.horizontalOverflow || failedResources.length || cspErrors.length || pageErrors.length || failedRequests.length) process.exit(1);
+            if (landing?.status() !== 200 || slowResponse?.status() !== 200 || !desktop.appStarted || desktop.booting || !desktop.loginVisible || !revealed || !maskedAgain || !themePaletteValid || warmReloadMs === null || noSwReloadMs === null || noSwReloadError || !serviceWorker.controlled || !mobile.loginCard || mobile.horizontalOverflow || failedResources.length || cspErrors.length || pageErrors.length || failedRequests.length) process.exit(1);
           })().catch(error => { const message = String(error.message || error).replace(/[\r\n%]/g, ' '); console.log('::error title=Deep browser audit failed::' + message); console.error(error.stack || error); process.exit(1); });
           NODE
       - uses: actions/upload-artifact@v4

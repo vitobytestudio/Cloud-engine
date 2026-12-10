@@ -22,6 +22,7 @@ assert.match(app, /dateDefault=\$\('#purchaseDate'\)\?\.value\|\|todayISO\(\)/, 
 assert.match(app, /const fetchWithTimeout=.*window\.AbortController/, 'API timeouts use a broadly supported AbortController fallback');
 assert.doesNotMatch(app, /AbortSignal\.timeout|\.flatMap\(|\.at\(|Object\.fromEntries/, 'app avoids newer convenience APIs that fail in older browser engines');
 assert.doesNotMatch(legacyApp, /\?\.|\?\?/, 'legacy bundle transpiles optional chaining and nullish coalescing for older Chrome');
+assert.match(html, /<html[^>]*data-theme="orange"/, 'the orange identity is active before styles paint to avoid a green startup flash');
 assert.match(html, /<script src="\/boot\.js"><\/script>/, 'the CSP-safe external bootstrap starts the app');
 assert.equal([...new JSDOM(html).window.document.scripts].filter(script => !script.src).length, 0, 'the document has no inline scripts blocked by the production CSP');
 assert.match(boot, /'noModule' in document\.createElement\('script'\)/, 'module support selects a legacy bundle for browsers without ES modules');
@@ -32,6 +33,11 @@ assert.doesNotMatch(boot, /new Function|onclick=/, 'the bootstrap remains compat
 assert.match(modernBrowserCheck, /\?\.[\s\S]*\?\?/, 'the module probe detects optional chaining and nullish coalescing support');
 assert.match(html, /id="bootFallback"/, 'users see a useful startup message instead of an empty page while scripts load');
 assert.doesNotMatch(styles, /:has\(/, 'modal and responsive styling does not depend on CSS :has support');
+assert.match(styles, /:root\[data-theme="orange"\] \.login-card input:focus[\s\S]*border-color: #f26207/, 'orange identity uses only its orange focus accent');
+assert.match(styles, /:root\[data-theme="orange"\] \.locked \.content[\s\S]*#fff1e8/, 'orange login backdrop uses a warm tint instead of green');
+assert.match(styles, /:root\[data-theme="green"\][\s\S]*--gold: #166b59/, 'green identity replaces gold accents with green');
+assert.match(styles, /:root\[data-theme="green"\] \.sale-warning,[\s\S]*background: #f1f8f4/, 'green identity uses green-tinted warning surfaces instead of orange');
+assert.match(styles, /\.theme-swatch \{ display: none; \}/, 'settings selector does not display the alternate identity color swatch');
 assert.match(serviceWorker, /Promise\.all\(APP_FILES\.map\(path => cache\.add\(path\)\.catch\(\(\) => null\)\)\)/, 'a slow or failed optional shell fetch cannot block service worker installation');
 assert.match(serviceWorker, /request\.mode === 'navigate'[\s\S]*return;/, 'document navigations bypass service-worker interception so warm reloads use the browser network path');
 assert.match(serviceWorker, /event\.waitUntil\(refreshPromise\.then\(/, 'background asset refresh extends the fetch event synchronously before cache awaits');

@@ -78,3 +78,77 @@ h1{font-size:25px;font-weight:700;letter-spacing:0;color:#18342e}
 :root[data-theme="orange"] .theme-option:hover{border-color:#e8a06a}
 
 .booting .sidebar,.booting .topbar{display:none}.booting .main-area{margin:0}.booting .content{min-height:100vh;display:grid;place-items:center;padding:22px}.boot-message{text-align:center;color:var(--muted);font-size:13px}.boot-message .brand-mark{margin:0 auto 14px}.boot-message h1{font-size:20px;color:var(--ink)}
+/* Isolated brand palettes: every visible accent follows the selected identity. */
+:root[data-theme="green"] {
+  --green: #166b59;
+  --green2: #1e806a;
+  --pale: #e7f3ee;
+  --gold: #166b59;
+  --chart-line: #166b59;
+  --chart-fill-top: #65b59a70;
+  --chart-fill-bottom: #65b59a00;
+}
+
+:root[data-theme="orange"] .brand-mark i,
+:root[data-theme="orange"] .secure-dot,
+:root[data-theme="orange"] .live-dot { background: #ff9b35; }
+:root[data-theme="orange"] .locked .content {
+  background: radial-gradient(ellipse at 50% 20%, #fff1e8 0, transparent 50%), var(--paper);
+}
+:root[data-theme="orange"] .login-card input:focus {
+  border-color: #f26207;
+  box-shadow: 0 0 0 3px #fff1e8;
+}
+:root[data-theme="orange"] .toast { background: #29231d; }
+:root[data-theme="orange"] .modal-backdrop { background: #17171788; }
+:root[data-theme="orange"] .sync-status.online {
+  color: #93440f;
+  background: #fff2e7;
+  border-color: #f1d9c6;
+}
+:root[data-theme="orange"] .sync-status.online:before { background: #f26207; }
+
+:root[data-theme="green"] .brand-mark i,
+:root[data-theme="green"] .nav-link.active,
+:root[data-theme="green"] .help-icon,
+:root[data-theme="green"] .help-card button { color: #166b59; }
+:root[data-theme="green"] .login-card input:focus {
+  border-color: #166b59;
+  box-shadow: 0 0 0 3px #e7f3ee;
+}
+:root[data-theme="green"] .nav-link.active {
+  background: #e7f3ee;
+  box-shadow: inset -3px 0 #166b59;
+}
+:root[data-theme="green"] .brand-mark i,
+:root[data-theme="green"] .live-dot,
+:root[data-theme="green"] .secure-dot { background: #166b59; }
+:root[data-theme="green"] .shop-avatar,
+:root[data-theme="green"] .stat-icon.gold {
+  background: #e7f3ee;
+  color: #166b59;
+}
+:root[data-theme="green"] .sync-status.offline,
+:root[data-theme="green"] .sync-status.pending,
+:root[data-theme="green"] .sync-status.conflict,
+:root[data-theme="green"] .sync-status.unreachable {
+  color: #185744;
+  background: #e7f3ee;
+  border-color: #b9dacb;
+}
+:root[data-theme="green"] .sync-status.offline:before,
+:root[data-theme="green"] .sync-status.pending:before,
+:root[data-theme="green"] .sync-status.conflict:before,
+:root[data-theme="green"] .sync-status.unreachable:before { background: #166b59; }
+:root[data-theme="green"] .sale-warning,
+:root[data-theme="green"] .stock-warning-list,
+:root[data-theme="green"] .demo-note {
+  color: #185744;
+  background: #f1f8f4;
+  border-color: #c8e2d5;
+}
+:root[data-theme="green"] .settings-security small { color: #527566; }
+
+/* Keep the identity selector usable without displaying the other palette's swatch. */
+.theme-option { grid-template-columns: minmax(0, 1fr) 20px; }
+.theme-swatch { display: none; }
