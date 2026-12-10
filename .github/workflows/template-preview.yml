@@ -28,6 +28,11 @@ on:
         required: false
         type: boolean
         default: false
+      audit_selected_workers:
+        description: Inspect bindings and identify dedicated data resources for the selected Workers (read only)
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +42,85 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  audit-selected-workers:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_selected_workers == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - name: Audit selected Workers and bound data resources (read only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.parse, urllib.request
+          token = os.environ.get('CLOUDFLARE_API_TOKEN', '')
+          account = os.environ['CLOUDFLARE_ACCOUNT_ID']
+          if not token: raise SystemExit('Cloudflare API token secret is not configured.')
+          base = f'https://api.cloudflare.com/client/v4/accounts/{account}'
+          targets = set('''design-arena-bridge design-arena-mcp-template dz-showroom folio-platform mirsal nexus-live-engine nexuscore oh-relay rough-boat-86f3 test-worker-vito vito-byte-studio vito-core vito-enterprise-factory vito-factory vito-market-app vito-marketplace vito-new vito-showroom vitobyte-market vitobytestudio vitobytestudio-market'''.split())
+          def get(path):
+              request = urllib.request.Request(base + path, headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'})
+              try:
+                  with urllib.request.urlopen(request, timeout=25) as response: payload = json.load(response)
+              except urllib.error.HTTPError as error:
+                  raise SystemExit(f'Read-only audit aborted: Cloudflare returned HTTP {error.code} for an API request.')
+              if not payload.get('success'): raise SystemExit('Read-only audit aborted: Cloudflare API reported an error.')
+              return payload
+          def list_all(path):
+              rows, page = [], 1
+              while True:
+                  payload = get(f'{path}?page={page}&per_page=100')
+                  current = payload.get('result') or []
+                  rows.extend(current)
+                  info = payload.get('result_info') or {}
+                  total = info.get('total_pages')
+                  if total is not None:
+                      if page >= int(total): break
+                  elif len(current) < 100: break
+                  page += 1
+              return rows
+          workers = list_all('/workers/scripts')
+          by_name = {worker.get('id'): worker for worker in workers}
+          missing = sorted(targets - set(by_name))
+          if missing: raise SystemExit('Read-only audit aborted: some requested Workers were not found: ' + ', '.join(missing))
+          bindings_by_worker = {}
+          for name in sorted(by_name):
+              payload = get(f'/workers/scripts/{urllib.parse.quote(name, safe="")}/settings')
+              settings = payload.get('result') or {}
+              if not isinstance(settings.get('bindings'), list):
+                  raise SystemExit(f'Read-only audit aborted: bindings could not be verified for Worker {name}.')
+              bindings_by_worker[name] = settings['bindings']
+          def resource_key(binding):
+              kind = binding.get('type') or 'unknown'
+              identifier = next((binding.get(key) for key in ('namespace_id', 'id', 'database_id', 'bucket_name', 'queue_name', 'name', 'class_name') if binding.get(key)), None)
+              if identifier is None: return None
+              return kind, str(identifier)
+          rows = []
+          for worker in sorted(targets):
+              for binding in bindings_by_worker[worker]:
+                  key = resource_key(binding)
+                  if not key: continue
+                  others = sorted(name for name, bindings in bindings_by_worker.items() if name not in targets and any(resource_key(item) == key for item in bindings))
+                  label = binding.get('name') or binding.get('bucket_name') or binding.get('queue_name') or binding.get('class_name') or key[1]
+                  rows.append({'worker': worker, 'type': key[0], 'resource': str(label), 'id': key[1], 'shared_with': others})
+          report = ['Selected Workers: ' + str(len(targets)), 'Bindings are listed below; “exclusive” means no other Worker script in this account references the same binding identifier.']
+          if rows:
+              for row in rows:
+                  shared = ', '.join(row['shared_with']) if row['shared_with'] else 'none found'
+                  report.append(f"{row['worker']} | {row['type']} | {row['resource']} | id={row['id']} | other Workers: {shared}")
+          else: report.append('No data-resource bindings were returned for the selected Workers.')
+          report.append('This is a read-only inventory. No Workers, databases, buckets, namespaces, or data were deleted.')
+          text = '\n'.join(report)
+          print(text)
+          safe = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print(f'::notice title=Selected Worker resource audit::{safe}')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
+              output.write('## Selected Worker resource audit\n\n' + '\n'.join('- ' + line for line in report) + '\n')
+          PY
+
   inventory-workers:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.inventory_workers == true }}
     runs-on: ubuntu-latest
