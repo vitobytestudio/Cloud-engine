@@ -102,7 +102,8 @@ jobs:
           workers = list_all('/workers/scripts')
           by_name = {worker.get('id'): worker for worker in workers}
           missing = sorted(targets - set(by_name))
-          if missing: raise SystemExit('Aborted before deletion: requested Workers missing: ' + ', '.join(missing))
+          if missing:
+              print('::notice title=Resume scoped cleanup::Already absent from the account and will be treated as previously deleted: ' + ', '.join(missing))
           bindings_by_worker = {}
           for name in sorted(by_name):
               payload = request(f'/workers/scripts/{urllib.parse.quote(name, safe="")}/settings')
@@ -126,7 +127,7 @@ jobs:
                   if key: references.setdefault(key, set()).add(worker)
           unique = sorted((kind, identifier) for (kind, identifier), users in references.items() if users and users.issubset(targets))
           shared = sorted((kind, identifier, sorted(users - targets)) for (kind, identifier), users in references.items() if users - targets)
-          workers_to_delete = sorted(targets)
+          workers_to_delete = sorted(targets.intersection(by_name))
           # Verify every target resource still exists and is readable before the first mutation.
           resource_lists = {
               'd1': {str(item.get('uuid') or item.get('id')) for item in list_all('/d1/database')},
