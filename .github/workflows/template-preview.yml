@@ -5,7 +5,6 @@ on:
     branches: [arena/0c157bc6-cloud-engine]
     paths:
       - 'water-shop-template/**'
-      - '.github/workflows/template-preview.yml'
   workflow_dispatch:
     inputs:
       run_pin_diagnostic:
@@ -23,6 +22,11 @@ on:
         required: false
         type: boolean
         default: false
+      run_browser_deep_audit:
+        description: Run fresh, warm-cache, mobile, and throttled-network Chromium checks against the deployed preview
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,7 +36,95 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  browser-deep-audit:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_browser_deep_audit == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Chromium and Playwright in a temporary directory
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/deep-browser" --no-audit --no-fund --no-save playwright@1.65.2
+          "$RUNNER_TEMP/deep-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Check live assets, CSP, service worker, mobile layout, and slow-network startup
+        shell: bash
+        env:
+          PW_DIR: ${{ runner.temp }}/deep-browser
+          PREVIEW_URL: https://store-template-demo-0c157bc6.vitobytestudio.workers.dev
+        run: |
+          node <<'NODE'
+          const path = require('node:path');
+          const { chromium } = require(path.join(process.env.PW_DIR, 'node_modules/playwright'));
+          (async () => {
+            const browser = await chromium.launch({ headless: true });
+            const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+            const page = await context.newPage();
+            const pageErrors = [], consoleErrors = [], failedRequests = [], assetResponses = {};
+            page.on('pageerror', e => pageErrors.push(e.message));
+            page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+            page.on('requestfailed', r => failedRequests.push(`${new URL(r.url()).pathname}: ${r.failure()?.errorText || 'failed'}`));
+            page.on('response', r => { const u = new URL(r.url()); if (u.hostname === new URL(process.env.PREVIEW_URL).hostname) assetResponses[u.pathname] = r.status(); });
+            const started = Date.now();
+            const landing = await page.goto(process.env.PREVIEW_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
+            await page.locator('#loginForm').waitFor({ state: 'visible', timeout: 25000 });
+            const initialMs = Date.now() - started;
+            const desktop = await page.evaluate(() => ({
+              title: document.title, browser: navigator.userAgent, language: document.documentElement.lang, direction: document.documentElement.dir,
+              appStarted: document.body.dataset.appStarted === 'true', booting: document.body.classList.contains('booting'),
+              loginVisible: !!document.querySelector('#loginForm'), pinMinLength: document.querySelector('#pinInput')?.minLength,
+              layout: [document.documentElement.scrollWidth, innerWidth, document.documentElement.scrollHeight]
+            }));
+            const input = page.locator('#pinInput'), toggle = page.locator('[data-secret-toggle="pinInput"]');
+            await toggle.click(); const revealed = await input.getAttribute('type') === 'text';
+            await toggle.click(); const maskedAgain = await input.getAttribute('type') === 'password';
+            const serviceWorker = await page.evaluate(async () => {
+              if (!('serviceWorker' in navigator)) return { supported: false };
+              const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(resolve => setTimeout(() => resolve(null), 4000))]);
+              return { supported: true, controlled: !!navigator.serviceWorker.controller, controller: navigator.serviceWorker.controller?.scriptURL || null, scope: reg?.scope || null, caches: await caches.keys() };
+            });
+            const resourceChecks = {};
+            for (const route of ['/', '/boot.js', '/modern-browser-check.js', '/app.js', '/app.legacy.js', '/styles.css', '/sw.js', '/api/state']) {
+              const r = await page.request.get(new URL(route, process.env.PREVIEW_URL).href, { timeout: 20000 });
+              const h = r.headers();
+              resourceChecks[route] = { status: r.status(), type: h['content-type'] || '', cache: h['cache-control'] || '', csp: route === '/' ? h['content-security-policy'] || '' : undefined };
+            }
+            const reloadStart = Date.now();
+            await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 });
+            await page.locator('#loginForm').waitFor({ state: 'visible', timeout: 20000 });
+            const warmReloadMs = Date.now() - reloadStart;
+            await page.setViewportSize({ width: 390, height: 844 });
+            const mobile = await page.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth, horizontalOverflow: document.documentElement.scrollWidth > innerWidth, loginCard: (() => { const r = document.querySelector('.login-card')?.getBoundingClientRect(); return r ? { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) } : null })() }));
+            await page.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'deep-audit-mobile.png'), fullPage: true });
+            const slowContext = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+            const slowPage = await slowContext.newPage();
+            const cdp = await slowContext.newCDPSession(slowPage);
+            await cdp.send('Network.enable');
+            await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 600, downloadThroughput: 60000, uploadThroughput: 20000, connectionType: 'cellular3g' });
+            const slowStart = Date.now();
+            const slowResponse = await slowPage.goto(process.env.PREVIEW_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+            await slowPage.locator('#loginForm').waitFor({ state: 'visible', timeout: 45000 });
+            const slowNetworkMs = Date.now() - slowStart;
+            await slowPage.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'deep-audit-slow-network.png'), fullPage: true });
+            const cspErrors = consoleErrors.filter(e => /content security policy|refused to load/i.test(e));
+            const report = { chromiumVersion: browser.version(), status: landing?.status(), initialMs, warmReloadMs, slowNetworkMs, slowStatus: slowResponse?.status(), desktop, mobile, serviceWorker, resourceChecks, observedAssetResponses: assetResponses, secretToggleWorks: revealed && maskedAgain, cspErrors, pageErrors, failedRequests, nonAuthConsoleErrors: consoleErrors.filter(e => !/401/.test(e)) };
+            console.log('::notice title=Deep real-browser diagnostics::' + JSON.stringify(report));
+            await browser.close();
+            if (landing?.status() !== 200 || slowResponse?.status() !== 200 || !desktop.appStarted || desktop.booting || !desktop.loginVisible || !revealed || !maskedAgain || mobile.horizontalOverflow || cspErrors.length || pageErrors.length || failedRequests.length) process.exit(1);
+          })().catch(error => { const message = String(error.message || error).replace(/[\r\n%]/g, ' '); console.log('::error title=Deep browser audit failed::' + message); console.error(error.stack || error); process.exit(1); });
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: water-shop-deep-browser-screenshots
+          path: ${{ runner.temp }}/deep-audit-*.png
+          if-no-files-found: ignore
+
   deploy-preview:
+    if: ${{ github.event_name == 'push' || inputs.run_browser_deep_audit != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
