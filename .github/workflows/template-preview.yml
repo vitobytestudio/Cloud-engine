@@ -63,6 +63,10 @@ jobs:
                   raise SystemExit(f'Cloudflare read-only API request failed (HTTP {error.code}).')
               if not payload.get('success'): raise SystemExit('Cloudflare read-only API request returned an error.')
               return payload
+          def annotate(title, message):
+              def escape(value):
+                  return str(value).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A').replace(':', '%3A').replace(',', '%2C')
+              print(f'::notice title={escape(title)}::{escape(message)}')
           def list_all(path):
               rows, page = [], 1
               while True:
@@ -89,10 +93,12 @@ jobs:
               if enabled and account_subdomain:
                   url = f'https://{name}.{account_subdomain}.workers.dev'
                   print(f'{name}\t{url}')
+                  annotate('Worker URL', f'{name} — {url}')
                   lines.append(f'- **{name}** — {url}')
               else:
                   status = 'disabled or unavailable' if readable else 'status could not be read'
                   print(f'{name}\tworkers.dev {status}')
+                  annotate('Worker status', f'{name} — workers.dev {status}')
                   lines.append(f'- **{name}** — workers.dev {status}')
           if domains_error:
               lines.extend(['', 'Custom Worker domains could not be read with the configured API permissions.'])
@@ -103,6 +109,7 @@ jobs:
                   environment = domain.get('environment') or 'production'
                   if hostname:
                       print(f'{service}\t{environment}\thttps://{hostname}')
+                      annotate('Custom Worker domain', f'{service} ({environment}) — https://{hostname}')
                       lines.append(f'- **{service}** ({environment}) — https://{hostname}')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
               output.write('\n'.join(lines) + '\n')
