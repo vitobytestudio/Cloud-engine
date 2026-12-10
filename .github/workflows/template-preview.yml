@@ -115,6 +115,7 @@ jobs:
           text = path.read_text()
           text = re.sub(r'^name\s*=\s*"[^"]+"', f'name = "{os.environ["PREVIEW_WORKER_NAME"]}"', text, count=1, flags=re.M)
           text = text.replace('SHOP_ID = "REPLACE_WITH_UNIQUE_SHOP_ID"', f'SHOP_ID = "{os.environ["PREVIEW_SHOP_ID"]}"')
+          text = text.replace(f'SHOP_ID = "{os.environ["PREVIEW_SHOP_ID"]}"', f'SHOP_ID = "{os.environ["PREVIEW_SHOP_ID"]}"\nDEMO_MODE = "true"')
           text = text.replace('database_name = "customer-stores-shard-01"', f'database_name = "{os.environ["PREVIEW_DB_NAME"]}"')
           text = text.replace('database_id = "REPLACE_WITH_SHARED_SHARD_D1_DATABASE_ID"', f'database_id = "{os.environ["PREVIEW_DB_ID"]}"')
           if 'REPLACE_WITH_' in text:

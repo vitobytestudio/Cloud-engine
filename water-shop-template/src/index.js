@@ -254,7 +254,7 @@ async function api(request, env) {
   if (pathname !== '/api/state' || !['GET', 'PATCH'].includes(request.method)) return json({ error: 'غير موجود' }, 404);
   if (await authorized(request, env, shopId) === null) return json({ error: 'تسجيل الدخول مطلوب' }, 401);
   if (request.method === 'GET') {
-    try { return json({ ...(await readStoreState(env, shopId)), shopId }); }
+    try { return json({ ...(await readStoreState(env, shopId)), shopId, demoMode: env.DEMO_MODE === 'true' }); }
     catch { return json({ error: 'تعذر قراءة بيانات المتجر' }, 500); }
   }
   if (!originOkay(request)) return json({ error: 'طلب غير مسموح' }, 403);

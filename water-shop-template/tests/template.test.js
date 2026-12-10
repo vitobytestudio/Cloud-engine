@@ -10,7 +10,8 @@ assert.match(api, /state\.products\.length > 1000/, 'full-state response guard a
 assert.match(api, /counts\.product > 1000/, 'incremental sync guard allows at most 1,000 products');
 assert.match(api, /const results = await env\.DB\.batch\(/, 'PIN credential update and rate-limit cleanup are committed atomically');
 assert.match(api, /template-api-failure/, 'unexpected API failures receive a safe diagnostic reference without logging secrets');
-assert.match(api, /shopId \}\);/, 'authorized state responses expose only the non-secret tenant ID for safe backup matching');
+assert.match(api, /shopId, demoMode: env\.DEMO_MODE/, 'authorized state responses expose tenant identity and explicit preview-only demo mode');
+assert.match(api, /demoMode: env\.DEMO_MODE === 'true'/, 'only explicitly configured preview Workers expose demo mode');
 assert.match(api, /const PIN_ITERATIONS = 100_000/, 'PIN derivation stays within the Cloudflare Workers Web Crypto limit');
 assert.match(api, /iterations > PIN_ITERATIONS/, 'saved PIN hashes above the runtime-supported limit are rejected safely');
 assert.match(api, /env\.APP_PIN/, 'a Worker Secret is used only as the initial bootstrap PIN');
@@ -150,6 +151,13 @@ window.document.querySelector('#newProductWholesale').value = '80';
 window.document.querySelector('#newProductForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
 await new Promise(resolve => setTimeout(resolve, 100));
 assert.equal(serverState.products.length, 1, 'new products synchronize as individual records');
+window.document.querySelector('[data-page="products"]').click();
+assert.ok(window.document.querySelector('[data-delete-product]'), 'each product card offers a delete action');
+window.document.querySelector('[data-delete-product]').click();
+assert.ok(modal.querySelector('#confirmProductDelete'), 'product deletion requires explicit confirmation');
+modal.querySelector('#confirmProductDelete').click();
+await new Promise(resolve => setTimeout(resolve, 100));
+assert.equal(serverState.products.length, 0, 'confirmed deletion synchronizes the product removal');
 
 window.document.querySelector('[data-page="purchases"]').click();
 assert.ok(!window.document.querySelector('#purchaseHodna'));
@@ -193,6 +201,55 @@ await new Promise(resolve => setTimeout(resolve, 250));
 assert.equal(serverState.shop.name, 'نسخة مستعادة', 'restore synchronizes the selected backup profile');
 assert.equal(serverState.products.length, 0, 'restore deletes tenant records missing from the backup');
 assert.equal(window.document.documentElement.dataset.theme, 'green', 'restore applies the backup theme');
+// Preview-only fixture: production templates remain empty unless their Worker opts in.
+const demoWindow = new JSDOM(html, { runScripts: 'outside-only', url: 'https://demo-template.test/', pretendToBeVisual: true }).window;
+demoWindow.scrollTo = () => {};
+demoWindow.AbortSignal = AbortSignal;
+demoWindow.TextEncoder = TextEncoder;
+demoWindow.indexedDB = indexedDB;
+demoWindow.HTMLCanvasElement.prototype.getContext = window.HTMLCanvasElement.prototype.getContext;
+let demoRevision = 0;
+let demoServerState = { shop: { name: 'اسم المتجر', owner: 'المالك', logo: '' }, settings: { theme: 'orange' }, products: [], sales: [], purchases: [] };
+demoWindow.fetch = async (_url, options = {}) => {
+  if (options.method === 'PATCH') {
+    const patch = JSON.parse(options.body);
+    if (patch.profile) { demoServerState.shop = patch.profile.shop; demoServerState.settings = patch.profile.settings; }
+    const arrays = { product: 'products', sale: 'sales', purchase: 'purchases' };
+    for (const item of patch.deletes) demoServerState[arrays[item.type]] = demoServerState[arrays[item.type]].filter(row => String(row.id) !== item.id);
+    for (const item of patch.upserts) {
+      const rows = demoServerState[arrays[item.type]], index = rows.findIndex(row => String(row.id) === item.id);
+      if (index < 0) rows.push(item.data); else rows[index] = item.data;
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true, revision: ++demoRevision }) };
+  }
+  return { ok: true, status: 200, json: async () => ({ state: demoServerState, revision: demoRevision, shopId: 'demo-preview-tenant', demoMode: true }) };
+};
+demoWindow.eval(app);
+await new Promise(resolve => setTimeout(resolve, 180));
+assert.equal(demoServerState.products.length, 8, 'preview opt-in seeds a fictional product catalogue');
+assert.ok(demoServerState.sales.length >= 5 && demoServerState.purchases.length >= 3, 'preview fixture includes fictional history');
+assert.equal(demoServerState.settings.demoData, true, 'preview fixture is marked clearly as demo data');
+demoWindow.document.querySelector('[data-page="products"]').click();
+assert.ok(demoWindow.document.querySelector('.demo-data-banner'), 'demo warning is visible before starting a real store');
+const linkedProduct = demoWindow.document.querySelector('[data-delete-product="demo-product-safia-15"]');
+assert.ok(linkedProduct, 'fictional catalogue product can be selected for deletion');
+linkedProduct.click();
+assert.match(demoWindow.document.querySelector('#modal').textContent, /عملية بيع/);
+assert.match(demoWindow.document.querySelector('#modal').textContent, /فاتورة شراء/);
+demoWindow.document.querySelector('#confirmProductDelete').click();
+await new Promise(resolve => setTimeout(resolve, 120));
+assert.equal(demoServerState.products.some(item => item.id === 'demo-product-safia-15'), false, 'confirmed product deletion removes only the catalogue record');
+assert.ok(demoServerState.sales.some(sale => sale.items.some(item => item.id === 'demo-product-safia-15')), 'sales history remains intact after deleting a product');
+assert.ok(demoServerState.purchases.some(purchase => purchase.items.some(item => item.productId === 'demo-product-safia-15')), 'purchase history remains intact after deleting a product');
+demoWindow.document.querySelector('[data-clear-demo]').click();
+demoWindow.document.querySelector('#confirmDemoClear').click();
+await new Promise(resolve => setTimeout(resolve, 150));
+assert.equal(demoServerState.products.length, 0, 'removing demo data clears sample catalogue entries');
+assert.equal(demoServerState.sales.length, 0, 'removing demo data clears sample sales');
+assert.equal(demoServerState.purchases.length, 0, 'removing demo data clears sample purchases');
+assert.equal(demoServerState.settings.demoData, false, 'clearing demo data removes the demo banner flag');
+demoWindow.close();
+
 // Load a fully populated 1,000-product shop to exercise pagination and search end-to-end.
 const largeWindow = new JSDOM(html, { runScripts: 'outside-only', url: 'https://large-template.test/', pretendToBeVisual: true }).window;
 largeWindow.scrollTo = () => {};

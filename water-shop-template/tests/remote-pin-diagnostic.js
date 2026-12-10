@@ -54,7 +54,7 @@ export default {
       if (login.status !== 200 || !login.cookie) throw new Error(`bootstrap login HTTP ${login.status}`);
       step = 'tenant-id';
       const state = await getState(env, login.cookie);
-      if (state.status !== 200 || state.body.shopId !== env.SHOP_ID) throw new Error(`state tenant ID HTTP ${state.status}`);
+      if (state.status !== 200 || state.body.shopId !== env.SHOP_ID || typeof state.body.demoMode !== 'boolean') throw new Error(`state tenant metadata HTTP ${state.status}`);
       step = 'tenant-scoped-restore';
       const seed = await patchState(env, login.cookie, {
         baseRevision: state.body.revision,
