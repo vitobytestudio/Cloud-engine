@@ -159,8 +159,10 @@ jobs:
             status="$(curl --retry 6 --retry-connrefused --retry-delay 5 --retry-all-errors --max-time 20 -sS -o "$RUNNER_TEMP/preview-response" -w '%{http_code}' "$PREVIEW_URL$path")"
             [[ "$status" == "200" ]] || { echo "::error::Preview health check failed for $path (HTTP $status)."; exit 1; }
           done
-          echo 'Public demo URL and its core interface assets return HTTP 200.' >> "$GITHUB_STEP_SUMMARY"
-          echo '::notice::Public preview endpoint, JavaScript, and stylesheet returned HTTP 200.'
+          api_status="$(curl --retry 6 --retry-connrefused --retry-delay 5 --retry-all-errors --max-time 20 -sS -o "$RUNNER_TEMP/preview-api" -w '%{http_code}' "$PREVIEW_URL/api/state")"
+          [[ "$api_status" == "401" ]] || { echo "::error::Unauthenticated Worker API health check expected HTTP 401, received $api_status."; head -c 400 "$RUNNER_TEMP/preview-api" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          echo 'Public page, core interface assets, and unauthenticated API health check all responded as expected.' >> "$GITHUB_STEP_SUMMARY"
+          echo '::notice::Public preview HTML, JavaScript, stylesheet returned HTTP 200; protected API correctly returned HTTP 401.'
       - name: Inspect isolated preview PIN metadata only
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect_preview_pin == true }}
         shell: bash
