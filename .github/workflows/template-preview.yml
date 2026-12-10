@@ -23,11 +23,6 @@ on:
         required: false
         type: boolean
         default: false
-      run_real_browser_audit:
-        description: Inspect the deployed preview in headless Chromium on GitHub's browser runner
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -37,80 +32,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  browser-audit:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_real_browser_audit == true }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install Chromium and Playwright in the runner temp directory
-        shell: bash
-        run: |
-          npm install --prefix "$RUNNER_TEMP/real-browser" --no-audit --no-fund --no-save playwright@1.65.2
-          "$RUNNER_TEMP/real-browser/node_modules/.bin/playwright" install --with-deps chromium
-      - name: Inspect the live preview in Chromium at desktop and mobile sizes
-        shell: bash
-        env:
-          PW_DIR: ${{ runner.temp }}/real-browser
-          PREVIEW_URL: https://store-template-demo-0c157bc6.vitobytestudio.workers.dev
-        run: |
-          node <<'NODE'
-          const path = require('node:path');
-          const { chromium } = require(path.join(process.env.PW_DIR, 'node_modules/playwright'));
-          (async () => {
-            const browser = await chromium.launch({ headless: true });
-            const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
-            const pageErrors = [], consoleErrors = [], failedRequests = [];
-            page.on('pageerror', error => pageErrors.push(error.message));
-            page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
-            page.on('requestfailed', request => failedRequests.push(`${request.url()} — ${request.failure()?.errorText || 'failed'}`));
-            const response = await page.goto(process.env.PREVIEW_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
-            await page.waitForTimeout(4000);
-            const desktop = await page.evaluate(() => ({
-              title: document.title, lang: document.documentElement.lang, dir: document.documentElement.dir,
-              viewport: [innerWidth, innerHeight], document: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
-              bodyClasses: document.body.className, appStarted: document.body.dataset.appStarted || 'false',
-              bodyText: document.body.innerText.slice(0, 1600), heading: document.querySelector('#content h1')?.innerText || '',
-              loginField: { type: document.querySelector('#pinInput')?.type, required: document.querySelector('#pinInput')?.required, minLength: document.querySelector('#pinInput')?.minLength },
-              buttons: [...document.querySelectorAll('#content button')].map(button => button.innerText.trim() || button.getAttribute('aria-label')).slice(0,12)
-            }));
-            const loginPresent = await page.locator('#loginForm').count() > 0;
-            let revealed = false, hiddenAgain = false;
-            if (loginPresent) {
-              const input = page.locator('#pinInput'), toggle = page.locator('[data-secret-toggle="pinInput"]');
-              await toggle.click();
-              revealed = await input.getAttribute('type') === 'text' && await toggle.getAttribute('aria-pressed') === 'true';
-              await toggle.click();
-              hiddenAgain = await input.getAttribute('type') === 'password' && await toggle.getAttribute('aria-pressed') === 'false';
-            }
-            const apiResponse = await page.request.get(`${process.env.PREVIEW_URL}/api/state`);
-            await page.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'preview-desktop.png'), fullPage: true });
-            await page.setViewportSize({ width: 390, height: 844 });
-            await page.waitForTimeout(300);
-            const mobile = await page.evaluate(() => ({
-              viewport: [innerWidth, innerHeight], document: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
-              horizontalOverflow: document.documentElement.scrollWidth > innerWidth,
-              loginCard: (() => { const r = document.querySelector('.login-card')?.getBoundingClientRect(); return r ? { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) } : null })()
-            }));
-            await page.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'preview-mobile.png'), fullPage: true });
-            const report = { httpStatus: response?.status(), desktop, mobile, loginFormPresent: loginPresent, secretToggleWorks: loginPresent ? revealed && hiddenAgain : 'not tested; login form absent', unauthenticatedApiStatus: apiResponse.status(), pageErrors, consoleErrors, failedRequests };
-            console.log('::notice title=Real Chromium browser audit::' + JSON.stringify(report));
-            await browser.close();
-            if (response?.status() !== 200 || pageErrors.length) process.exit(1);
-          })().catch(error => { const message = String(error.message || error).replace(/[\r\n%]/g, ' '); console.log('::error title=Real Chromium browser audit failed::' + message); console.error(error.stack || error); process.exit(1); });
-          NODE
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: water-shop-preview-browser-screenshots
-          path: ${{ runner.temp }}/preview-*.png
-          if-no-files-found: ignore
-
   deploy-preview:
-    if: ${{ github.event_name == 'push' || inputs.run_real_browser_audit != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
