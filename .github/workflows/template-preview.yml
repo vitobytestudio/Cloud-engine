@@ -106,6 +106,18 @@ jobs:
               reloadError = String(error.message || error).replace(/[\r\n%]/g, ' ');
               console.log('::warning title=Warm reload diagnostic::' + reloadError);
             }
+            const noSwContext = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+            const noSwPage = await noSwContext.newPage();
+            await noSwPage.goto(process.env.PREVIEW_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
+            await noSwPage.locator('#loginForm').waitFor({ state: 'visible', timeout: 20000 });
+            let noSwReloadMs = null, noSwReloadError = null;
+            const noSwReloadStart = Date.now();
+            try {
+              await noSwPage.reload({ waitUntil: 'domcontentloaded', timeout: 45000 });
+              await noSwPage.locator('#loginForm').waitFor({ state: 'visible', timeout: 20000 });
+              noSwReloadMs = Date.now() - noSwReloadStart;
+            } catch (error) { noSwReloadError = String(error.message || error).replace(/[\r\n%]/g, ' '); }
+            await noSwContext.close();
             await page.setViewportSize({ width: 390, height: 844 });
             const mobile = await page.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth, horizontalOverflow: document.documentElement.scrollWidth > innerWidth, loginCard: (() => { const r = document.querySelector('.login-card')?.getBoundingClientRect(); return r ? { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) } : null })() }));
             await page.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'deep-audit-mobile.png'), fullPage: true });
@@ -120,7 +132,7 @@ jobs:
             const slowNetworkMs = Date.now() - slowStart;
             await slowPage.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'deep-audit-slow-network.png'), fullPage: true });
             const cspErrors = consoleErrors.filter(e => /content security policy|refused to load/i.test(e));
-            const report = { chromiumVersion: browser.version(), status: landing?.status(), initialMs, warmReloadMs, slowNetworkMs, slowStatus: slowResponse?.status(), desktop, mobile, serviceWorker, resourceChecks, observedAssetResponses: assetResponses, secretToggleWorks: revealed && maskedAgain, cspErrors, pageErrors, failedRequests, nonAuthConsoleErrors: consoleErrors.filter(e => !/401/.test(e)) };
+            const report = { chromiumVersion: browser.version(), status: landing?.status(), initialMs, warmReloadMs, reloadError, noSwReloadMs, noSwReloadError, slowNetworkMs, slowStatus: slowResponse?.status(), desktop, mobile, serviceWorker, resourceChecks, observedAssetResponses: assetResponses, secretToggleWorks: revealed && maskedAgain, cspErrors, pageErrors, failedRequests, nonAuthConsoleErrors: consoleErrors.filter(e => !/401/.test(e)) };
             console.log('::notice title=Deep real-browser diagnostics::' + JSON.stringify(report));
             await browser.close();
             if (landing?.status() !== 200 || slowResponse?.status() !== 200 || !desktop.appStarted || desktop.booting || !desktop.loginVisible || !revealed || !maskedAgain || mobile.horizontalOverflow || cspErrors.length || pageErrors.length || failedRequests.length) process.exit(1);
