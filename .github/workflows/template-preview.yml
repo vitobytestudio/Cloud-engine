@@ -70,8 +70,15 @@ jobs:
               try:
                   with urllib.request.urlopen(req, timeout=30) as response: payload = json.load(response)
               except urllib.error.HTTPError as error:
-                  detail = error.read().decode('utf-8', 'replace')[:600]
+                  raw = error.read().decode('utf-8', 'replace')
+                  try:
+                      body = json.loads(raw)
+                      details = body.get('errors') or []
+                      detail = '; '.join(f"{item.get('code')}: {item.get('message')}" for item in details) or str(body.get('messages') or '')
+                  except json.JSONDecodeError:
+                      detail = raw.replace('\n', ' ')[:500]
                   message = f'Cloudflare API {method} failed with HTTP {error.code}; stopping to avoid further partial deletion. {detail}'
+                  message = message.replace('\r', ' ').replace('\n', ' ')
                   print(f'::error title=Cleanup stopped::{message}')
                   raise SystemExit(message)
               if not payload.get('success'):
