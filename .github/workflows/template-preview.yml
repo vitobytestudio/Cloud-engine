@@ -5,7 +5,6 @@ on:
     branches: [arena/0c157bc6-cloud-engine]
     paths:
       - 'water-shop-template/**'
-      - '.github/workflows/template-preview.yml'
   workflow_dispatch:
     inputs:
       run_pin_diagnostic:
@@ -33,6 +32,11 @@ on:
         required: false
         type: boolean
         default: false
+      delete_selected_workers:
+        description: Permanently delete the 21 specifically audited Workers and their exclusive D1, KV, and Durable Object data
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,6 +46,109 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  delete-selected-workers:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.delete_selected_workers == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - name: Delete selected Workers and their exclusive data resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.parse, urllib.request
+          token = os.environ.get('CLOUDFLARE_API_TOKEN', '')
+          account = os.environ['CLOUDFLARE_ACCOUNT_ID']
+          if not token: raise SystemExit('Cloudflare API token secret is not configured.')
+          base = f'https://api.cloudflare.com/client/v4/accounts/{account}'
+          targets = set('''design-arena-bridge design-arena-mcp-template dz-showroom folio-platform mirsal nexus-live-engine nexuscore oh-relay rough-boat-86f3 test-worker-vito vito-byte-studio vito-core vito-enterprise-factory vito-factory vito-market-app vito-marketplace vito-new vito-showroom vitobyte-market vitobytestudio vitobytestudio-market'''.split())
+          def request(path, method='GET'):
+              req = urllib.request.Request(base + path, method=method, headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as response: payload = json.load(response)
+              except urllib.error.HTTPError as error:
+                  detail = error.read().decode('utf-8', 'replace')[:600]
+                  raise SystemExit(f'Cloudflare API {method} failed with HTTP {error.code}; stopping to avoid further partial deletion. {detail}')
+              if not payload.get('success'):
+                  raise SystemExit(f'Cloudflare API {method} returned an error; stopping to avoid further partial deletion.')
+              return payload
+          def list_all(path):
+              rows, page = [], 1
+              while True:
+                  payload = request(f'{path}?page={page}&per_page=100')
+                  current = payload.get('result') or []
+                  rows.extend(current)
+                  info = payload.get('result_info') or {}
+                  total = info.get('total_pages')
+                  if total is not None:
+                      if page >= int(total): break
+                  elif len(current) < 100: break
+                  page += 1
+              return rows
+          workers = list_all('/workers/scripts')
+          by_name = {worker.get('id'): worker for worker in workers}
+          missing = sorted(targets - set(by_name))
+          if missing: raise SystemExit('Aborted before deletion: requested Workers missing: ' + ', '.join(missing))
+          bindings_by_worker = {}
+          for name in sorted(by_name):
+              payload = request(f'/workers/scripts/{urllib.parse.quote(name, safe="")}/settings')
+              settings = payload.get('result') or {}
+              if not isinstance(settings.get('bindings'), list):
+                  raise SystemExit(f'Aborted before deletion: cannot verify bindings for {name}.')
+              bindings_by_worker[name] = settings['bindings']
+          identity_fields = {
+              'd1': ('id', 'database_id'),
+              'kv_namespace': ('namespace_id',),
+              'durable_object_namespace': ('namespace_id',),
+          }
+          def resource_key(binding):
+              kind = binding.get('type') or ''
+              identifier = next((binding.get(key) for key in identity_fields.get(kind, ()) if binding.get(key)), None)
+              return (kind, str(identifier)) if identifier else None
+          references = {}
+          for worker, bindings in bindings_by_worker.items():
+              for binding in bindings:
+                  key = resource_key(binding)
+                  if key: references.setdefault(key, set()).add(worker)
+          unique = sorted((kind, identifier) for (kind, identifier), users in references.items() if users and users.issubset(targets))
+          shared = sorted((kind, identifier, sorted(users - targets)) for (kind, identifier), users in references.items() if users - targets)
+          workers_to_delete = sorted(targets)
+          # Verify every target resource still exists and is readable before the first mutation.
+          resource_lists = {
+              'd1': {str(item.get('uuid') or item.get('id')) for item in list_all('/d1/database')},
+              'kv_namespace': {str(item.get('id')) for item in list_all('/storage/kv/namespaces')},
+              'durable_object_namespace': {str(item.get('id')) for item in list_all('/workers/durable_objects/namespaces')},
+          }
+          for kind, identifier in unique:
+              if identifier not in resource_lists.get(kind, set()):
+                  raise SystemExit(f'Aborted before deletion: exclusive {kind} resource {identifier} was not found in the account inventory.')
+          print('Preflight passed: 21 requested Workers and all bound persistent data-resource inventories were readable.')
+          print('Exclusive resource IDs to delete: ' + (', '.join(f'{kind}:{identifier}' for kind, identifier in unique) or 'none'))
+          print('Shared resources preserved: ' + (', '.join(f'{kind}:{identifier} (also used by {", ".join(users)})' for kind, identifier, users in shared) or 'none'))
+          # Remove exclusive Durable Object namespace data first so its Worker can be deleted cleanly.
+          for kind, identifier in unique:
+              if kind == 'durable_object_namespace':
+                  request(f'/workers/durable_objects/namespaces/{urllib.parse.quote(identifier, safe="")}', 'DELETE')
+                  print(f'Deleted exclusive Durable Object namespace {identifier}.')
+          for name in workers_to_delete:
+              request(f'/workers/scripts/{urllib.parse.quote(name, safe="")}', 'DELETE')
+              print(f'Deleted Worker {name}.')
+          for kind, identifier in unique:
+              if kind == 'd1':
+                  request(f'/d1/database/{urllib.parse.quote(identifier, safe="")}', 'DELETE')
+                  print(f'Deleted exclusive D1 database {identifier}.')
+              elif kind == 'kv_namespace':
+                  request(f'/storage/kv/namespaces/{urllib.parse.quote(identifier, safe="")}', 'DELETE')
+                  print(f'Deleted exclusive KV namespace {identifier}.')
+          result = 'Deletion completed for all 21 selected Workers. Exclusive D1/KV/Durable Object resources were removed; resources referenced by any Worker outside the selected set were preserved.'
+          print('::notice title=Worker cleanup complete::' + result)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
+              output.write('## Worker cleanup\n\n' + result + '\n\nShared resources preserved: ' + (', '.join(f'{kind} {identifier} (used by {", ".join(users)})' for kind, identifier, users in shared) or 'none') + '\n')
+          PY
+
   audit-selected-workers:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_selected_workers == true }}
     runs-on: ubuntu-latest
@@ -219,7 +326,7 @@ jobs:
           PY
 
   deploy-preview:
-    if: ${{ inputs.inventory_workers != true && inputs.audit_selected_workers != true }}
+    if: ${{ inputs.inventory_workers != true && inputs.audit_selected_workers != true && inputs.delete_selected_workers != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
