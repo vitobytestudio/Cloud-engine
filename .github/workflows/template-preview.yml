@@ -44,7 +44,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
       PREVIEW_DB_NAME: water-shop-template-preview-0c157bc6
       PREVIEW_SHOP_ID: template-preview-0c157bc6
-      PREVIEW_WORKER_NAME: water-shop-preview-0c157bc6-47639120709
+      PREVIEW_WORKER_NAME: store-template-demo-0c157bc6
+      OLD_PREVIEW_WORKER_NAME: water-shop-preview-0c157bc6-47639120709
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -161,13 +162,22 @@ jobs:
         run: |
           set -euo pipefail
           preview_pin="$(openssl rand -hex 16)"
+          preview_session_secret="$(openssl rand -hex 32)"
           printf '%s' "$preview_pin" | npx wrangler secret put APP_PIN >/dev/null
+          printf '%s' "$preview_session_secret" | npx wrangler secret put SESSION_SECRET >/dev/null
+          unset preview_session_secret
           npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --yes --command "DELETE FROM auth_attempts WHERE shop_id='$PREVIEW_SHOP_ID'; DELETE FROM auth_credentials WHERE shop_id='$PREVIEW_SHOP_ID';"
           remaining="$(npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --json --command "SELECT CASE WHEN EXISTS (SELECT 1 FROM auth_credentials WHERE shop_id='$PREVIEW_SHOP_ID') THEN 1 ELSE 0 END AS configured;" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(data[0]["results"][0]["configured"])')"
           [[ "$remaining" == "0" ]] || { echo '::error::Preview PIN reset could not be verified; no PIN was displayed.'; exit 1; }
+          old_preview_removed=true
+          if ! npx wrangler delete "$OLD_PREVIEW_WORKER_NAME" --force >/dev/null 2>&1; then
+            old_preview_removed=false
+            echo '::warning::Could not remove the prior isolated preview Worker; the new URL is still active.'
+          fi
           {
-            echo '### Isolated preview login reset'
-            echo 'This random bootstrap PIN is for the isolated template preview only. Change it in Settings after signing in.'
+            echo '### Isolated template demo login reset'
+            echo 'A fresh random bootstrap PIN and session secret were set for the renamed isolated demo Worker; older preview sessions are invalidated. Change the PIN in Settings after signing in.'
+            echo "Prior preview Worker removed: $old_preview_removed"
             echo
             printf '**Preview PIN:** `%s`\n' "$preview_pin"
             echo
