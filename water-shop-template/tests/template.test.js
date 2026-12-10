@@ -20,7 +20,8 @@ assert.match(app, /const fetchWithTimeout=.*window\.AbortController/, 'API timeo
 assert.doesNotMatch(app, /AbortSignal\.timeout|\.flatMap\(|\.at\(|Object\.fromEntries/, 'app avoids newer convenience APIs that fail in older browser engines');
 assert.doesNotMatch(styles, /:has\(/, 'modal and responsive styling does not depend on CSS :has support');
 assert.match(serviceWorker, /Promise\.all\(APP_FILES\.map\(path => cache\.add\(path\)\.catch\(\(\) => null\)\)\)/, 'a slow or failed optional shell fetch cannot block service worker installation');
-assert.match(serviceWorker, /if \(cached\) \{[\s\S]*?return cached;/, 'cached application files render immediately while the service worker refreshes them');
+assert.match(serviceWorker, /event\.waitUntil\(refreshPromise\.then\(/, 'service worker lifetime is extended synchronously for Chrome compatibility');
+assert.match(serviceWorker, /event\.respondWith\(cachedPromise\.then\(cached => cached \|\| refreshPromise\)\)/, 'cached application files render immediately while they refresh');
 assert.doesNotMatch(serviceWorker, /APP_FILES = \[[^\]]*fonts\//, 'font downloads are deferred instead of blocking the offline shell cache');
 assert.match(app, /if\(!appReady&&localStorage\.getItem\(OFFLINE_KEY\)==='1'\)await renderCachedApp\(\)/, 'previously authorized users see local data before a slow API request finishes');
 assert.match(api, /const PIN_ITERATIONS = 100_000/, 'PIN derivation stays within the Cloudflare Workers Web Crypto limit');

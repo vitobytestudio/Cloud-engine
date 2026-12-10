@@ -1,4 +1,4 @@
-const CACHE_NAME = 'customer-shop-template-shell-v2';
+const CACHE_NAME = 'customer-shop-template-shell-v3';
 const APP_FILES = ['/index.html', '/app.js', '/styles.css'];
 
 self.addEventListener('install', event => {
@@ -24,22 +24,20 @@ self.addEventListener('fetch', event => {
   const isAppFile = url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/app.js' || url.pathname === '/styles.css' || url.pathname.startsWith('/fonts/');
   if (request.method !== 'GET' || url.origin !== self.location.origin || !isAppFile) return;
 
-  event.respondWith((async () => {
-    const cache = await caches.open(CACHE_NAME);
-    const cacheKey = url.pathname === '/' ? '/index.html' : request;
-    const cached = await cache.match(cacheKey);
-    const refresh = fetch(request).then(response => {
-      if (response.ok && response.type !== 'opaque') {
-        event.waitUntil(cache.put(cacheKey, response.clone()).catch(() => {}));
-      }
-      return response.ok ? response : cached || response;
-    }).catch(() => cached || (request.mode === 'navigate' ? cache.match('/index.html') : Response.error()));
-
-    // Render a previously cached shell immediately while refreshing it in the background.
-    if (cached) {
-      event.waitUntil(refresh.then(() => {}).catch(() => {}));
-      return cached;
+  const cacheKey = url.pathname === '/' ? '/index.html' : request;
+  const cachePromise = caches.open(CACHE_NAME);
+  const cachedPromise = cachePromise.then(cache => cache.match(cacheKey));
+  const refreshPromise = cachePromise.then(async cache => {
+    try {
+      const response = await fetch(request);
+      if (response.ok && response.type !== 'opaque') await cache.put(cacheKey, response.clone());
+      return response.ok ? response : (await cachedPromise) || response;
+    } catch {
+      return (await cachedPromise) || (request.mode === 'navigate' ? await cache.match('/index.html') : null) || Response.error();
     }
-    return refresh;
-  })());
+  });
+
+  // Register background work synchronously; Chrome requires waitUntil before event dispatch ends.
+  event.waitUntil(refreshPromise.then(() => {}, () => {}));
+  event.respondWith(cachedPromise.then(cached => cached || refreshPromise));
 });
