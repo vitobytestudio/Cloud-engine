@@ -71,9 +71,13 @@ jobs:
                   with urllib.request.urlopen(req, timeout=30) as response: payload = json.load(response)
               except urllib.error.HTTPError as error:
                   detail = error.read().decode('utf-8', 'replace')[:600]
-                  raise SystemExit(f'Cloudflare API {method} failed with HTTP {error.code}; stopping to avoid further partial deletion. {detail}')
+                  message = f'Cloudflare API {method} failed with HTTP {error.code}; stopping to avoid further partial deletion. {detail}'
+                  print(f'::error title=Cleanup stopped::{message}')
+                  raise SystemExit(message)
               if not payload.get('success'):
-                  raise SystemExit(f'Cloudflare API {method} returned an error; stopping to avoid further partial deletion.')
+                  message = f'Cloudflare API {method} returned an error; stopping to avoid further partial deletion.'
+                  print(f'::error title=Cleanup stopped::{message}')
+                  raise SystemExit(message)
               return payload
           def list_all(path):
               rows, page = [], 1
@@ -124,7 +128,9 @@ jobs:
           }
           for kind, identifier in unique:
               if identifier not in resource_lists.get(kind, set()):
-                  raise SystemExit(f'Aborted before deletion: exclusive {kind} resource {identifier} was not found in the account inventory.')
+                  message = f'Aborted before deletion: exclusive {kind} resource {identifier} was not found in the account inventory.'
+                  print(f'::error title=Cleanup stopped::{message}')
+                  raise SystemExit(message)
           print('Preflight passed: 21 requested Workers and all bound persistent data-resource inventories were readable.')
           print('Exclusive resource IDs to delete: ' + (', '.join(f'{kind}:{identifier}' for kind, identifier in unique) or 'none'))
           print('Shared resources preserved: ' + (', '.join(f'{kind}:{identifier} (also used by {", ".join(users)})' for kind, identifier, users in shared) or 'none'))
@@ -224,11 +230,19 @@ jobs:
                   others = sorted(name for name, bindings in bindings_by_worker.items() if name not in targets and any(resource_key(item) == key for item in bindings))
                   label = binding.get('name') or binding.get('bucket_name') or binding.get('queue_name') or binding.get('index_name') or binding.get('workflow_name') or key[1]
                   rows.append({'worker': worker, 'type': key[0], 'resource': str(label), 'id': key[1], 'shared_with': others})
+          resource_lists = {
+              'd1': {str(item.get('uuid') or item.get('id')) for item in list_all('/d1/database')},
+              'kv_namespace': {str(item.get('id')) for item in list_all('/storage/kv/namespaces')},
+              'durable_object_namespace': {str(item.get('id')) for item in list_all('/workers/durable_objects/namespaces')},
+          }
           report = ['Selected Workers: ' + str(len(targets)), 'Only persistent-data/service bindings are shown. “Other Workers” lists references outside the selected set.']
           if rows:
               for row in rows:
                   shared = ', '.join(row['shared_with']) if row['shared_with'] else 'none found'
                   report.append(f"{row['worker']} | {row['type']} | {row['resource']} | id={row['id']} | other Workers: {shared}")
+                  if row['type'] in resource_lists:
+                      state = 'present' if row['id'] in resource_lists[row['type']] else 'missing'
+                      report.append(f"RESOURCE CHECK | {row['type']} | id={row['id']} | {state}")
           else: report.append('No persistent-data bindings were returned for the selected Workers.')
           report.append('This is a read-only inventory. No Workers, databases, buckets, namespaces, or data were deleted.')
           text = '\n'.join(report)
