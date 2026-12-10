@@ -236,6 +236,8 @@ jobs:
               'durable_object_namespace': {str(item.get('id')) for item in list_all('/workers/durable_objects/namespaces')},
           }
           report = ['Selected Workers: ' + str(len(targets)), 'Only persistent-data/service bindings are shown. “Other Workers” lists references outside the selected set.']
+          for kind, values in resource_lists.items():
+              report.append(f"{kind} inventory count={len(values)}; sample IDs={', '.join(sorted(values)[:8]) or 'none'}")
           if rows:
               for row in rows:
                   shared = ', '.join(row['shared_with']) if row['shared_with'] else 'none found'
