@@ -6,6 +6,8 @@ import { IDBDatabase, indexedDB } from 'fake-indexeddb';
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
 const api = await readFile(new URL('../src/index.js', import.meta.url), 'utf8');
+const styles = await readFile(new URL('../public/styles.css', import.meta.url), 'utf8');
+const serviceWorker = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
 assert.match(api, /state\.products\.length > 1000/, 'full-state response guard allows at most 1,000 products');
 assert.match(api, /counts\.product > 1000/, 'incremental sync guard allows at most 1,000 products');
 assert.match(api, /const results = await env\.DB\.batch\(/, 'PIN credential update and rate-limit cleanup are committed atomically');
@@ -14,6 +16,13 @@ assert.match(api, /shopId, demoMode: env\.DEMO_MODE/, 'authorized state response
 assert.match(api, /demoMode: env\.DEMO_MODE === 'true'/, 'only explicitly configured preview Workers expose demo mode');
 assert.match(app, /settings:\{theme:'orange',demoData:true\}/, 'fictional preview records match the requested orange theme');
 assert.match(app, /dateDefault=\$\('#purchaseDate'\)\?\.value\|\|todayISO\(\)/, 'new purchase invoices default to today instead of an invisible required date');
+assert.match(app, /const fetchWithTimeout=.*window\.AbortController/, 'API timeouts use a broadly supported AbortController fallback');
+assert.doesNotMatch(app, /AbortSignal\.timeout|\.flatMap\(|\.at\(|Object\.fromEntries/, 'app avoids newer convenience APIs that fail in older browser engines');
+assert.doesNotMatch(styles, /:has\(/, 'modal and responsive styling does not depend on CSS :has support');
+assert.match(serviceWorker, /Promise\.all\(APP_FILES\.map\(path => cache\.add\(path\)\.catch\(\(\) => null\)\)\)/, 'a slow or failed optional shell fetch cannot block service worker installation');
+assert.match(serviceWorker, /if \(cached\) \{[\s\S]*?return cached;/, 'cached application files render immediately while the service worker refreshes them');
+assert.doesNotMatch(serviceWorker, /APP_FILES = \[[^\]]*fonts\//, 'font downloads are deferred instead of blocking the offline shell cache');
+assert.match(app, /if\(!appReady&&localStorage\.getItem\(OFFLINE_KEY\)==='1'\)await renderCachedApp\(\)/, 'previously authorized users see local data before a slow API request finishes');
 assert.match(api, /const PIN_ITERATIONS = 100_000/, 'PIN derivation stays within the Cloudflare Workers Web Crypto limit');
 assert.match(api, /iterations > PIN_ITERATIONS/, 'saved PIN hashes above the runtime-supported limit are rejected safely');
 assert.match(api, /env\.APP_PIN/, 'a Worker Secret is used only as the initial bootstrap PIN');
@@ -27,6 +36,7 @@ const window = new JSDOM(html, {
 window.scrollTo = () => {};
 window.AbortSignal = AbortSignal;
 window.TextEncoder = TextEncoder;
+window.AbortController = undefined; // Exercise the no-AbortController browser fallback.
 window.indexedDB = indexedDB;
 window.HTMLCanvasElement.prototype.getContext = () => ({
   scale() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
