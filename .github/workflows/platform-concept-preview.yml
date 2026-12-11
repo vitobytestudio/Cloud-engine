@@ -1,0 +1,52 @@
+name: Deploy isolated platform UI review
+
+on:
+  push:
+    branches: [arena/0c157bc6-cloud-engine]
+    paths:
+      - 'platform-concept/**'
+      - '.github/workflows/platform-concept-preview.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-concept-review
+  cancel-in-progress: false
+
+jobs:
+  verify-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: water-shop-template/package-lock.json
+      - name: Check concept translations, security headers, and local assets
+        run: node platform-concept/scripts/check.mjs
+      - name: Check JavaScript syntax
+        run: node --check platform-concept/site/app.js
+      - name: Install the existing test toolchain
+        working-directory: water-shop-template
+        run: npm ci --no-audit --no-fund
+      - name: Run current template checks and regression tests
+        working-directory: water-shop-template
+        run: |
+          npm run check
+          npm test
+      - name: Validate deployment credentials without displaying them
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Missing CLOUDFLARE_API_TOKEN Actions secret'; exit 1; }
+          [[ -n "$CLOUDFLARE_ACCOUNT_ID" ]] || { echo '::error::Missing Cloudflare account ID'; exit 1; }
+          echo 'Deployment credentials are present; secret values were not printed.'
+      - name: Deploy static concept to its isolated review Worker
+        working-directory: platform-concept
+        run: ../water-shop-template/node_modules/.bin/wrangler deploy --config wrangler.toml
