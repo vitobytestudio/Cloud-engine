@@ -312,3 +312,146 @@ test('rejects oversized and non-JSON login requests before credential checks', a
   assert.equal((await worker.fetch(wrongType, env)).status, 415);
   db.close();
 });
+
+function merchantRequest(path, method = 'GET', { body, cookie, csrf, requestOrigin = origin, contentType = 'application/json' } = {}) {
+  const headers = { Origin: requestOrigin, 'CF-Connecting-IP': '192.0.2.33' };
+  if (cookie) headers.Cookie = cookie;
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+  if (body !== undefined && contentType) headers['Content-Type'] = contentType;
+  return new Request(`${origin}${path}`, { method, headers,
+    body: body === undefined ? undefined : contentType === 'application/json' ? JSON.stringify(body) : body });
+}
+
+test('creates a private merchant workspace, encrypts contact details, and starts an authenticated seven-day trial', async () => {
+  const { db, sqlite, tenantDb, tenantSqlite } = makeDatabase();
+  const env = makeEnv(db, {
+    TENANT_DATA_DB: tenantDb,
+    FIELD_ENCRYPTION_ACTIVE_VERSION: '1',
+    FIELD_ENCRYPTION_KEY_V1: testFieldKey,
+  });
+  const password = 'merchant-test-password-very-long-123!';
+  const signup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
+    body: { slug: 'atlas-wholesale', displayName: 'مستودع الأطلس', ownerName: 'اسم اصطناعي',
+      ownerContact: 'synthetic@example.test', password },
+  }), env);
+  assert.equal(signup.status, 201);
+  const payload = await signup.json();
+  assert.equal(payload.authenticated, true);
+  assert.equal(payload.store.slug, 'atlas-wholesale');
+  assert.equal(Date.parse(payload.store.trialEndsAt) - Date.now() > 6 * 24 * 60 * 60 * 1000, true);
+  assert.equal(signup.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
+  const cookie = signup.headers.get('Set-Cookie');
+  assert.match(cookie, /^__Host-sayyer_merchant=/u);
+  assert.match(cookie, /; Secure; HttpOnly; SameSite=Strict$/u);
+  assert.doesNotMatch(cookie, new RegExp(password));
+  assert.equal(JSON.stringify(payload).includes(password), false);
+
+  const account = sqlite.prepare('SELECT password_hash, password_salt FROM merchant_accounts WHERE store_id = ?').get(
+    sqlite.prepare('SELECT store_id FROM stores WHERE slug = ?').get('atlas-wholesale').store_id);
+  assert.ok(account.password_hash.length >= 40);
+  assert.notEqual(account.password_hash, password);
+  assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM tenant_state').get().n, 1);
+  const stored = sqlite.prepare('SELECT owner_name_ciphertext, owner_contact_ciphertext, encryption_key_version FROM stores WHERE slug = ?').get('atlas-wholesale');
+  assert.equal(stored.encryption_key_version, 1);
+  assert.doesNotMatch(stored.owner_contact_ciphertext, /synthetic@example\.test/u);
+  assert.doesNotMatch(stored.owner_name_ciphertext, /اسم اصطناعي/u);
+
+  const sessionCookie = cookie.split(';')[0];
+  const sessionResponse = await worker.fetch(merchantRequest('/api/merchant/session', 'GET', { cookie: sessionCookie }), env);
+  assert.equal(sessionResponse.status, 200);
+  assert.equal((await sessionResponse.json()).store.slug, 'atlas-wholesale');
+  const overview = await worker.fetch(merchantRequest('/api/merchant/overview', 'GET', { cookie: sessionCookie }), env);
+  assert.equal(overview.status, 200);
+  assert.equal((await overview.json()).stats.product_count, 0);
+  const settings = await worker.fetch(merchantRequest('/api/merchant/settings', 'GET', { cookie: sessionCookie }), env);
+  assert.equal(settings.status, 404, 'merchant API intentionally exposes no settings surface');
+  const noCsrfAgent = await worker.fetch(merchantRequest('/api/merchant/agent', 'POST', {
+    cookie: sessionCookie, body: { message: 'كم المخزون؟' },
+  }), env);
+  assert.equal(noCsrfAgent.status, 403);
+  const noProvider = await worker.fetch(merchantRequest('/api/merchant/agent', 'POST', {
+    cookie: sessionCookie, csrf: payload.csrfToken, body: { message: 'كم المخزون؟' },
+  }), env);
+  assert.equal(noProvider.status, 503);
+  assert.deepEqual(await noProvider.json(), { error: 'agent_unavailable' });
+
+  const wrongPassword = await worker.fetch(merchantRequest('/api/merchant/login', 'POST', {
+    body: { slug: 'atlas-wholesale', password: 'incorrect-password-123!' },
+  }), env);
+  assert.equal(wrongPassword.status, 401);
+  assert.deepEqual(await wrongPassword.json(), { error: 'invalid_credentials' });
+  const loginResponse = await worker.fetch(merchantRequest('/api/merchant/login', 'POST', {
+    body: { slug: 'atlas-wholesale', password },
+  }), env);
+  assert.equal(loginResponse.status, 200);
+  assert.match(loginResponse.headers.get('Set-Cookie'), /^__Host-sayyer_merchant=/u);
+  const logout = await worker.fetch(merchantRequest('/api/merchant/logout', 'POST', {
+    cookie: loginResponse.headers.get('Set-Cookie').split(';')[0],
+    csrf: (await loginResponse.json()).csrfToken, body: {},
+  }), env);
+  assert.equal(logout.status, 200);
+  db.close();
+});
+
+test('serves merchant workspaces only through their private slug route and hides direct dashboard assets', async () => {
+  const requestedAssets = [];
+  const assets = { async fetch(request) {
+    const pathname = new URL(request.url).pathname;
+    requestedAssets.push(pathname);
+    return new Response(`asset:${pathname}`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  } };
+  const { db } = makeDatabase();
+  const env = makeEnv(db, { ASSETS: assets });
+  const workspace = await worker.fetch(new Request(`${origin}/s/atlas-wholesale`), env);
+  assert.equal(workspace.status, 200);
+  assert.equal(await workspace.text(), 'asset:/merchant.html');
+  assert.equal(workspace.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
+  assert.equal(workspace.headers.get('Cache-Control'), 'no-store');
+  const signup = await worker.fetch(new Request(`${origin}/signup`), env);
+  assert.equal(signup.status, 200);
+  assert.equal(await signup.text(), 'asset:/signup.html');
+  for (const path of ['/merchant.html', '/signup.html']) {
+    assert.equal((await worker.fetch(new Request(`${origin}${path}`), env)).status, 404);
+  }
+  assert.deepEqual(requestedAssets, ['/merchant.html', '/signup.html']);
+  db.close();
+});
+
+test('agent actions are tenant-bound, require confirmation and CSRF, and cannot address settings', async () => {
+  const { db, sqlite, tenantDb, tenantSqlite } = makeDatabase();
+  const env = makeEnv(db, { TENANT_DATA_DB: tenantDb });
+  const signup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
+    body: { slug: 'stockroom-one', displayName: 'مستودع واحد', password: 'action-test-password-very-long-12!' },
+  }), env);
+  assert.equal(signup.status, 201);
+  const signupBody = await signup.json();
+  const cookie = signup.headers.get('Set-Cookie').split(';')[0];
+  const csrf = signupBody.csrfToken;
+  const create = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'create_product', name: 'صندوق تجريبي', sku: 'BOX-1', stock: 5,
+      retailPriceMinor: 12500, wholesalePriceMinor: 10000 } },
+  }), env);
+  assert.equal(create.status, 201);
+  const created = await create.json();
+  assert.equal((await (await worker.fetch(merchantRequest('/api/merchant/session', 'GET', { cookie }), env)).json()).store.slug,
+    'stockroom-one');
+  const tenantId = sqlite.prepare("SELECT store_id FROM stores WHERE slug = 'stockroom-one'").get()?.store_id;
+  const product = tenantSqlite.prepare('SELECT tenant_id, stock_on_hand FROM products WHERE product_id = ?').get(created.productId);
+  assert.equal(product.tenant_id, tenantId);
+  assert.equal(product.stock_on_hand, 5);
+  const noCsrf = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, body: { action: { type: 'adjust_stock', productId: created.productId, delta: 2 } },
+  }), env);
+  assert.equal(noCsrf.status, 403);
+  const adjust = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'adjust_stock', productId: created.productId, delta: 3 } },
+  }), env);
+  assert.equal(adjust.status, 200);
+  assert.equal((await adjust.json()).stock, 8);
+  assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(product.tenant_id, created.productId).stock_on_hand, 8);
+  assert.equal(tenantSqlite.prepare("SELECT count(*) AS n FROM tenant_audit_events WHERE tenant_id = ? AND action = 'inventory.adjusted'")
+    .get(product.tenant_id).n, 1);
+  assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM tenant_state WHERE tenant_id = ?').get(product.tenant_id).n, 1);
+  db.close();
+});

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer">
+  <meta name="description" content="مساحة تشغيل خاصة بالتاجر على منصة سير.">
+  <title>مساحة التاجر — سير</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/merchant.css">
+  <script src="/merchant.js" defer></script>
+</head>
+<body class="merchant-body">
+  <main class="merchant-auth" id="authScreen">
+    <section class="auth-card"><a class="merchant-brand" href="/" aria-label="Sayyer"><span>س</span><b>سير</b></a>
+      <div class="auth-heading"><span class="eyebrow">مساحة خاصة ومشفّرة</span><h1>مرحباً بعودتك</h1><p id="authDescription">سجّل الدخول لإدارة نشاطك التجاري.</p></div>
+      <form id="merchantLoginForm"><label for="merchantPassword">كلمة المرور</label><input id="merchantPassword" name="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" required><p class="auth-error" id="loginError" role="alert" hidden></p><button class="primary-button" type="submit">دخول آمن <span>←</span></button></form>
+      <p class="auth-foot">هذه المساحة خاصة بالتاجر. رابط المتجر وحده لا يمنح الدخول.</p><a href="/signup" class="signup-link">إنشاء مساحة تجارية وتجربة مجانية <span>←</span></a>
+    </section>
+    <div class="auth-art" aria-hidden="true"><div class="auth-globe"></div><div class="auth-art-copy"><span>OPERATION SPACE</span><h2>كل تجارتك.<br>في مكان واحد.</h2><p>مخزون أوضح. قرارات أهدأ. والوكيل قريب منك.</p></div><b class="auth-art-mark">سير · SAYYER</b></div>
+  </main>
+  <div class="merchant-app" id="merchantApp" hidden>
+    <aside class="merchant-sidebar" id="merchantSidebar"><a class="merchant-brand" href="/s/" id="brandLink"><span>س</span><b>سير</b></a>
+      <div class="workspace-badge"><span class="workspace-avatar" id="storeAvatar">س</span><span><small>مساحة النشاط</small><b id="storeName">نشاطك التجاري</b></span></div>
+      <nav class="merchant-nav" aria-label="أقسام لوحة التاجر"><span class="nav-caption">مساحة التشغيل</span><button class="nav-item active" data-view="overview"><i>▦</i>نظرة عامة</button><button class="nav-item" data-view="inventory"><i>◇</i>المخزون والمنتجات</button><button class="nav-item" data-view="sales"><i>↗</i>المبيعات والطلبات</button><button class="nav-item" data-view="agent"><i>✳</i>وكيل سير <span class="agent-live-dot"></span></button></nav>
+      <div class="sidebar-bottom"><span class="secure-status"><i></i><span><b>جلسة محمية</b><small>بيانات نشاطك معزولة</small></span></span><button class="logout-button" id="logoutButton" type="button">تسجيل الخروج <span>↗</span></button></div>
+    </aside>
+    <main class="merchant-main"><header class="merchant-topbar"><button class="mobile-menu" id="menuButton" type="button" aria-label="فتح القائمة">☰</button><div class="breadcrumbs"><span id="crumbStore">نشاطك</span><i>/</i><b id="crumbView">نظرة عامة</b></div><div class="topbar-actions"><span class="trial-badge" id="trialBadge">تجربة سير</span><span class="topbar-avatar" id="topAvatar">س</span></div></header>
+      <section class="view-section" id="overviewView"><div class="view-heading"><div><span class="eyebrow">مساحة تجارتك</span><h1>صباح الخير، <em id="welcomeName">أهلاً بك</em></h1><p>إليك نظرة سريعة على نشاطك ومخزونك.</p></div><button class="primary-button compact" id="newProductButton" type="button">＋ إضافة منتج</button></div>
+        <div class="metric-grid"><article class="metric-card"><span>المنتجات النشطة</span><b id="metricProducts">—</b><small>في مساحة نشاطك</small></article><article class="metric-card"><span>الوحدات بالمخزون</span><b id="metricStock">—</b><small>إجمالي الكميات المتاحة</small></article><article class="metric-card"><span>تنبيهات المخزون</span><b id="metricLowStock">—</b><small>منتجات تحتاج مراجعة</small></article><article class="metric-card metric-dark"><span>عمليات البيع</span><b id="metricSales">—</b><small>سجل عملياتك</small></article></div>
+        <div class="dashboard-grid"><section class="panel product-panel"><div class="panel-heading"><div><span class="eyebrow">المخزون</span><h2>منتجاتك الأخيرة</h2></div><button class="subtle-button" data-view="inventory">عرض الكل <span>←</span></button></div><div class="product-list" id="productList"><div class="empty-dashboard">جارٍ تحميل بيانات نشاطك…</div></div></section>
+          <section class="panel agent-teaser"><div class="agent-teaser-top"><span class="agent-spark">✳</span><span class="agent-state"><i></i>متاح الآن</span></div><span class="eyebrow">وكيل سير</span><h2>اسأل وكيلك.<br><em>وتابع تجارتك.</em></h2><p>اكتب سؤالك أو أرسل رسالة صوتية بالدارجة أو العربية أو الفرنسية.</p><button class="primary-button" data-view="agent" type="button">افتح الوكيل <span>←</span></button></section>
+        </div>
+      </section>
+      <section class="view-section" id="inventoryView" hidden><div class="view-heading"><div><span class="eyebrow">إدارة المخزون</span><h1>المخزون <em>والمنتجات</em></h1><p>تابع المنتجات والكميات المتوفرة في نشاطك.</p></div><button class="primary-button compact" id="inventoryAddButton" type="button">＋ إضافة منتج</button></div><section class="panel inventory-panel"><div class="table-scroll"><table><thead><tr><th>المنتج</th><th>المعرّف</th><th>الكمية</th><th>سعر الجملة</th><th>الحالة</th></tr></thead><tbody id="inventoryRows"></tbody></table></div><div class="empty-dashboard" id="inventoryEmpty" hidden>لا توجد منتجات بعد. اطلب من وكيل سير إضافة أول منتج.</div></section></section>
+      <section class="view-section" id="salesView" hidden><div class="view-heading"><div><span class="eyebrow">متابعة النشاط</span><h1>المبيعات <em>والطلبات</em></h1><p>آخر العمليات المسجلة في مساحة نشاطك.</p></div></div><section class="panel inventory-panel"><div class="table-scroll"><table><thead><tr><th>رقم العملية</th><th>النوع</th><th>الحالة</th><th>الإجمالي</th><th>التاريخ</th></tr></thead><tbody id="salesRows"></tbody></table></div><div class="empty-dashboard" id="salesEmpty" hidden>ستظهر عمليات البيع هنا عند إضافتها.</div></section></section>
+      <section class="view-section agent-view" id="agentView" hidden><div class="view-heading"><div><span class="eyebrow">مساعد أعمالك</span><h1>وكيل سير <em>معك في كل خطوة</em></h1><p>يفهم نشاطك ومخزونك. لا يطّلع على إعداداتك ولا يغيّرها.</p></div><span class="agent-state"><i></i>متاح الآن</span></div><div class="agent-workspace"><div class="agent-conversation" id="agentConversation" aria-live="polite"><div class="agent-message agent-assistant"><span class="agent-avatar">✳</span><p>أهلاً! أنا وكيل سير. اسألني عن المخزون والمبيعات، أو اطلب مني تنفيذ إجراء في مساحة نشاطك. ستراجع أي تغيير وتوافق عليه قبل تطبيقه.</p></div></div><form class="agent-composer" id="agentForm"><button class="voice-button" id="voiceButton" type="button" aria-label="تسجيل رسالة صوتية" title="تسجيل صوتي">🎙</button><textarea id="agentMessage" rows="1" maxlength="1600" placeholder="اكتب سؤالك…" aria-label="رسالة إلى وكيل سير"></textarea><button class="send-button" type="submit" aria-label="إرسال">↑</button></form><p class="agent-privacy-note" id="voiceStatus">لا نسجل صوتك أو نخزّنه؛ يرسل للتفريغ ثم يُحذف.</p></div></section>
+      <footer class="merchant-footer"><span>© <span id="footerYear"></span> سير · Sayyer</span><span>إعدادات الحساب خارج صلاحية الوكيل.</span></footer>
+    </main>
+  </div>
+  <dialog class="product-dialog" id="productDialog"><form id="productForm"><div class="dialog-title"><div><span class="eyebrow">اقتراح من وكيل سير</span><h2>مراجعة الإجراء</h2></div><button class="dialog-close" id="dialogClose" type="button" aria-label="إغلاق">×</button></div><p class="action-summary" id="actionSummary"></p><div id="actionFields"></div><p class="dialog-warning">لن يُنفّذ أي تغيير قبل موافقتك. إعدادات الحساب غير متاحة للوكيل.</p><p class="auth-error" id="actionError" role="alert" hidden></p><div class="dialog-actions"><button class="subtle-button" id="actionCancel" type="button">إلغاء</button><button class="primary-button" type="submit">موافقة وتنفيذ <span>←</span></button></div></form></dialog>
+  <div class="mobile-backdrop" id="mobileBackdrop" hidden></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body></html>

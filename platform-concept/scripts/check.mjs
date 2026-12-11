@@ -11,6 +11,11 @@ const publicJs = await readFile(path.join(site, 'landing.js'), 'utf8');
 const adminHtml = await readFile(path.join(site, 'admin.html'), 'utf8');
 const adminCss = await readFile(path.join(site, 'styles.css'), 'utf8');
 const adminJs = await readFile(path.join(site, 'app.js'), 'utf8');
+const signupHtml = await readFile(path.join(site, 'signup.html'), 'utf8');
+const signupJs = await readFile(path.join(site, 'signup.js'), 'utf8');
+const merchantHtml = await readFile(path.join(site, 'merchant.html'), 'utf8');
+const merchantJs = await readFile(path.join(site, 'merchant.js'), 'utf8');
+const merchantCss = await readFile(path.join(site, 'merchant.css'), 'utf8');
 const headers = await readFile(path.join(site, '_headers'), 'utf8');
 const wrangler = await readFile(path.join(root, 'wrangler.toml'), 'utf8');
 
@@ -29,7 +34,18 @@ assert.match(publicCss, /:root\[dir=ltr\] \.hero h1[\s\S]*?letter-spacing:-\.015
 assert.match(publicCss, /background:#101010/, 'the hero establishes the carbon-black identity');
 assert.match(adminCss, /--orange:#ff681d/, 'the manager UI shares the orange and black brand palette');
 assert.match(publicHtml, /7 أيام|7 days|7 jours/u, 'public site explains the seven-day free trial');
-assert.match(publicHtml, /href="#plans"/, 'public calls to action lead to the trial and plans');
+assert.match(publicHtml, /href="#plans"/, 'public navigation can reach the trial and plans');
+assert.match(publicHtml, /href="\/signup"/, 'public calls to action lead to merchant registration');
+assert.match(signupHtml, /id="signupForm"[\s\S]*name="password"/, 'signup page captures credentials without embedding them in the public landing');
+assert.match(signupJs, /\/api\/merchant\/register/, 'signup posts only to the merchant registration API');
+assert.match(signupJs, /location\.assign[\s\S]*result\.store\.slug/, 'successful signup opens the trader-specific workspace');
+assert.match(merchantHtml, /id="authScreen"[\s\S]*id="merchantApp"/, 'merchant dashboard separates authentication from private business data');
+assert.match(merchantJs, /\/api\/merchant\/session[\s\S]*\/api\/merchant\/overview/, 'merchant dashboard restores an authenticated tenant session');
+assert.match(merchantJs, /X-CSRF-Token/, 'merchant mutations carry CSRF protection');
+assert.match(merchantJs, /getUserMedia\(\{ audio: true \}\)[\s\S]*\/api\/merchant\/agent\/audio/, 'merchant agent supports private voice recordings');
+assert.match(merchantJs, /showActionDialog|openActionDialog/, 'agent mutations require explicit merchant review');
+assert.match(merchantCss, /--merchant-orange|#ff681d/, 'merchant dashboard shares the Sayyer orange palette');
+
 assert.doesNotMatch(publicHtml, /admin\.html|دخول الإدارة/u, 'public navigation does not expose manager-only resources');
 assert.doesNotMatch(publicHtml, /<script(?![^>]*\bsrc=)[^>]*>/i, 'public HTML has no inline scripts');
 assert.doesNotMatch(publicHtml, /\sstyle\s*=/i, 'public HTML has no inline styles');

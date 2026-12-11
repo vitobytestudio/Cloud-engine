@@ -26,6 +26,17 @@ const subdomain = workersSubdomainResult?.subdomain;
 if (typeof subdomain !== 'string' || !/^[a-z0-9-]+$/u.test(subdomain)) {
   throw new Error('A workers.dev subdomain is not enabled on this Cloudflare account.');
 }
+const preferredWorkerName = process.env.SAYYER_WORKER_NAME;
+if (preferredWorkerName && !/^[a-z0-9][a-z0-9-]{0,56}[a-z0-9]$/u.test(preferredWorkerName)) {
+  throw new Error('Configured Sayyer Worker name is invalid.');
+}
+const scripts = await cloudflare('/workers/scripts?per_page=100');
+if (!Array.isArray(scripts)) throw new Error('Cloudflare Worker inventory response was unexpected.');
+const occupiedNames = new Set(scripts.map(script => script.id).filter(name => typeof name === 'string'));
+const workerName = preferredWorkerName || (occupiedNames.has('sayyer') ? 'sayyer-platform' : 'sayyer');
+if (workerName === 'sayyer' && occupiedNames.has('sayyer') && !preferredWorkerName) {
+  throw new Error('The short Sayyer Worker name is already reserved; set SAYYER_WORKER_NAME to an owned Worker name before deploying.');
+}
 
 const databases = [];
 for (let page = 1; page <= 20; page += 1) {
@@ -48,8 +59,8 @@ async function ensureDatabase(name) {
 
 const controlPlaneId = await ensureDatabase('sayyer-control-plane');
 const tenantShardId = await ensureDatabase('sayyer-tenant-shard-primary');
-const origin = `https://sayyer-platform.${subdomain}.workers.dev`;
-const config = `name = "sayyer-platform"
+const origin = `https://${workerName}.${subdomain}.workers.dev`;
+const config = `name = "${workerName}"
 main = "worker.js"
 compatibility_date = "2026-11-29"
 workers_dev = true
@@ -61,6 +72,7 @@ run_worker_first = true
 
 [vars]
 ADMIN_ORIGIN = "${origin}"
+CLOUDFLARE_ACCOUNT_ID = "${accountId}"
 INITIAL_TENANT_SHARD_KEY = "sayyer-primary"
 FIELD_ENCRYPTION_ACTIVE_VERSION = "1"
 
@@ -80,6 +92,6 @@ const root = path.resolve('platform-core');
 await writeFile(path.join(root, 'wrangler.production.generated.toml'), config, { mode: 0o600 });
 if (process.env.GITHUB_OUTPUT) {
   const { appendFile } = await import('node:fs/promises');
-  await appendFile(process.env.GITHUB_OUTPUT, `control_plane_id=${controlPlaneId}\ntenant_shard_id=${tenantShardId}\npublic_url=${origin}\n`);
+  await appendFile(process.env.GITHUB_OUTPUT, `control_plane_id=${controlPlaneId}\ntenant_shard_id=${tenantShardId}\npublic_url=${origin}\nworker_name=${workerName}\n`);
 }
 console.log(`Prepared Sayyer production bindings for ${origin}. Database IDs were recorded as workflow outputs.`);

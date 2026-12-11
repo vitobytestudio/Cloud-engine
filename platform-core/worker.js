@@ -1,4 +1,5 @@
 import { encryptField, fieldKeyringFromEnv } from './field-crypto.js';
+import { handleMerchantApi, isMerchantWorkspacePath } from './merchant.js';
 
 const SESSION_COOKIE = '__Host-platform_admin';
 const SESSION_TTL_SECONDS = 8 * 60 * 60;
@@ -399,6 +400,7 @@ function validCsrf(request, session, env) {
 
 async function route(request, env) {
   const url = new URL(request.url);
+  if (url.pathname.startsWith('/api/merchant/')) return handleMerchantApi(request, env, url.pathname);
   if (url.pathname === '/api/admin/login' && request.method === 'POST') {
     return handleLogin(request, env, Math.floor(Date.now() / 1000));
   }
@@ -456,7 +458,22 @@ export default {
       const url = new URL(request.url);
       if (url.pathname.startsWith('/api/')) return await route(request, env);
       if (!env.ASSETS) return json({ error: 'not_found' }, 404);
-      if (['/admin.html', '/admin', '/admin/'].includes(url.pathname)) return json({ error: 'not_found' }, 404);
+      if (['/admin.html', '/admin', '/admin/', '/merchant.html', '/signup.html'].includes(url.pathname)) return json({ error: 'not_found' }, 404);
+      if (!['GET', 'HEAD'].includes(request.method) && (url.pathname === '/signup' || isMerchantWorkspacePath(url.pathname))) return json({ error: 'not_found' }, 404);
+      if (url.pathname === '/signup' || url.pathname === '/signup/') {
+        const signupUrl = new URL(request.url); signupUrl.pathname = '/signup.html';
+        const asset = await env.ASSETS.fetch(new Request(signupUrl, request));
+        const headers = new Headers(asset.headers); headers.set('Cache-Control', 'no-store');
+        headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive'); headers.set('Referrer-Policy', 'no-referrer');
+        return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
+      }
+      if (isMerchantWorkspacePath(url.pathname)) {
+        const merchantUrl = new URL(request.url); merchantUrl.pathname = '/merchant.html';
+        const asset = await env.ASSETS.fetch(new Request(merchantUrl, request));
+        const headers = new Headers(asset.headers); headers.set('Cache-Control', 'no-store');
+        headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive'); headers.set('Referrer-Policy', 'no-referrer');
+        return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
+      }
       if (await isManagerRoute(url.pathname)) {
         if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'not_found' }, 404);
         const adminUrl = new URL(request.url);

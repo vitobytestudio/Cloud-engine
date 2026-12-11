@@ -5,11 +5,12 @@
   "scripts": {
     "test:schema": "node --test tests/schema.test.mjs",
     "test:worker": "node --test tests/worker.test.mjs",
+    "test:merchant-agent": "node --test tests/merchant-agent.test.mjs",
     "test:crypto": "node --test tests/field-crypto.test.mjs",
     "apply:control-local": "npx --yes wrangler@4.173.1 d1 migrations apply cloud-engine-control-plane-local-test --local --config wrangler.control-plane.toml && npx --yes wrangler@4.173.1 d1 execute cloud-engine-control-plane-local-test --local --config wrangler.control-plane.toml --file database/local-test-seed.sql",
     "apply:shard-local": "npx --yes wrangler@4.173.1 d1 migrations apply cloud-engine-tenant-shard-local-test --local --config wrangler.tenant-shard.toml",
     "apply:both-local": "npm run apply:control-local && npm run apply:shard-local",
     "dev:local": "npx --yes wrangler@4.173.1 dev --local --config wrangler.worker.local.toml --ip 0.0.0.0 --port 8787",
-    "check": "npm run test:schema && npm run test:crypto && npm run test:worker"
+    "check": "npm run test:schema && npm run test:crypto && npm run test:merchant-agent && npm run test:worker"
   }
 }

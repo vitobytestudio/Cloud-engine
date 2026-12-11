@@ -6,6 +6,7 @@ compatibility_date = "2026-11-29"
 [assets]
 directory = "../platform-concept/site"
 binding = "ASSETS"
+run_worker_first = true
 
 [vars]
 ADMIN_ORIGIN = "http://localhost:8787"

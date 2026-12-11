@@ -1,0 +1,437 @@
+import { encryptField, fieldKeyringFromEnv } from './field-crypto.js';
+import { merchantAgentReply, transcribeMerchantAudio } from './merchant-agent.js';
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const COOKIE = '__Host-sayyer_merchant';
+const SESSION_TTL = 8 * 60 * 60;
+const PASSWORD_ITERATIONS = 210_000;
+const MAX_JSON_BYTES = 12_000;
+const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+const RESERVED_SLUGS = new Set(['admin', 'api', 'assets', 'login', 'signup', 'settings', 'help', 'support', 's', 'www']);
+
+function json(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), { status, headers: {
+    'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    ...headers,
+  } });
+}
+function encode(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+}
+function decode(value) {
+  const normalized = value.replaceAll('-', '+').replaceAll('_', '/');
+  return Uint8Array.from(atob(normalized + '='.repeat((4 - normalized.length % 4) % 4)), c => c.charCodeAt(0));
+}
+function equal(a, b) {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let i = 0; i < a.length; i += 1) difference |= a[i] ^ b[i];
+  return difference === 0;
+}
+async function mac(secret, value) {
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(value)));
+}
+async function sign(payload, secret) {
+  const body = encode(encoder.encode(JSON.stringify(payload)));
+  return `${body}.${encode(await mac(secret, body))}`;
+}
+function readCookie(request) {
+  for (const part of (request.headers.get('Cookie') || '').split(';')) {
+    const at = part.indexOf('=');
+    if (at > 0 && part.slice(0, at).trim() === COOKIE) return part.slice(at + 1).trim();
+  }
+  return null;
+}
+function originAllowed(request, env) {
+  try {
+    const expected = new URL(env.ADMIN_ORIGIN).origin;
+    return new URL(request.url).origin === expected && request.headers.get('Origin') === expected;
+  } catch { return false; }
+}
+function csrfAllowed(request, session, env) {
+  const supplied = encoder.encode(request.headers.get('X-CSRF-Token') || '');
+  const expected = encoder.encode(session.csrf);
+  return originAllowed(request, env) && equal(supplied, expected);
+}
+async function readBytes(request, maxBytes) {
+  const declared = Number(request.headers.get('Content-Length') || 0);
+  if (declared > maxBytes) return null;
+  const reader = request.body?.getReader();
+  if (!reader) return null;
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) { await reader.cancel(); return null; }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return bytes;
+}
+async function readJson(request, maxBytes = MAX_JSON_BYTES) {
+  const declared = Number(request.headers.get('Content-Length') || 0);
+  if (declared > maxBytes) return null;
+  const reader = request.body?.getReader();
+  if (!reader) return null;
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) { await reader.cancel(); return null; }
+    chunks.push(value);
+  }
+  try {
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    return JSON.parse(decoder.decode(bytes));
+  } catch { return null; }
+}
+async function derivePassword(password, salt, iterations = PASSWORD_ITERATIONS) {
+  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256));
+}
+function passwordValid(password) {
+  return typeof password === 'string' && password.length >= 12 && password.length <= 128
+    && !/[\u0000-\u001f\u007f]/u.test(password);
+}
+async function issueSession(account, store, env, now = Math.floor(Date.now() / 1000)) {
+  const csrf = encode(crypto.getRandomValues(new Uint8Array(32)));
+  const token = await sign({ v: 1, sub: account.merchant_id, store: store.store_id,
+    slug: store.slug, role: 'merchant', sv: account.session_version, iat: now,
+    exp: now + SESSION_TTL, csrf }, env.SESSION_SECRET);
+  return { csrf, cookie: `${COOKIE}=${token}; Path=/; Max-Age=${SESSION_TTL}; Secure; HttpOnly; SameSite=Strict` };
+}
+async function authenticate(request, env, now = Math.floor(Date.now() / 1000)) {
+  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32 || !env.CONTROL_PLANE_DB) return null;
+  try {
+    const token = readCookie(request);
+    if (!token) return null;
+    const [body, signature, extra] = token.split('.');
+    if (!body || !signature || extra !== undefined
+      || !equal(decode(signature), await mac(env.SESSION_SECRET, body))) return null;
+    const session = JSON.parse(decoder.decode(decode(body)));
+    if (session.v !== 1 || session.role !== 'merchant' || typeof session.store !== 'string'
+      || typeof session.slug !== 'string' || !Number.isSafeInteger(session.iat) || !Number.isSafeInteger(session.exp)
+      || session.iat > now + 60 || session.exp <= now || session.exp - session.iat > SESSION_TTL
+      || typeof session.csrf !== 'string') return null;
+    const account = await env.CONTROL_PLANE_DB.prepare(`
+      SELECT a.merchant_id, a.store_id, a.session_version, a.active,
+        s.slug, s.display_name, s.status, s.trial_ends_at
+      FROM merchant_accounts a JOIN stores s ON s.store_id = a.store_id
+      WHERE a.merchant_id = ?1 AND a.store_id = ?2
+    `).bind(session.sub, session.store).first();
+    if (!account || account.active !== 1 || account.session_version !== session.sv
+      || account.slug !== session.slug || ['suspended', 'cancelled'].includes(account.status)) return null;
+    return { ...session, storeInfo: account };
+  } catch { return null; }
+}
+async function ipFingerprint(request, env, scope) {
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  return encode(await mac(env.SESSION_SECRET, `merchant:${scope}:${ip}`));
+}
+async function allowAttempt(db, key, now) {
+  const old = await db.prepare('SELECT blocked_until FROM merchant_login_attempts WHERE attempt_key = ?1').bind(key).first();
+  if (old?.blocked_until && old.blocked_until > now) return false;
+  const result = await db.prepare(`
+    INSERT INTO merchant_login_attempts (attempt_key, window_started_at, attempts, blocked_until)
+    VALUES (?1, ?2, 1, NULL)
+    ON CONFLICT(attempt_key) DO UPDATE SET
+      attempts = CASE WHEN merchant_login_attempts.window_started_at <= ?3 THEN 1 ELSE merchant_login_attempts.attempts + 1 END,
+      window_started_at = CASE WHEN merchant_login_attempts.window_started_at <= ?3 THEN ?2 ELSE merchant_login_attempts.window_started_at END,
+      blocked_until = CASE WHEN (CASE WHEN merchant_login_attempts.window_started_at <= ?3 THEN 1 ELSE merchant_login_attempts.attempts + 1 END) >= 8 THEN ?2 + 1800 ELSE NULL END
+    RETURNING attempts, blocked_until
+  `).bind(key, now, now - 900).first();
+  return Boolean(result && result.attempts <= 8);
+}
+function cleanText(value, min, max) {
+  return typeof value === 'string' && [...value.trim()].length >= min && [...value.trim()].length <= max
+    && !/[\u0000-\u001f\u007f]/u.test(value) ? value.trim() : null;
+}
+function validSlug(value) {
+  return typeof value === 'string' && value.length >= 2 && value.length <= 48
+    && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(value) && !RESERVED_SLUGS.has(value);
+}
+function inputCookie(response, cookie) {
+  return json(response, 200, { 'Set-Cookie': cookie });
+}
+
+async function register(request, env) {
+  if (!originAllowed(request, env)) return json({ error: 'forbidden_origin' }, 403);
+  if (!env.CONTROL_PLANE_DB || !env.TENANT_DATA_DB || !env.SESSION_SECRET || !env.INITIAL_TENANT_SHARD_KEY) return json({ error: 'registration_unavailable' }, 503);
+  const now = Math.floor(Date.now() / 1000);
+  const attemptKey = await ipFingerprint(request, env, 'register');
+  if (!await allowAttempt(env.CONTROL_PLANE_DB, attemptKey, now)) return json({ error: 'too_many_attempts' }, 429, { 'Retry-After': '1800' });
+  const body = await readJson(request, 4096);
+  if (!body) return json({ error: 'invalid_request' }, 400);
+  const slug = typeof body.slug === 'string' ? body.slug.trim().toLowerCase() : '';
+  const displayName = cleanText(body.displayName, 2, 100);
+  if (!validSlug(slug) || !displayName || !passwordValid(body.password)) return json({ error: 'invalid_details' }, 400);
+  const ownerName = body.ownerName === undefined || body.ownerName === '' ? null : cleanText(body.ownerName, 1, 120);
+  const ownerContact = body.ownerContact === undefined || body.ownerContact === '' ? null : cleanText(body.ownerContact, 3, 254);
+  if ((body.ownerName && !ownerName) || (body.ownerContact && !ownerContact)) return json({ error: 'invalid_details' }, 400);
+  const prior = await env.CONTROL_PLANE_DB.prepare('SELECT 1 AS found FROM stores WHERE slug = ?1').bind(slug).first();
+  if (prior) return json({ error: 'slug_unavailable' }, 409);
+  const shard = await env.CONTROL_PLANE_DB.prepare("SELECT shard_key FROM data_shards WHERE shard_key = ?1 AND state = 'ready'")
+    .bind(env.INITIAL_TENANT_SHARD_KEY).first();
+  if (!shard) return json({ error: 'registration_unavailable' }, 503);
+  const storeId = crypto.randomUUID();
+  const merchantId = crypto.randomUUID();
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await derivePassword(body.password, salt);
+  let ownerNameCiphertext = null;
+  let ownerContactCiphertext = null;
+  let keyVersion = null;
+  if (ownerName || ownerContact) {
+    const activeVersion = Number(env.FIELD_ENCRYPTION_ACTIVE_VERSION);
+    try {
+      const keyring = fieldKeyringFromEnv(env);
+      if (!Number.isSafeInteger(activeVersion) || activeVersion < 1) throw new Error('encryption_unavailable');
+      if (ownerName) {
+        const field = await encryptField(ownerName, { activeVersion, keyring, context: `control-plane:store:${storeId}:owner_name` });
+        ownerNameCiphertext = field.ciphertext; keyVersion = field.keyVersion;
+      }
+      if (ownerContact) {
+        const field = await encryptField(ownerContact, { activeVersion, keyring, context: `control-plane:store:${storeId}:owner_contact` });
+        ownerContactCiphertext = field.ciphertext; keyVersion = field.keyVersion;
+      }
+    } catch { return json({ error: 'encryption_unavailable' }, 503); }
+  }
+  const started = new Date().toISOString();
+  const ends = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  try {
+    await env.TENANT_DATA_DB.prepare('INSERT INTO tenant_state (tenant_id) VALUES (?1)').bind(storeId).run();
+    await env.CONTROL_PLANE_DB.batch([
+      env.CONTROL_PLANE_DB.prepare(`INSERT INTO stores
+        (store_id, slug, display_name, owner_name_ciphertext, owner_contact_ciphertext, encryption_key_version,
+          status, trial_started_at, trial_ends_at, created_by_admin_id)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'trial', ?7, ?8, 'platform-owner')`)
+        .bind(storeId, slug, displayName, ownerNameCiphertext, ownerContactCiphertext, keyVersion, started, ends),
+      env.CONTROL_PLANE_DB.prepare('INSERT INTO store_shard_assignments (assignment_id, store_id, shard_key) VALUES (?1, ?2, ?3)')
+        .bind(crypto.randomUUID(), storeId, shard.shard_key),
+      env.CONTROL_PLANE_DB.prepare(`INSERT INTO merchant_accounts
+        (merchant_id, store_id, password_salt, password_hash, password_iterations)
+        VALUES (?1, ?2, ?3, ?4, ?5)`)
+        .bind(merchantId, storeId, encode(salt), encode(hash), PASSWORD_ITERATIONS),
+      env.CONTROL_PLANE_DB.prepare(`INSERT INTO platform_audit_events
+        (event_id, actor_admin_id, store_id, action, request_id, metadata_json)
+        VALUES (?1, 'platform-owner', ?2, 'store.created', ?3, '{"source":"self-service","status":"trial"}')`)
+        .bind(crypto.randomUUID(), storeId, `signup-${crypto.randomUUID()}`),
+    ]);
+  } catch {
+    try { await env.TENANT_DATA_DB.prepare('DELETE FROM tenant_state WHERE tenant_id = ?1').bind(storeId).run(); } catch {}
+    return json({ error: 'registration_failed' }, 503);
+  }
+  const account = { merchant_id: merchantId, store_id: storeId, session_version: 1 };
+  const store = { store_id: storeId, slug, display_name: displayName };
+  const session = await issueSession(account, store, env, now);
+  return json({ authenticated: true, store: { slug, displayName, status: 'trial', trialEndsAt: ends }, csrfToken: session.csrf }, 201,
+    { 'Set-Cookie': session.cookie, 'X-Robots-Tag': 'noindex, nofollow, noarchive' });
+}
+
+async function login(request, env) {
+  if (!originAllowed(request, env)) return json({ error: 'forbidden_origin' }, 403);
+  if (!env.CONTROL_PLANE_DB || !env.SESSION_SECRET || env.SESSION_SECRET.length < 32) return json({ error: 'authentication_unavailable' }, 503);
+  const body = await readJson(request, 2048);
+  const slug = typeof body?.slug === 'string' ? body.slug.trim().toLowerCase() : '';
+  if (!validSlug(slug) || !passwordValid(body?.password)) return json({ error: 'invalid_credentials' }, 401);
+  const now = Math.floor(Date.now() / 1000);
+  const key = await ipFingerprint(request, env, `login:${slug}`);
+  if (!await allowAttempt(env.CONTROL_PLANE_DB, key, now)) return json({ error: 'too_many_attempts' }, 429, { 'Retry-After': '1800' });
+  const row = await env.CONTROL_PLANE_DB.prepare(`
+    SELECT a.merchant_id, a.store_id, a.password_salt, a.password_hash, a.password_iterations, a.session_version, a.active,
+      s.slug, s.display_name, s.status, s.trial_ends_at
+    FROM stores s LEFT JOIN merchant_accounts a ON a.store_id = s.store_id
+    WHERE s.slug = ?1
+  `).bind(slug).first();
+  let valid = false;
+  try {
+    const salt = row?.password_salt ? decode(row.password_salt) : new Uint8Array(16);
+    const expected = row?.password_hash ? decode(row.password_hash) : new Uint8Array(32);
+    const supplied = await derivePassword(body.password, salt, row?.password_iterations || PASSWORD_ITERATIONS);
+    valid = Boolean(row?.merchant_id && row.active === 1 && equal(supplied, expected)
+      && !['suspended', 'cancelled'].includes(row.status));
+  } catch { valid = false; }
+  if (!valid) return json({ error: 'invalid_credentials' }, 401);
+  await env.CONTROL_PLANE_DB.prepare("UPDATE merchant_accounts SET last_login_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE merchant_id = ?1")
+    .bind(row.merchant_id).run();
+  const session = await issueSession(row, row, env, now);
+  return json({ authenticated: true, store: { slug: row.slug, displayName: row.display_name, status: row.status,
+    trialEndsAt: row.trial_ends_at }, csrfToken: session.csrf }, 200, { 'Set-Cookie': session.cookie });
+}
+
+async function loadWorkspace(env, session) {
+  if (!env.TENANT_DATA_DB) throw new Error('data_unavailable');
+  const id = session.store;
+  const [stats, products, sales] = await Promise.all([
+    env.TENANT_DATA_DB.prepare(`SELECT COUNT(*) AS product_count,
+        COALESCE(SUM(stock_on_hand), 0) AS total_stock,
+        SUM(CASE WHEN stock_on_hand <= 5 THEN 1 ELSE 0 END) AS low_stock_count
+      FROM products WHERE tenant_id = ?1 AND active = 1`).bind(id).first(),
+    env.TENANT_DATA_DB.prepare(`SELECT product_id, sku, name, description, unit_code, currency,
+        retail_price_minor, wholesale_price_minor, stock_on_hand, active, updated_at
+      FROM products WHERE tenant_id = ?1 AND active = 1 ORDER BY updated_at DESC LIMIT 80`).bind(id).all(),
+    env.TENANT_DATA_DB.prepare(`SELECT s.sale_id, s.status, s.customer_type, s.currency, s.occurred_at,
+        COALESCE(SUM(i.quantity * i.unit_price_minor), 0) AS total_minor
+      FROM sales s LEFT JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id
+      WHERE s.tenant_id = ?1 GROUP BY s.sale_id ORDER BY s.occurred_at DESC LIMIT 10`).bind(id).all(),
+  ]);
+  const summary = env.TENANT_DATA_DB.prepare(`SELECT COUNT(*) AS sales_count,
+      COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS completed_sales
+    FROM sales WHERE tenant_id = ?1`).bind(id).first();
+  return { stats: stats || { product_count: 0, total_stock: 0, low_stock_count: 0 },
+    products: products.results || [], sales: sales.results || [], summary: await summary };
+}
+
+function safeAction(action) {
+  if (!action || typeof action !== 'object' || Array.isArray(action)) return null;
+  if (action.type === 'create_product') {
+    const name = cleanText(action.name, 1, 120);
+    const sku = action.sku === '' || action.sku == null ? null : cleanText(action.sku, 1, 64);
+    const stock = Number(action.stock ?? 0);
+    const price = Number(action.retailPriceMinor);
+    const wholesale = action.wholesalePriceMinor == null ? null : Number(action.wholesalePriceMinor);
+    if (!name || (action.sku && !sku) || !Number.isSafeInteger(stock) || stock < 0 || stock > 1_000_000_000
+      || !Number.isSafeInteger(price) || price < 0 || price > 100_000_000_000
+      || (wholesale !== null && (!Number.isSafeInteger(wholesale) || wholesale < 0 || wholesale > 100_000_000_000))) return null;
+    return { type: action.type, name, sku, stock, price, wholesale };
+  }
+  if (action.type === 'adjust_stock') {
+    const productId = cleanText(action.productId, 1, 64);
+    const delta = Number(action.delta);
+    const note = action.note === undefined ? '' : cleanText(action.note, 0, 240);
+    if (!productId || !Number.isSafeInteger(delta) || delta === 0 || Math.abs(delta) > 100_000
+      || (action.note !== undefined && note === null)) return null;
+    return { type: action.type, productId, delta, note: note || '' };
+  }
+  return null;
+}
+
+async function applyAgentAction(request, env, session) {
+  if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
+  const body = await readJson(request, 4096);
+  const action = safeAction(body?.action);
+  if (!action) return json({ error: 'invalid_action' }, 400);
+  const db = env.TENANT_DATA_DB;
+  const tenantId = session.store;
+  const requestId = crypto.randomUUID();
+  const auditId = crypto.randomUUID();
+  if (action.type === 'create_product') {
+    const productId = crypto.randomUUID();
+    try {
+      await db.batch([
+        db.prepare(`INSERT INTO products
+          (tenant_id, product_id, sku, name, retail_price_minor, wholesale_price_minor, stock_on_hand)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`)
+          .bind(tenantId, productId, action.sku, action.name, action.price, action.wholesale, action.stock),
+        ...(action.stock > 0 ? [db.prepare(`INSERT INTO inventory_movements
+          (tenant_id, movement_id, product_id, quantity_delta, reason, source_id, occurred_at)
+          VALUES (?1, ?2, ?3, ?4, 'manual_adjustment', ?3, ?5)`)
+          .bind(tenantId, crypto.randomUUID(), productId, action.stock, new Date().toISOString())] : []),
+        db.prepare('UPDATE tenant_state SET revision = revision + 1, updated_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\', \'now\') WHERE tenant_id = ?1').bind(tenantId),
+        db.prepare(`INSERT INTO tenant_audit_events (tenant_id, event_id, actor_id, action, request_id)
+          VALUES (?1, ?2, ?3, 'product.created', ?4)`).bind(tenantId, auditId, session.sub, requestId),
+      ]);
+    } catch { return json({ error: 'action_failed' }, 409); }
+    return json({ ok: true, action: 'product.created', productId }, 201);
+  }
+  const prior = await db.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ?1 AND product_id = ?2 AND active = 1')
+    .bind(tenantId, action.productId).first();
+  if (!prior || prior.stock_on_hand + action.delta < 0) return json({ error: 'stock_conflict' }, 409);
+  const statements = await db.batch([
+    db.prepare(`UPDATE products SET stock_on_hand = stock_on_hand + ?1,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE tenant_id = ?2 AND product_id = ?3 AND active = 1 AND stock_on_hand = ?4
+        AND stock_on_hand + ?1 >= 0 RETURNING stock_on_hand`)
+      .bind(action.delta, tenantId, action.productId, prior.stock_on_hand),
+    db.prepare(`INSERT INTO inventory_movements
+      (tenant_id, movement_id, product_id, quantity_delta, reason, note_ciphertext, occurred_at)
+      SELECT ?1, ?2, ?3, ?4, 'manual_adjustment', NULL, ?5 WHERE changes() = 1`)
+      .bind(tenantId, crypto.randomUUID(), action.productId, action.delta, new Date().toISOString()),
+    db.prepare(`UPDATE tenant_state SET revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE tenant_id = ?1 AND changes() = 1`).bind(tenantId),
+    db.prepare(`INSERT INTO tenant_audit_events (tenant_id, event_id, actor_id, action, request_id)
+      SELECT ?1, ?2, ?3, 'inventory.adjusted', ?4 WHERE changes() = 1`)
+      .bind(tenantId, auditId, session.sub, requestId),
+  ]);
+  if (!(statements[0]?.meta?.changes > 0 || statements[0]?.changes > 0)) return json({ error: 'stock_conflict' }, 409);
+  return json({ ok: true, action: 'inventory.adjusted', stock: prior.stock_on_hand + action.delta });
+}
+
+async function api(request, env, pathname) {
+  if (pathname === '/api/merchant/register' && request.method === 'POST') return register(request, env);
+  if (pathname === '/api/merchant/login' && request.method === 'POST') return login(request, env);
+  if (pathname === '/api/merchant/logout' && request.method === 'POST') {
+    const session = await authenticate(request, env);
+    if (!session) return json({ error: 'unauthorized' }, 401);
+    if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
+    await env.CONTROL_PLANE_DB.prepare('UPDATE merchant_accounts SET session_version = session_version + 1 WHERE merchant_id = ?1')
+      .bind(session.sub).run();
+    return json({ authenticated: false }, 200, { 'Set-Cookie': `${COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict` });
+  }
+  const session = await authenticate(request, env);
+  if (!session) return json({ error: 'unauthorized' }, 401);
+  if (pathname === '/api/merchant/session' && request.method === 'GET') return json({ authenticated: true,
+    store: { slug: session.slug, displayName: session.storeInfo.display_name, status: session.storeInfo.status,
+      trialEndsAt: session.storeInfo.trial_ends_at }, csrfToken: session.csrf });
+  if (pathname === '/api/merchant/overview' && request.method === 'GET') {
+    try {
+      const workspace = await loadWorkspace(env, session);
+      return json({ store: { slug: session.slug, displayName: session.storeInfo.display_name,
+        status: session.storeInfo.status, trialEndsAt: session.storeInfo.trial_ends_at }, ...workspace });
+    } catch { return json({ error: 'workspace_unavailable' }, 503); }
+  }
+  if (pathname === '/api/merchant/products' && request.method === 'GET') {
+    try { const workspace = await loadWorkspace(env, session); return json({ products: workspace.products }); }
+    catch { return json({ error: 'workspace_unavailable' }, 503); }
+  }
+  if (pathname === '/api/merchant/agent' && request.method === 'POST') {
+    if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
+    const body = await readJson(request, 8192);
+    const question = cleanText(body?.message, 1, 1600);
+    if (!question) return json({ error: 'invalid_message' }, 400);
+    try {
+      const workspace = await loadWorkspace(env, session);
+      const result = await merchantAgentReply(env, { store: session.storeInfo, summary: workspace.summary,
+        stats: workspace.stats, products: workspace.products }, question);
+      return result.error ? json(result, 503) : json(result);
+    } catch { return json({ error: 'agent_temporarily_unavailable' }, 503); }
+  }
+  if (pathname === '/api/merchant/agent/audio' && request.method === 'POST') {
+    if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
+    const mimeType = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+    if (!['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/wav', 'audio/mpeg'].includes(mimeType)) return json({ error: 'audio_type_unsupported' }, 415);
+    const bytes = await readBytes(request, MAX_AUDIO_BYTES);
+    if (!bytes || !bytes.byteLength) return json({ error: 'audio_too_large' }, 413);
+    const transcript = await transcribeMerchantAudio(env, bytes, mimeType);
+    if (!transcript) return json({ error: 'transcription_unavailable' }, 503);
+    const workspace = await loadWorkspace(env, session);
+    const result = await merchantAgentReply(env, { store: session.storeInfo, summary: workspace.summary,
+      stats: workspace.stats, products: workspace.products }, transcript);
+    return result.error ? json({ ...result, transcript }, 503) : json({ ...result, transcript });
+  }
+  if (pathname === '/api/merchant/agent/action' && request.method === 'POST') return applyAgentAction(request, env, session);
+  if (pathname.startsWith('/api/merchant/settings')) return json({ error: 'not_found' }, 404);
+  return json({ error: 'not_found' }, 404);
+}
+
+export async function handleMerchantApi(request, env, pathname) {
+  try { return await api(request, env, pathname); }
+  catch { return json({ error: 'service_unavailable' }, 503); }
+}
+
+export function isMerchantWorkspacePath(pathname) {
+  return /^\/s\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\/?$/u.test(pathname);
+}
