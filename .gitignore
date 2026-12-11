@@ -1,6 +1,8 @@
 dist/
 node_modules/
 .wrangler/
+.dev.vars
+platform-core/wrangler.production.generated.toml
 *.log
 
 # VDB empire local disks + built bundles

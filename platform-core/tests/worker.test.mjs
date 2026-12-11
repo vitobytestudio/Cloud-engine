@@ -1,0 +1,273 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import worker from '../worker.js';
+
+const origin = 'https://admin.test';
+const loginPassword = 'synthetic-test-only-password-1234567890!';
+const sessionSecret = 'synthetic-test-only-session-key-0123456789abcdef';
+const totpSecret = 'JBSWY3DPEHPK3PXP';
+const testFieldKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)))
+  .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+const controlSql = await readFile(new URL('../database/control-plane.sql', import.meta.url), 'utf8');
+const tenantSql = await readFile(new URL('../database/tenant-shard.sql', import.meta.url), 'utf8');
+
+function sqliteBinding(sqlite) {
+  return {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          const statement = sqlite.prepare(sql);
+          return {
+            sql,
+            values,
+            first() { return statement.get(...values) ?? null; },
+            all() { return { results: statement.all(...values) }; },
+            run() { return statement.run(...values); },
+          };
+        },
+        first(...values) { return sqlite.prepare(sql).get(...values) ?? null; },
+        all(...values) { return { results: sqlite.prepare(sql).all(...values) }; },
+        run(...values) { return sqlite.prepare(sql).run(...values); },
+      };
+    },
+    batch(statements) {
+      return statements.map((statement) => sqlite.prepare(statement.sql).run(...statement.values));
+    },
+    close() { sqlite.close(); },
+  };
+}
+
+function makeDatabase() {
+  const sqlite = new DatabaseSync(':memory:');
+  const tenantSqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  tenantSqlite.exec('PRAGMA foreign_keys = ON');
+  sqlite.exec(controlSql);
+  tenantSqlite.exec(tenantSql);
+  sqlite.exec(`
+    INSERT INTO data_shards (shard_key, state) VALUES ('test-shard', 'ready');
+    INSERT INTO stores (
+      store_id, slug, display_name, status, trial_started_at, trial_ends_at, created_by_admin_id,
+      owner_contact_ciphertext, encryption_key_version
+    ) VALUES (
+      'tenant_test_0001', 'sample-store', 'متجر تجريبي', 'trial',
+      '2026-11-29T00:00:00.000Z', '2026-12-06T00:00:00.000Z', 'platform-owner',
+      'never-return-this', 1
+    );
+    INSERT INTO store_shard_assignments (assignment_id, store_id, shard_key)
+      VALUES ('test-assignment-1', 'tenant_test_0001', 'test-shard');
+  `);
+  const db = sqliteBinding(sqlite);
+  const tenantDb = sqliteBinding(tenantSqlite);
+  db.close = () => { sqlite.close(); tenantSqlite.close(); };
+  return { sqlite, db, tenantSqlite, tenantDb };
+}
+
+function makeEnv(db, overrides = {}) {
+  return {
+    CONTROL_PLANE_DB: db,
+    ADMIN_LOGIN_SECRET: loginPassword,
+    SESSION_SECRET: sessionSecret,
+    ADMIN_TOTP_SECRET: totpSecret,
+    ADMIN_ORIGIN: origin,
+    INITIAL_TENANT_SHARD_KEY: 'test-shard',
+    ...overrides,
+  };
+}
+
+async function totpAt(nowSeconds) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0;
+  let buffer = 0;
+  const secret = [];
+  for (const character of totpSecret) {
+    buffer = (buffer << 5) | alphabet.indexOf(character);
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      secret.push((buffer >> bits) & 0xff);
+    }
+  }
+  const key = await crypto.subtle.importKey('raw', Uint8Array.from(secret), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const counter = new Uint8Array(8);
+  new DataView(counter.buffer).setBigUint64(0, BigInt(Math.floor(nowSeconds / 30)), false);
+  const digest = new Uint8Array(await crypto.subtle.sign('HMAC', key, counter));
+  const offset = digest[digest.length - 1] & 0x0f;
+  const binary = ((digest[offset] & 0x7f) << 24)
+    | ((digest[offset + 1] & 0xff) << 16)
+    | ((digest[offset + 2] & 0xff) << 8)
+    | (digest[offset + 3] & 0xff);
+  return String(binary % 1_000_000).padStart(6, '0');
+}
+
+function loginRequest({ password = loginPassword, totp, requestOrigin = origin } = {}) {
+  return new Request(`${origin}/api/admin/login`, {
+    method: 'POST',
+    headers: {
+      Origin: requestOrigin,
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': '192.0.2.10',
+    },
+    body: JSON.stringify({ password, totp }),
+  });
+}
+
+function authenticatedRequest(path, method, cookie, csrf, requestOrigin = origin) {
+  const headers = { Cookie: cookie, Origin: requestOrigin };
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+  return new Request(`${origin}${path}`, { method, headers });
+}
+
+async function login(db, env) {
+  const now = Math.floor(Date.now() / 1000);
+  return worker.fetch(loginRequest({ totp: await totpAt(now) }), env);
+}
+
+test('requires the admin secret and a valid TOTP, then issues a secure signed session', async () => {
+  const { db } = makeDatabase();
+  const env = makeEnv(db);
+  const badPassword = await worker.fetch(loginRequest({ password: 'wrong-secret', totp: await totpAt(Date.now() / 1000) }), env);
+  assert.equal(badPassword.status, 401);
+  assert.deepEqual(await badPassword.json(), { error: 'invalid_credentials' });
+
+  const badTotp = await worker.fetch(loginRequest({ totp: '000000' }), env);
+  assert.equal(badTotp.status, 401);
+
+  const validTotp = await totpAt(Math.floor(Date.now() / 1000));
+  const response = await worker.fetch(loginRequest({ totp: validTotp }), env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.authenticated, true);
+  assert.equal(result.role, 'owner');
+  assert.match(result.csrfToken, /^[A-Za-z0-9_-]{40,50}$/u);
+  const cookie = response.headers.get('Set-Cookie');
+  assert.match(cookie, /^__Host-platform_admin=/u);
+  assert.match(cookie, /; Secure; HttpOnly; SameSite=Strict$/u);
+  assert.doesNotMatch(cookie, new RegExp(loginPassword));
+  assert.equal(JSON.stringify(result).includes(loginPassword), false);
+  const replayedCode = await worker.fetch(loginRequest({ totp: validTotp }), env);
+  assert.equal(replayedCode.status, 401, 'a TOTP time step can be consumed only once');
+
+  const sessionResponse = await worker.fetch(authenticatedRequest('/api/admin/session', 'GET', cookie.split(';')[0]), env);
+  assert.equal(sessionResponse.status, 200);
+  assert.equal((await sessionResponse.json()).csrfToken, result.csrfToken);
+  db.close();
+});
+
+test('protects admin data, enforces CSRF and origin, and revokes sessions on logout', async () => {
+  const { db, sqlite } = makeDatabase();
+  const env = makeEnv(db);
+  const loginResponse = await login(db, env);
+  const loginBody = await loginResponse.json();
+  const cookie = loginResponse.headers.get('Set-Cookie').split(';')[0];
+
+  const stores = await worker.fetch(authenticatedRequest('/api/admin/stores', 'GET', cookie), env);
+  assert.equal(stores.status, 200);
+  const storeBody = await stores.json();
+  assert.equal(storeBody.stores.length, 1);
+  assert.equal(storeBody.stores[0].store_id, 'tenant_test_0001');
+  assert.equal(JSON.stringify(storeBody).includes('never-return-this'), false);
+
+  const wrongCsrf = await worker.fetch(authenticatedRequest('/api/admin/logout', 'POST', cookie, 'wrong'), env);
+  assert.equal(wrongCsrf.status, 403);
+  const wrongOrigin = await worker.fetch(authenticatedRequest('/api/admin/logout', 'POST', cookie, loginBody.csrfToken, 'https://attacker.test'), env);
+  assert.equal(wrongOrigin.status, 403);
+
+  const logout = await worker.fetch(authenticatedRequest('/api/admin/logout', 'POST', cookie, loginBody.csrfToken), env);
+  assert.equal(logout.status, 200);
+  assert.match(logout.headers.get('Set-Cookie'), /Max-Age=0/u);
+  assert.equal((await worker.fetch(authenticatedRequest('/api/admin/stores', 'GET', cookie), env)).status, 401,
+    'logout revokes the signed session server-side, not only in the browser');
+  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM platform_audit_events WHERE action = 'admin.session_revoked'").get().count, 1);
+  db.close();
+});
+
+test('throttles repeated failures without persisting the raw client IP', async () => {
+  const { db, sqlite } = makeDatabase();
+  const env = makeEnv(db);
+  const now = Math.floor(Date.now() / 1000);
+  const invalidTotp = await totpAt(now - 120);
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    const response = await worker.fetch(loginRequest({ totp: invalidTotp }), env);
+    assert.equal(response.status, 401, `attempt ${attempt} should return generic invalid credentials`);
+  }
+  const locked = await worker.fetch(loginRequest({ totp: await totpAt(now) }), env);
+  assert.equal(locked.status, 429);
+  assert.equal(sqlite.prepare('SELECT count(*) AS count FROM admin_login_attempts WHERE ip_fingerprint = ?').get('192.0.2.10').count, 0);
+  assert.equal(sqlite.prepare('SELECT count(*) AS count FROM admin_login_attempts WHERE length(ip_fingerprint) = 43').get().count, 1);
+  db.close();
+});
+
+test('fails closed when required secrets are absent and rejects tampered session tokens', async () => {
+  const { db } = makeDatabase();
+  const missingSecrets = await worker.fetch(loginRequest({ totp: await totpAt(Date.now() / 1000) }), makeEnv(db, { ADMIN_TOTP_SECRET: undefined }));
+  assert.equal(missingSecrets.status, 503);
+
+  const env = makeEnv(db);
+  const loginResponse = await login(db, env);
+  const cookie = loginResponse.headers.get('Set-Cookie').split(';')[0];
+  const token = cookie.slice(cookie.indexOf('=') + 1);
+  const tampered = `${cookie.slice(0, cookie.indexOf('=') + 1)}${token.slice(0, -1)}x`;
+  const response = await worker.fetch(authenticatedRequest('/api/admin/session', 'GET', tampered), env);
+  assert.equal(response.status, 401);
+  db.close();
+});
+
+test('creates an encrypted seven-day trial and tenant registry through the authenticated API', async () => {
+  const { db, sqlite, tenantDb, tenantSqlite } = makeDatabase();
+  const env = makeEnv(db, {
+    TENANT_DATA_DB: tenantDb,
+    FIELD_ENCRYPTION_ACTIVE_VERSION: '1',
+    FIELD_ENCRYPTION_KEY_V1: testFieldKey,
+  });
+  const loginResponse = await login(db, env);
+  const loginBody = await loginResponse.json();
+  const cookie = loginResponse.headers.get('Set-Cookie').split(';')[0];
+  const request = new Request(`${origin}/api/admin/stores`, {
+    method: 'POST',
+    headers: {
+      Cookie: cookie,
+      Origin: origin,
+      'X-CSRF-Token': loginBody.csrfToken,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      slug: 'demo-tenant-one',
+      displayName: 'متجر تجريبي جديد',
+      ownerName: 'مالك اصطناعي',
+      ownerContact: 'synthetic@example.test',
+    }),
+  });
+  const duplicateRequest = request.clone();
+  const response = await worker.fetch(request, env);
+  assert.equal(response.status, 201);
+  const { store } = await response.json();
+  assert.equal(store.status, 'trial');
+  assert.equal(Date.parse(store.trialEndsAt) - Date.parse(store.trialStartedAt), 7 * 24 * 60 * 60 * 1000);
+  assert.equal(store.shardKey, 'test-shard');
+  assert.equal(tenantSqlite.prepare('SELECT count(*) AS count FROM tenant_state WHERE tenant_id = ?').get(store.storeId).count, 1);
+  const stored = sqlite.prepare('SELECT owner_name_ciphertext, owner_contact_ciphertext, encryption_key_version FROM stores WHERE store_id = ?').get(store.storeId);
+  assert.equal(stored.encryption_key_version, 1);
+  assert.doesNotMatch(stored.owner_contact_ciphertext, /synthetic@example\.test/u);
+  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM platform_audit_events WHERE store_id = ? AND action = 'store.created'").get(store.storeId).count, 1);
+
+  const duplicate = await worker.fetch(duplicateRequest, env);
+  assert.equal(duplicate.status, 409);
+  db.close();
+});
+
+test('rejects oversized and non-JSON login requests before credential checks', async () => {
+  const { db } = makeDatabase();
+  const env = makeEnv(db);
+  const oversized = new Request(`${origin}/api/admin/login`, {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', 'Content-Length': '4096' }, body: '{}',
+  });
+  assert.equal((await worker.fetch(oversized, env)).status, 400);
+  const wrongType = new Request(`${origin}/api/admin/login`, {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'text/plain' }, body: 'ignored',
+  });
+  assert.equal((await worker.fetch(wrongType, env)).status, 415);
+  db.close();
+});

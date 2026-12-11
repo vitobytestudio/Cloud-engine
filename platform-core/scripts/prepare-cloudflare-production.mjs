@@ -1,0 +1,84 @@
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+if (!accountId || !apiToken) throw new Error('Cloudflare deployment credentials are not configured.');
+
+const apiRoot = `https://api.cloudflare.com/client/v4/accounts/${accountId}`;
+async function cloudflare(pathname, options = {}) {
+  const response = await fetch(`${apiRoot}${pathname}`, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${apiToken}`,
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+  });
+  let payload;
+  try { payload = await response.json(); } catch { throw new Error(`Cloudflare API returned invalid JSON (${response.status}).`); }
+  if (!response.ok || payload.success !== true) throw new Error(`Cloudflare API request failed (${response.status}).`);
+  return payload.result;
+}
+
+const workersSubdomainResult = await cloudflare('/workers/subdomain');
+const subdomain = workersSubdomainResult?.subdomain;
+if (typeof subdomain !== 'string' || !/^[a-z0-9-]+$/u.test(subdomain)) {
+  throw new Error('A workers.dev subdomain is not enabled on this Cloudflare account.');
+}
+
+const databases = [];
+for (let page = 1; page <= 20; page += 1) {
+  const result = await cloudflare(`/d1/database?page=${page}&per_page=100`);
+  if (!Array.isArray(result)) throw new Error('Cloudflare D1 inventory response was unexpected.');
+  databases.push(...result);
+  if (result.length < 100) break;
+}
+async function ensureDatabase(name) {
+  const existing = databases.find(database => database.name === name);
+  if (existing) return existing.uuid;
+  const created = await cloudflare('/d1/database', {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  });
+  const id = created?.uuid;
+  if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/iu.test(id)) throw new Error('Cloudflare did not return a valid D1 database id.');
+  return id;
+}
+
+const controlPlaneId = await ensureDatabase('sayyer-control-plane');
+const tenantShardId = await ensureDatabase('sayyer-tenant-shard-primary');
+const origin = `https://sayyer-platform.${subdomain}.workers.dev`;
+const config = `name = "sayyer-platform"
+main = "worker.js"
+compatibility_date = "2026-11-29"
+workers_dev = true
+
+[assets]
+directory = "../platform-concept/site"
+binding = "ASSETS"
+
+[vars]
+ADMIN_ORIGIN = "${origin}"
+INITIAL_TENANT_SHARD_KEY = "sayyer-primary"
+FIELD_ENCRYPTION_ACTIVE_VERSION = "1"
+
+[[d1_databases]]
+binding = "CONTROL_PLANE_DB"
+database_name = "sayyer-control-plane"
+database_id = "${controlPlaneId}"
+migrations_dir = "database/control-plane-migrations"
+
+[[d1_databases]]
+binding = "TENANT_DATA_DB"
+database_name = "sayyer-tenant-shard-primary"
+database_id = "${tenantShardId}"
+migrations_dir = "database/tenant-shard-migrations"
+`;
+const root = path.resolve('platform-core');
+await writeFile(path.join(root, 'wrangler.production.generated.toml'), config, { mode: 0o600 });
+if (process.env.GITHUB_OUTPUT) {
+  const { appendFile } = await import('node:fs/promises');
+  await appendFile(process.env.GITHUB_OUTPUT, `control_plane_id=${controlPlaneId}\ntenant_shard_id=${tenantShardId}\npublic_url=${origin}\n`);
+}
+console.log(`Prepared Sayyer production bindings for ${origin}. Database IDs were recorded as workflow outputs.`);

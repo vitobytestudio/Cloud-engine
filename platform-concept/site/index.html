@@ -1,176 +1,100 @@
 <!doctype html>
-<html lang="ar" dir="rtl" data-theme="orange">
+<html lang="ar" dir="rtl" data-language="ar">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#151515">
-  <meta name="description" content="تصور واجهة لوحة إدارة منصة المتاجر — نموذج تفاعلي ببيانات خيالية.">
-  <title>منصة المتاجر · لوحة الإدارة</title>
-  <link rel="preload" href="assets/fonts/ibm-plex-arabic-400.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles.css?v=mobile-first-2">
-  <script src="/app.js?v=mobile-first-2" defer></script>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f4f2ed">
+  <meta name="description" content="سير — إدارة متاجر متعددة من مساحة تشغيل واحدة.">
+  <title>سير — إدارة المنصة</title>
+  <link rel="preload" href="/assets/fonts/ibm-plex-arabic-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/reem-kufi-arabic-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css?v=platform-live-1">
+  <script src="/app.js?v=platform-live-1" defer></script>
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar" id="sidebar" aria-label="التنقل الرئيسي" data-i18n-aria-label="navMain">
-      <a class="brand" href="#overview" aria-label="منصة مدار">
-        <span class="brand-mark"><span class="brand-orbit"></span><b>م</b></span>
-        <span class="brand-copy"><strong class="brand-name" data-i18n="brand">مَدار</strong><small data-i18n="platform">منصة المتاجر</small></span>
+  <main id="authScreen" class="auth-screen">
+    <section class="auth-card" aria-labelledby="authTitle">
+      <a class="brand auth-brand" href="#" aria-label="سير">
+<span class="brand-symbol"><i></i><b>س</b></span>
+<span><strong data-t="brandName">سير</strong><small data-t="brandSub">تشغيل تجارتك بذكاء</small></span>
       </a>
-
-      <div class="workspace-switcher">
-        <span class="workspace-icon">م</span>
-        <span class="workspace-copy"><small data-i18n="workspace">مساحة العمل</small><strong data-i18n="workspaceName">الإدارة المركزية</strong></span>
-        <span class="switch-chevron" aria-hidden="true">⌄</span>
+      <div class="auth-heading">
+        <span class="eyebrow" data-t="privateSpace">مساحة خاصة</span>
+        <h1 id="authTitle" data-t="signInTitle">دخول مدير المنصة</h1>
+        <p data-t="signInCopy">استخدم بيانات الدخول المحمية لإدارة متاجرك.</p>
       </div>
+      <form id="loginForm" autocomplete="on">
+        <label class="field-label" for="loginSecret" data-t="secretLabel">سر الدخول</label>
+        <input class="field-control" id="loginSecret" name="password" type="password" autocomplete="current-password" required minlength="32" data-t-placeholder="secretPlaceholder" placeholder="أدخل سر الدخول">
+        <label class="field-label" for="totpCode" data-t="mfaLabel">رمز التحقق المؤقت</label>
+        <input class="field-control code-control" id="totpCode" name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" aria-describedby="mfaHint">
+        <small class="field-hint" id="mfaHint" data-t="mfaHint">الرمز يتغير دورياً من تطبيق المصادقة.</small>
+        <p class="form-error" id="loginError" role="alert" hidden></p>
+        <button class="button button-primary auth-submit" type="submit"><span data-t="signIn">دخول آمن</span><span aria-hidden="true">←</span></button>
+      </form>
+      <div class="auth-foot"><span class="lock-mark" aria-hidden="true">⌑</span><span data-t="secureNotice">جلسة مشفرة ومحمية بعوامل تحقق متعددة</span></div>
+      <div class="auth-languages" role="group" aria-label="Language">
+        <button type="button" data-language-choice="ar">العربية</button><button type="button" data-language-choice="en">English</button><button type="button" data-language-choice="fr">Français</button>
+      </div>
+    </section>
+    <div class="auth-aside" aria-hidden="true"><div class="aside-grid"></div><span class="aside-orbit orbit-a"></span><span class="aside-orbit orbit-b"></span><div class="aside-copy"><span data-t="asideEyebrow">منصة تشغيل موحدة</span><p data-t="asideTitle" data-t-html="true">كل متجر في مكانه.<br>كل قرار في وقته.</p><small data-t="asideCopy">إدارة هادئة، بيانات دقيقة، ونمو قابل للقياس.</small></div><span class="aside-version">SAYYER · PLATFORM OPERATIONS</span></div>
+  </main>
 
-      <div class="nav-label" data-i18n="menuMain">الرئيسية</div>
-      <nav class="main-nav">
-        <a class="nav-link active" href="#overview" data-nav="overview"><span class="nav-icon"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="11" width="7" height="10" rx="2"/><rect x="3" y="14" width="8" height="7" rx="2"/></svg></span><span data-i18n="overview">نظرة عامة</span></a>
-        <a class="nav-link" href="#stores" data-nav="stores"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M4 10v10h16V10M3 4h18l-1.5 6H4.5L3 4Z"/><path d="M9 20v-6h6v6M3 10a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/></svg></span><span data-i18n="stores">المتاجر</span><span class="nav-count">24</span></a>
-        <a class="nav-link" href="#billing" data-nav="billing"><span class="nav-icon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M7 15h4"/></svg></span><span data-i18n="subscriptions">الاشتراكات والدفع</span><span class="nav-dot"></span></a>
-        <a class="nav-link" href="#activity" data-nav="activity"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M4 19V5m0 14h17M7 15l4-4 3 2 6-7"/><path d="M16 6h4v4"/></svg></span><span data-i18n="reports">التقارير</span></a>
+  <div id="appShell" class="app-shell" hidden>
+    <aside class="sidebar" id="sidebar">
+      <a class="brand sidebar-brand" href="#overview" aria-label="سير"><span class="brand-symbol"><i></i><b>س</b></span><span><strong data-t="brandName">سير</strong><small data-t="brandSub">تشغيل تجارتك بذكاء</small></span></a>
+      <div class="workspace-card"><span class="workspace-icon">س</span><span><small data-t="workspaceLabel">مساحة العمل</small><strong data-t="workspaceName">الإدارة المركزية</strong></span><span class="workspace-chevron">⌄</span></div>
+      <span class="nav-caption" data-t="mainMenu">مساحة التشغيل</span>
+      <nav class="side-nav" aria-label="Navigation">
+        <a class="side-link selected" href="#overview"><span class="nav-glyph glyph-grid">▦</span><span data-t="overview">نظرة عامة</span></a>
+        <a class="side-link" href="#stores"><span class="nav-glyph">◇</span><span data-t="stores">المتاجر</span><span class="nav-counter" id="navStoreCount">0</span></a>
       </nav>
-
-      <div class="nav-label nav-label-spaced" data-i18n="manage">إدارة المنصة</div>
-      <nav class="main-nav">
-        <a class="nav-link" href="#team" data-nav="team"><span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1M16 5.5a3 3 0 0 1 0 5.8M18 14a5 5 0 0 1 3 4.6V20"/></svg></span><span data-i18n="team">فريق الإدارة</span></a>
-        <a class="nav-link" href="#audit" data-nav="audit"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h4"/></svg></span><span data-i18n="audit">سجل النشاط</span></a>
-      </nav>
-
       <div class="sidebar-spacer"></div>
-      <div class="security-card">
-        <span class="security-icon"><svg viewBox="0 0 24 24"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg></span>
-        <div><strong data-i18n="securityTitle">مساحة آمنة</strong><p data-i18n="securityCopy">كل تغيير إداري موثّق.</p></div>
-        <span class="security-live" title="الحالة سليمة"></span>
-      </div>
-      <button class="sidebar-profile" type="button" id="profileButton">
-        <span class="profile-avatar">م</span><span class="profile-copy"><strong data-i18n="adminName">مدير المنصة</strong><small data-i18n="ownerRole">المالك</small></span><span class="profile-more">···</span>
-      </button>
+      <div class="sidebar-status"><span class="online-dot"></span><span><strong data-t="privateConsole">وحدة تحكم خاصة</strong><small data-t="liveConnection">الاتصال آمن</small></span></div>
+      <button class="account-card" id="logoutButton" type="button"><span class="account-avatar">س</span><span><strong data-t="platformOwner">مدير المنصة</strong><small data-t="ownerRole">المالك</small></span><span class="logout-mark" aria-hidden="true">↗</span></button>
     </aside>
 
-    <main class="main-content" id="overview">
+    <div class="main-column">
       <header class="topbar">
-        <button class="mobile-menu" id="mobileMenu" type="button" aria-label="فتح القائمة" aria-expanded="false" aria-controls="sidebar"><span></span><span></span><span></span></button>
-        <a class="mobile-brand" href="#overview" aria-label="مَدار"><span class="brand-mark"><span class="brand-orbit"></span><b>م</b></span><strong>مَدار</strong></a>
-        <div class="breadcrumbs"><span data-i18n="workspace">مساحة العمل</span><i>/</i><strong data-i18n="overview">نظرة عامة</strong></div>
-        <div class="topbar-actions">
-          <label class="global-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input type="search" id="globalSearch" data-i18n-placeholder="search" placeholder="ابحث عن متجر أو مالك…"><kbd>⌘ K</kbd></label>
-          <button class="icon-button language-button" id="languageButton" type="button" aria-label="تغيير اللغة">AR <span>⌄</span></button>
-          <button class="icon-button notification-button" id="notificationButton" type="button" aria-label="الإشعارات"><svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><i></i></button>
-          <span class="topbar-divider"></span>
-          <button class="topbar-user" type="button" id="topProfileButton"><span class="profile-avatar small-avatar">م</span><span class="top-user-name" data-i18n="adminName">مدير المنصة</span><span class="switch-chevron">⌄</span></button>
-        </div>
+        <button class="menu-toggle" id="menuToggle" type="button" aria-label="القائمة" aria-expanded="false"><span></span><span></span></button>
+        <div class="breadcrumb"><span data-t="workspaceName">الإدارة المركزية</span><i>/</i><strong data-t="overview">نظرة عامة</strong></div>
+        <div class="topbar-tools"><span class="today-label" id="todayLabel"></span><span class="topbar-divider"></span><button class="language-toggle" id="languageToggle" type="button" aria-label="Change language">AR <span>⌄</span></button><button class="icon-action" id="refreshButton" type="button" aria-label="Refresh" title="Refresh">↻</button></div>
       </header>
 
-      <div class="page-wrap">
-        <div class="demo-notice"><span class="demo-spark">✳</span><span><strong data-i18n="demoTitle">تصور واجهة فقط</strong><span data-i18n="demoCopy">بيانات تجريبية — لا يتم حفظ اشتراك أو تغيير بيانات متجر.</span></span><button type="button" id="dismissDemo" aria-label="إخفاء">×</button></div>
+      <main class="page-content" id="overview">
+        <section class="welcome-row"><div><span class="eyebrow"><span class="eyebrow-dot"></span><span data-t="operationsOverview">نظرة تشغيلية</span></span><h1 data-t="welcomeTitle">مساحة تشغيل المنصة</h1><p data-t="welcomeCopy">متابعة المتاجر والتجارب من لوحة واحدة واضحة.</p></div><button class="button button-primary" id="addStoreButton" type="button"><span class="plus">＋</span><span data-t="addStore">إضافة متجر</span></button></section>
 
-        <section class="page-intro">
-          <div class="intro-copy">
-            <div class="eyebrow"><span class="eyebrow-line"></span><span data-i18n="eyebrow">مركز التشغيل · الأحد، ٢٩ نوفمبر ٢٠٢٦</span></div>
-            <h1 data-i18n="welcome">مساء الخير، مدير المنصة <span class="wave">✦</span></h1>
-            <p data-i18n="introText">نظرة واضحة على متاجرك واشتراكاتك، من مكان واحد.</p>
-          </div>
-          <div class="intro-actions">
-            <button class="secondary-action" id="exportButton" type="button"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 18v3h16v-3"/></svg><span data-i18n="export">تصدير التقرير</span></button>
-            <button class="primary-action" id="addStoreButton" type="button"><span class="plus-mark">＋</span><span data-i18n="addStore">إضافة متجر</span></button>
-          </div>
+        <section class="metrics-grid" aria-label="Platform metrics">
+          <article class="metric-card"><div class="metric-top"><span data-t="totalStores">إجمالي المتاجر</span><span class="metric-icon icon-warm">◇</span></div><strong class="metric-value" id="metricTotal">—</strong><small data-t="allRegistered">كل المتاجر المسجلة</small></article>
+          <article class="metric-card"><div class="metric-top"><span data-t="trials">فترة تجريبية</span><span class="metric-icon icon-lilac">◷</span></div><strong class="metric-value" id="metricTrials">—</strong><small data-t="sevenDayTrial">تجربة مدتها 7 أيام</small></article>
+          <article class="metric-card"><div class="metric-top"><span data-t="activeStores">متاجر نشطة</span><span class="metric-icon icon-green">↗</span></div><strong class="metric-value" id="metricActive">—</strong><small data-t="paidAndRunning">اشتراك ساري</small></article>
+          <article class="metric-card metric-muted"><div class="metric-top"><span data-t="attentionNeeded">تحتاج متابعة</span><span class="metric-icon icon-sand">!</span></div><strong class="metric-value" id="metricAttention">—</strong><small data-t="expiredStores">منتهية أو معلقة</small></article>
         </section>
 
-        <section class="metrics-grid" aria-label="ملخص المنصة" data-i18n-aria-label="metrics">
-          <article class="metric-card metric-total"><div class="metric-head"><span data-i18n="totalStores">إجمالي المتاجر</span><span class="metric-icon icon-orange"><svg viewBox="0 0 24 24"><path d="M4 10v10h16V10M3 4h18l-1.5 6H4.5L3 4Z"/><path d="M9 20v-6h6v6M3 10a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/></svg></span></div><div class="metric-value"><strong>٢٤</strong><span class="metric-trend trend-up">↑ ١٨٪</span></div><div class="metric-foot"><span data-i18n="vsLastMonth">مقارنة بالشهر الماضي</span><div class="mini-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></article>
-          <article class="metric-card"><div class="metric-head"><span data-i18n="activeSubs">اشتراكات نشطة</span><span class="metric-icon icon-dark"><svg viewBox="0 0 24 24"><path d="M5 12.5 9.2 17 19 7"/><circle cx="12" cy="12" r="9"/></svg></span></div><div class="metric-value"><strong>١٧</strong><span class="metric-caption" data-i18n="ofStores">من أصل ٢٤ متجراً</span></div><div class="metric-foot"><span class="status-dot status-green"></span><span data-i18n="runningNormally">تعمل بشكل طبيعي</span></div></article>
-          <article class="metric-card metric-attention"><div class="metric-head"><span data-i18n="awaitingReview">بانتظار المراجعة</span><span class="metric-icon icon-amber"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span></div><div class="metric-value"><strong>٣</strong><span class="metric-caption metric-warn" data-i18n="needAction">تحتاج إجراءك</span></div><div class="metric-foot"><span class="attention-line"></span><span data-i18n="paymentCheck">تحقق من الدفع قبل التفعيل</span></div></article>
-          <article class="metric-card"><div class="metric-head"><span data-i18n="trialsEnding">تنتهي تجربتهم قريباً</span><span class="metric-icon icon-sand"><svg viewBox="0 0 24 24"><path d="M6 3h12M6 21h12M7 3c0 4 2 6 5 9-3 3-5 5-5 9M17 3c0 4-2 6-5 9 3 3 5 5 5 9"/></svg></span></div><div class="metric-value"><strong>٤</strong><span class="metric-caption" data-i18n="withinDays">خلال ٣ أيام</span></div><div class="metric-foot"><span data-i18n="sendReminder">أرسل تذكيراً قبل الانتهاء</span><span class="tiny-arrow">↗</span></div></article>
+        <section class="store-panel" id="stores">
+          <div class="panel-heading"><div><span class="eyebrow" data-t="portfolio">محفظة المتاجر</span><h2 data-t="storeDirectory">دليل المتاجر</h2><p data-t="directoryCopy">بيانات مباشرة من سجل المنصة.</p></div><button class="button button-quiet" id="refreshListButton" type="button"><span aria-hidden="true">↻</span><span data-t="refresh">تحديث</span></button></div>
+          <div class="store-toolbar"><div class="filter-tabs" role="tablist"><button type="button" class="filter-tab active" data-filter="all" data-t="filterAll">الكل</button><button type="button" class="filter-tab" data-filter="trial" data-t="filterTrial">تجربة</button><button type="button" class="filter-tab" data-filter="active" data-t="filterActive">نشطة</button><button type="button" class="filter-tab" data-filter="expired" data-t="filterExpired">منتهية</button></div><label class="search-box"><span aria-hidden="true">⌕</span><input id="storeSearch" type="search" data-t-placeholder="searchPlaceholder" placeholder="ابحث بالاسم أو الرابط"></label></div>
+          <div class="table-scroll"><table class="store-table"><thead><tr><th data-t="storeColumn">المتجر</th><th data-t="statusColumn">الحالة</th><th data-t="slugColumn">الرابط التعريفي</th><th data-t="trialEndColumn">نهاية التجربة</th><th data-t="shardColumn">مجموعة البيانات</th></tr></thead><tbody id="storeRows"></tbody></table><div class="empty-state" id="emptyState" hidden><span class="empty-emblem">◇</span><strong data-t="emptyTitle">لا توجد متاجر بعد</strong><p data-t="emptyCopy">ابدأ بإضافة أول متجر إلى المنصة.</p><button class="button button-secondary" id="emptyAddButton" type="button" data-t="addFirstStore">إضافة أول متجر</button></div><div class="loading-state" id="loadingState" hidden><span class="spinner"></span><span data-t="loading">جارٍ تحميل سجل المتاجر…</span></div></div>
+          <div class="panel-footer"><span id="resultCount"></span><span class="data-source"><i></i><span data-t="liveData">مزامن مع قاعدة البيانات</span></span></div>
         </section>
-
-        <section class="attention-grid">
-          <article class="attention-card">
-            <div class="attention-copy">
-              <span class="attention-overline"><span class="pulse-dot"></span><span data-i18n="attentionLabel">تحتاج انتباهك</span></span>
-              <h2 data-i18n="attentionTitle">٣ متاجر تنتظر التحقق من الدفع</h2>
-              <p data-i18n="attentionText">راجع بيانات الدفع أولاً، ثم فعّل الاشتراك من بطاقة المتجر.</p>
-              <button class="attention-link" type="button" data-filter-jump="pending"><span data-i18n="reviewPending">مراجعة المتاجر المعلّقة</span><b>←</b></button>
-            </div>
-            <div class="attention-art" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="art-ring"><span>✓</span></div><i class="art-star star-a">✳</i><i class="art-star star-b">✦</i><i class="art-star star-c">·</i></div>
-          </article>
-          <article class="trial-card">
-            <div class="trial-head"><div><span class="small-overline" data-i18n="trialPulse">حالة التجارب</span><h2 data-i18n="trialActivity">نشاط هذا الأسبوع</h2></div><button class="plain-more" type="button" aria-label="المزيد">···</button></div>
-            <div class="trial-chart"><div class="chart-lines"><i></i><i></i><i></i></div><svg viewBox="0 0 360 102" preserveAspectRatio="none" role="img" aria-label="مخطط توضيحي للتجارب"><defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#f26419" stop-opacity=".2"/><stop offset="1" stop-color="#f26419" stop-opacity="0"/></linearGradient></defs><path class="chart-area" d="M0 78 C20 72 30 75 48 63 S78 73 98 57 S123 62 143 45 S169 53 191 39 S220 47 239 30 S266 40 287 23 S320 35 360 9 V102 H0Z"/><path class="chart-line" d="M0 78 C20 72 30 75 48 63 S78 73 98 57 S123 62 143 45 S169 53 191 39 S220 47 239 30 S266 40 287 23 S320 35 360 9"/><circle cx="287" cy="23" r="4" class="chart-point"/></svg><div class="chart-tooltip"><strong>١٢</strong><small data-i18n="newTrials">تجربة جديدة</small></div></div>
-            <div class="chart-footer"><span data-i18n="sevenDays">آخر ٧ أيام</span><strong><i class="status-dot status-green"></i><span data-i18n="upFromLastWeek">+٣ عن الأسبوع الماضي</span></strong></div>
-          </article>
-        </section>
-
-        <section class="stores-section" id="stores">
-          <div class="section-heading">
-            <div><div class="section-kicker"><span class="section-kicker-mark"></span><span data-i18n="storeManagement">إدارة المتاجر</span></div><h2 data-i18n="allStores">كل المتاجر</h2><p data-i18n="allStoresCopy">تابع حالة التجربة والاشتراك واتخذ الإجراء المناسب.</p></div>
-            <button class="text-action" type="button" id="allStoresButton"><span data-i18n="viewAll">عرض كل المتاجر</span><b>←</b></button>
-          </div>
-          <div class="store-toolbar">
-            <div class="filter-tabs" role="tablist" aria-label="تصفية المتاجر" data-i18n-aria-label="storeFilters">
-              <button class="filter-tab active" type="button" role="tab" aria-selected="true" data-filter="all"><span data-i18n="filterAll">الكل</span><b>٢٤</b></button>
-              <button class="filter-tab" type="button" role="tab" aria-selected="false" data-filter="pending"><span data-i18n="filterPending">بانتظار التفعيل</span><b>٣</b></button>
-              <button class="filter-tab" type="button" role="tab" aria-selected="false" data-filter="trial"><span data-i18n="filterTrial">تجربة مجانية</span><b>٤</b></button>
-              <button class="filter-tab" type="button" role="tab" aria-selected="false" data-filter="active"><span data-i18n="filterActive">نشط</span></button>
-              <button class="filter-tab" type="button" role="tab" aria-selected="false" data-filter="expired"><span data-i18n="filterExpired">منتهي</span></button>
-            </div>
-            <div class="table-tools"><label class="table-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input type="search" id="storeSearch" data-i18n-placeholder="searchStore" placeholder="ابحث عن متجر…"></label><button class="filter-button" id="filterButton" type="button"><svg viewBox="0 0 24 24"><path d="M4 7h16M7 12h10m-7 5h4"/></svg><span data-i18n="filters">تصفية</span><i></i></button></div>
-          </div>
-
-          <div class="table-wrap"><table class="stores-table"><thead><tr><th data-i18n="thStore">المتجر والمالك</th><th data-i18n="thStatus">الحالة</th><th data-i18n="thPlan">نوع الاشتراك</th><th data-i18n="thDate">تاريخ الانتهاء</th><th data-i18n="thUpdated">آخر نشاط</th><th><span class="visually-hidden" data-i18n="thAction">الإجراء</span></th></tr></thead><tbody id="storeRows">
-            <tr data-status="pending" data-name="متجر الينبوع atlas market">
-              <td><div class="store-cell"><span class="store-avatar avatar-orange">ي</span><span class="store-info"><strong>متجر الينبوع</strong><small>ياسين بن عمر · وهران</small></span></div></td>
-              <td><span class="status-pill pill-pending"><i></i><span data-i18n="statusPending">بانتظار التحقق</span></span></td>
-              <td><span class="plan-name" data-i18n="planStandard">الباقة الأساسية</span></td><td><span class="date-main">—</span><small class="date-sub" data-i18n="notActivated">لم يُفعّل بعد</small></td><td><span class="activity-main" data-i18n="today">اليوم، ١٠:٤٢</span><small class="activity-sub" data-i18n="paymentSent">أرسل معلومات الدفع</small></td><td><button class="row-action row-primary" type="button" data-action="activate" data-store="متجر الينبوع" data-owner="ياسين بن عمر" data-email="yassine.demo@example.test"><span data-i18n="review">مراجعة</span><b>←</b></button></td>
-            </tr>
-            <tr data-status="trial" data-name="noura concept نورة كونسبت">
-              <td><div class="store-cell"><span class="store-avatar avatar-pink">ن</span><span class="store-info"><strong>Noura Concept</strong><small>Noura Khaldi · Alger</small></span></div></td>
-              <td><span class="status-pill pill-trial"><i></i><span data-i18n="statusTrial">تجربة مجانية</span></span></td>
-              <td><span class="plan-name" data-i18n="trialPlan">الفترة التجريبية</span></td><td><span class="date-main" data-i18n="days3">بعد ٣ أيام</span><small class="date-sub">02 déc. 2026</small></td><td><span class="activity-main" data-i18n="yesterday">أمس، ١٨:٢٠</span><small class="activity-sub" data-i18n="addedProduct">أضافت منتجاً</small></td><td><button class="row-action" type="button" data-action="details" data-store="Noura Concept" data-owner="Noura Khaldi" data-email="noura.demo@example.test"><span data-i18n="details">التفاصيل</span><b>←</b></button></td>
-            </tr>
-            <tr data-status="active" data-name="أطلس للتجارة atlas">
-              <td><div class="store-cell"><span class="store-avatar avatar-blue">أ</span><span class="store-info"><strong>أطلس للتجارة</strong><small>مراد قادري · الجزائر</small></span></div></td>
-              <td><span class="status-pill pill-active"><i></i><span data-i18n="statusActive">نشط</span></span></td>
-              <td><span class="plan-name" data-i18n="planStandard">الباقة الأساسية</span></td><td><span class="date-main" data-i18n="dateJan">٢٩ يناير ٢٠٢٧</span><small class="date-sub" data-i18n="days61">بعد ٦١ يوماً</small></td><td><span class="activity-main" data-i18n="today2">اليوم، ٠٩:١٦</span><small class="activity-sub" data-i18n="recordedSale">سجّل عملية بيع</small></td><td><button class="row-action" type="button" data-action="details" data-store="أطلس للتجارة" data-owner="مراد قادري" data-email="mourad.demo@example.test"><span data-i18n="details">التفاصيل</span><b>←</b></button></td>
-            </tr>
-            <tr data-status="pending" data-name="maison el bahia بيت الباهية">
-              <td><div class="store-cell"><span class="store-avatar avatar-lilac">ب</span><span class="store-info"><strong>Maison El Bahia</strong><small>Samira B. · Oran</small></span></div></td>
-              <td><span class="status-pill pill-pending"><i></i><span data-i18n="statusPending">بانتظار التحقق</span></span></td>
-              <td><span class="plan-name" data-i18n="planStandard">الباقة الأساسية</span></td><td><span class="date-main">—</span><small class="date-sub" data-i18n="notActivated">لم يُفعّل بعد</small></td><td><span class="activity-main" data-i18n="yesterday">أمس، ١٨:٢٠</span><small class="activity-sub" data-i18n="paymentSent">أرسل معلومات الدفع</small></td><td><button class="row-action row-primary" type="button" data-action="activate" data-store="Maison El Bahia" data-owner="Samira B." data-email="samira.demo@example.test"><span data-i18n="review">مراجعة</span><b>←</b></button></td>
-            </tr>
-            <tr data-status="expired" data-name="مخبزة النخيل palm bakery">
-              <td><div class="store-cell"><span class="store-avatar avatar-green">ن</span><span class="store-info"><strong>مخبزة النخيل</strong><small>خالد بوعلام · مستغانم</small></span></div></td>
-              <td><span class="status-pill pill-expired"><i></i><span data-i18n="statusExpired">منتهي</span></span></td>
-              <td><span class="plan-name" data-i18n="planStandard">الباقة الأساسية</span></td><td><span class="date-main" data-i18n="dateNov">٢٦ نوفمبر ٢٠٢٦</span><small class="date-sub" data-i18n="expired3">منذ ٣ أيام</small></td><td><span class="activity-main" data-i18n="days4">قبل ٤ أيام</span><small class="activity-sub" data-i18n="lastLogin">آخر تسجيل دخول</small></td><td><button class="row-action" type="button" data-action="details" data-store="مخبزة النخيل" data-owner="خالد بوعلام" data-email="khaled.demo@example.test"><span data-i18n="details">التفاصيل</span><b>←</b></button></td>
-            </tr>
-          </tbody></table>
-            <div class="empty-table" id="emptyTable" hidden><span>⌕</span><strong data-i18n="emptyTitle">لا توجد متاجر مطابقة</strong><p data-i18n="emptyCopy">جرّب تغيير البحث أو الفلتر.</p></div>
-          </div>
-          <div class="table-footer"><span data-i18n="showingStores">عرض ٥ من ٢٤ متجراً</span><div class="pagination"><button type="button" disabled aria-label="السابق">‹</button><button type="button" class="page-current">١</button><button type="button">٢</button><button type="button">٣</button><span>…</span><button type="button">٥</button><button type="button" aria-label="التالي">›</button></div></div>
-        </section>
-
-        <footer class="page-footer"><span>© 2026 <strong class="brand-name">مَدار</strong> <span data-i18n="footerNote">— مساحة تشغيل هادئة وواضحة.</span></span><span><i class="status-dot status-green"></i><span data-i18n="allSystems">جميع الأنظمة تعمل</span><span class="footer-separator">·</span><span data-i18n="secureSession">جلسة آمنة</span></span></footer>
-      </div>
-    </main>
+        <footer class="page-footer"><span>© <span id="yearLabel"></span> <strong data-t="brandName">سير</strong> <span data-t="footerTagline">تشغيل تجارتك بذكاء.</span></span><span data-t="footerPrivacy">بيانات المتاجر خاصة ومحمية</span></footer>
+      </main>
+    </div>
+    <div class="mobile-scrim" id="mobileScrim" hidden></div>
   </div>
 
-  <div class="sidebar-scrim" id="sidebarScrim" hidden></div>
-  <dialog class="activation-dialog" id="storeDialog" aria-labelledby="dialogTitle">
-    <form method="dialog" class="dialog-close-wrap"><button class="dialog-close" id="dialogClose" aria-label="إغلاق" data-i18n-aria-label="close">×</button></form>
-    <div class="dialog-icon"><svg viewBox="0 0 24 24"><path d="M5 12.5 9.2 17 19 7"/><circle cx="12" cy="12" r="9"/></svg></div>
-    <span class="dialog-kicker" data-i18n="dialogKicker">إجراء إداري · نموذج تفاعلي</span>
-    <h2 id="dialogTitle" data-i18n="activateTitle">مراجعة تفعيل المتجر</h2>
-    <p class="dialog-description" data-i18n="activateCopy">تأكد من بيانات المتجر ومعلومات الدفع قبل تأكيد التفعيل.</p>
-    <div class="dialog-store-card"><span class="store-avatar avatar-orange" id="dialogAvatar">ي</span><span><strong id="dialogStoreName">متجر الينبوع</strong><small id="dialogStoreOwner">ياسين بن عمر</small></span><span class="dialog-store-state" data-i18n="awaitingPayment">بانتظار الدفع</span></div>
-    <label class="dialog-label" for="termSelect" data-i18n="termLabel">مدة الاشتراك <span>قيمة تجريبية</span></label>
-    <select id="termSelect" class="dialog-select"><option value="">اختر مدة — نموذج فقط</option><option value="30">٣٠ يوماً · مثال</option><option value="90">٩٠ يوماً · مثال</option><option value="365">٣٦٥ يوماً · مثال</option></select>
-    <label class="payment-confirm"><input id="paymentCheck" type="checkbox"><span class="checkmark"></span><span><strong data-i18n="paymentConfirmTitle">تحققت من استلام الدفع</strong><small data-i18n="paymentConfirmCopy">لا تعتمد على صورة أو رسالة غير موثوقة وحدها.</small></span></label>
-    <label class="dialog-label" for="paymentNote" data-i18n="paymentRefLabel">مرجع داخلي (اختياري)</label>
-    <input id="paymentNote" class="dialog-input" type="text" maxlength="80" data-i18n-placeholder="paymentRefPlaceholder" placeholder="مثال: رقم وصل التحويل">
-    <div class="dialog-warning"><span>ⓘ</span><span data-i18n="prototypeWarning">هذا نموذج للواجهة فقط. التأكيد لا يفعّل اشتراكاً ولا يحفظ بيانات.</span></div>
-    <div class="dialog-actions"><button class="dialog-cancel" type="button" id="cancelActivation" data-i18n="cancel">إلغاء</button><button class="dialog-confirm" type="button" id="confirmActivation" disabled><span data-i18n="confirmActivation">تأكيد تجريبي</span><b>←</b></button></div>
+  <dialog class="store-dialog" id="createDialog" aria-labelledby="createTitle">
+    <form id="createStoreForm">
+      <div class="dialog-heading"><div><span class="eyebrow" data-t="newWorkspace">مساحة جديدة</span><h2 id="createTitle" data-t="createStoreTitle">إضافة متجر</h2></div><button class="dialog-x" type="button" id="closeCreate" aria-label="Close">×</button></div>
+      <p class="dialog-copy" data-t="createStoreCopy">سيبدأ المتجر بفترة تجريبية مدتها 7 أيام.</p>
+      <label class="field-label" for="storeName" data-t="storeNameLabel">اسم المتجر</label><input class="field-control" id="storeName" name="displayName" maxlength="100" required>
+      <label class="field-label" for="storeSlug" data-t="storeSlugLabel">المعرّف المختصر</label><div class="slug-input"><span>slug /</span><input id="storeSlug" name="slug" maxlength="63" pattern="[a-z0-9][a-z0-9-]*[a-z0-9]" required autocomplete="off" dir="ltr"></div><small class="field-hint" data-t="slugHint">أحرف لاتينية صغيرة وأرقام وشرطة فقط.</small>
+      <div class="form-grid"><div><label class="field-label" for="ownerName" data-t="ownerNameLabel">اسم المالك (اختياري)</label><input class="field-control" id="ownerName" name="ownerName" maxlength="120"></div><div><label class="field-label" for="ownerContact" data-t="ownerContactLabel">وسيلة التواصل (اختياري)</label><input class="field-control" id="ownerContact" name="ownerContact" maxlength="254" autocomplete="off"></div></div>
+      <p class="privacy-note"><span>◈</span><span data-t="encryptedNote">بيانات المالك الحساسة تُشفّر قبل حفظها.</span></p>
+      <p class="form-error" id="createError" role="alert" hidden></p>
+      <div class="dialog-actions"><button class="button button-secondary" type="button" id="cancelCreate" data-t="cancel">إلغاء</button><button class="button button-primary" type="submit"><span data-t="createTrial">إنشاء الفترة التجريبية</span><span aria-hidden="true">←</span></button></div>
+    </form>
   </dialog>
-  <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
+  <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
 </body>
 </html>

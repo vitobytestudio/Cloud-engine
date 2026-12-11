@@ -1,0 +1,24 @@
+# Local-only Worker API test harness. Never use this file as a production deployment config.
+name = "cloud-engine-admin-api-local-test"
+main = "worker.js"
+compatibility_date = "2026-11-29"
+
+[assets]
+directory = "../platform-concept/site"
+binding = "ASSETS"
+
+[vars]
+ADMIN_ORIGIN = "http://localhost:8787"
+INITIAL_TENANT_SHARD_KEY = "tenant-shard-local-test"
+
+[[d1_databases]]
+binding = "CONTROL_PLANE_DB"
+database_name = "cloud-engine-control-plane-local-test"
+database_id = "10000000-0000-4000-8000-000000000001"
+migrations_dir = "database/control-plane-migrations"
+
+[[d1_databases]]
+binding = "TENANT_DATA_DB"
+database_name = "cloud-engine-tenant-shard-local-test"
+database_id = "10000000-0000-4000-8000-000000000002"
+migrations_dir = "database/tenant-shard-migrations"

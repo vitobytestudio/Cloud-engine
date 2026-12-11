@@ -1,0 +1,89 @@
+name: Deploy Sayyer platform
+
+on:
+  push:
+    branches: [arena/0c157bc6-cloud-engine]
+    paths:
+      - 'platform-core/**'
+      - 'platform-concept/site/**'
+      - '.github/workflows/sayyer-production.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sayyer-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      PLATFORM_ADMIN_LOGIN_SECRET: ${{ secrets.PLATFORM_ADMIN_LOGIN_SECRET }}
+      PLATFORM_ADMIN_TOTP_SECRET: ${{ secrets.PLATFORM_ADMIN_TOTP_SECRET }}
+      PLATFORM_SESSION_SECRET: ${{ secrets.PLATFORM_SESSION_SECRET }}
+      PLATFORM_FIELD_ENCRYPTION_KEY_V1: ${{ secrets.PLATFORM_FIELD_ENCRYPTION_KEY_V1 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate required deployment secrets without displaying values
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Cloudflare Actions token is not configured'; exit 1; }
+          [[ -n "$PLATFORM_ADMIN_TOTP_SECRET" ]] || { echo '::error::PLATFORM_ADMIN_TOTP_SECRET is not configured'; exit 1; }
+          [[ -n "$PLATFORM_SESSION_SECRET" ]] || { echo '::error::PLATFORM_SESSION_SECRET is not configured'; exit 1; }
+          [[ -n "$PLATFORM_FIELD_ENCRYPTION_KEY_V1" ]] || { echo '::error::PLATFORM_FIELD_ENCRYPTION_KEY_V1 is not configured'; exit 1; }
+          node --input-type=module <<'NODE'
+          const session = process.env.PLATFORM_SESSION_SECRET;
+          const totp = process.env.PLATFORM_ADMIN_TOTP_SECRET.replace(/=+$/u, '');
+          const encodedKey = process.env.PLATFORM_FIELD_ENCRYPTION_KEY_V1;
+          if (Buffer.byteLength(session, 'utf8') < 32) throw new Error('Session secret must contain at least 32 UTF-8 bytes.');
+          if (!/^[A-Z2-7]{16,128}$/iu.test(totp)) throw new Error('TOTP secret must be a base32 seed.');
+          if (!/^[A-Za-z0-9_-]+$/u.test(encodedKey)) throw new Error('Field key must be canonical base64url.');
+          const key = Buffer.from(encodedKey.replaceAll('-', '+').replaceAll('_', '/'), 'base64');
+          if (key.byteLength !== 32) throw new Error('Field encryption key must decode to exactly 32 bytes.');
+          if (process.env.PLATFORM_ADMIN_LOGIN_SECRET && Buffer.byteLength(process.env.PLATFORM_ADMIN_LOGIN_SECRET, 'utf8') < 32) throw new Error('Admin login secret must contain at least 32 UTF-8 bytes.');
+          NODE
+      - name: Verify Cloudflare access
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            https://api.cloudflare.com/client/v4/user/tokens/verify >/dev/null
+      - name: Prepare dedicated D1 databases and production Worker bindings
+        id: prepare
+        run: node platform-core/scripts/prepare-cloudflare-production.mjs
+      - name: Apply control-plane and tenant-shard migrations to the new production databases
+        working-directory: platform-core
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4.173.1 d1 migrations apply sayyer-control-plane --remote --config wrangler.production.generated.toml
+          npx --yes wrangler@4.173.1 d1 migrations apply sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml
+          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state) VALUES ('sayyer-primary', 'ready')"
+      - name: Deploy the Sayyer Worker and dashboard
+        working-directory: platform-core
+        run: npx --yes wrangler@4.173.1 deploy --config wrangler.production.generated.toml
+      - name: Install protected Worker secrets
+        shell: bash
+        working-directory: platform-core
+        run: |
+          set -euo pipefail
+          printf '%s' "$PLATFORM_SESSION_SECRET" | npx --yes wrangler@4.173.1 secret put SESSION_SECRET --config wrangler.production.generated.toml >/dev/null
+          printf '%s' "$PLATFORM_ADMIN_TOTP_SECRET" | npx --yes wrangler@4.173.1 secret put ADMIN_TOTP_SECRET --config wrangler.production.generated.toml >/dev/null
+          printf '%s' "$PLATFORM_FIELD_ENCRYPTION_KEY_V1" | npx --yes wrangler@4.173.1 secret put FIELD_ENCRYPTION_KEY_V1 --config wrangler.production.generated.toml >/dev/null
+          if [[ -n "$PLATFORM_ADMIN_LOGIN_SECRET" ]]; then
+            printf '%s' "$PLATFORM_ADMIN_LOGIN_SECRET" | npx --yes wrangler@4.173.1 secret put ADMIN_LOGIN_SECRET --config wrangler.production.generated.toml >/dev/null
+            echo '::notice::Sayyer admin login secret installed.'
+          else
+            echo '::notice::Worker deployed safely; admin sign-in remains locked until the owner adds PLATFORM_ADMIN_LOGIN_SECRET.'
+          fi
+      - name: Report production URL
+        run: echo "Sayyer is deployed at ${{ steps.prepare.outputs.public_url }}"
