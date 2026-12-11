@@ -30,7 +30,6 @@ jobs:
       PLATFORM_ADMIN_TOTP_SECRET: ${{ secrets.PLATFORM_ADMIN_TOTP_SECRET }}
       PLATFORM_SESSION_SECRET: ${{ secrets.PLATFORM_SESSION_SECRET }}
       PLATFORM_FIELD_ENCRYPTION_KEY_V1: ${{ secrets.PLATFORM_FIELD_ENCRYPTION_KEY_V1 }}
-      SAYYER_WORKER_NAME: ${{ vars.SAYYER_WORKER_NAME || 'sayyer' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -67,7 +66,7 @@ jobs:
       - name: Prepare dedicated D1 databases and production Worker bindings
         id: prepare
         env:
-          SAYYER_WORKER_NAME: ${{ vars.SAYYER_WORKER_NAME || 'sayyer' }}
+          SAYYER_WORKER_NAME: sayyer
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
       - name: Apply control-plane and tenant-shard migrations to the new production databases
         working-directory: platform-core
