@@ -16,6 +16,10 @@ const wrangler = await readFile(path.join(root, 'wrangler.toml'), 'utf8');
 
 assert.match(publicHtml, /<main[\s\S]*id="plans"[\s\S]*id="faq"/, 'public landing page includes useful sections and pricing');
 assert.match(publicHtml, /id="threeWorld"/, 'hero includes a dedicated Three.js scene mount');
+assert.equal((publicHtml.match(/class="orbit-card orbit-/g) || []).length, 4, 'hero shows four benefit cards around the planet');
+assert.match(publicJs, /orbitSpeed:'سرعة'.*orbitOrder:'تنظيم'.*orbitPro:'احترافية'.*orbitEase:'سهولة'/, 'planet benefit cards communicate speed, organization, professionalism, and ease');
+assert.match(publicJs, /المستودعات وتجار الجملة/u, 'Arabic positioning explicitly includes warehouses and wholesalers');
+assert.match(publicJs, /warehouse owners, wholesalers/u, 'English positioning explicitly includes warehouses and wholesalers');
 assert.match(publicHtml, /landing\.bundle\.js/, 'the browser loads locally bundled Three.js and Motion libraries');
 assert.match(publicJs, /from 'three'/, 'Three.js powers the public hero');
 assert.match(publicJs, /from 'motion'/, 'Motion animates the public sections');
