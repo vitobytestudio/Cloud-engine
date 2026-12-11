@@ -37,15 +37,14 @@ jobs:
         run: |
           set -euo pipefail
           [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Cloudflare Actions token is not configured'; exit 1; }
-          [[ -n "$PLATFORM_ADMIN_TOTP_SECRET" ]] || { echo '::error::PLATFORM_ADMIN_TOTP_SECRET is not configured'; exit 1; }
           [[ -n "$PLATFORM_SESSION_SECRET" ]] || { echo '::error::PLATFORM_SESSION_SECRET is not configured'; exit 1; }
           [[ -n "$PLATFORM_FIELD_ENCRYPTION_KEY_V1" ]] || { echo '::error::PLATFORM_FIELD_ENCRYPTION_KEY_V1 is not configured'; exit 1; }
           node --input-type=module <<'NODE'
           const session = process.env.PLATFORM_SESSION_SECRET;
-          const totp = process.env.PLATFORM_ADMIN_TOTP_SECRET.replace(/=+$/u, '');
+          const totp = (process.env.PLATFORM_ADMIN_TOTP_SECRET || '').replace(/=+$/u, '');
           const encodedKey = process.env.PLATFORM_FIELD_ENCRYPTION_KEY_V1;
           if (Buffer.byteLength(session, 'utf8') < 32) throw new Error('Session secret must contain at least 32 UTF-8 bytes.');
-          if (!/^[A-Z2-7]{16,128}$/iu.test(totp)) throw new Error('TOTP secret must be a base32 seed.');
+          if (totp && !/^[A-Z2-7]{16,128}$/iu.test(totp)) throw new Error('Optional TOTP secret must be a base32 seed.');
           if (!/^[A-Za-z0-9_-]+$/u.test(encodedKey)) throw new Error('Field key must be canonical base64url.');
           const key = Buffer.from(encodedKey.replaceAll('-', '+').replaceAll('_', '/'), 'base64');
           if (key.byteLength !== 32) throw new Error('Field encryption key must decode to exactly 32 bytes.');
@@ -77,8 +76,10 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s' "$PLATFORM_SESSION_SECRET" | npx --yes wrangler@4.173.1 secret put SESSION_SECRET --config wrangler.production.generated.toml >/dev/null
-          printf '%s' "$PLATFORM_ADMIN_TOTP_SECRET" | npx --yes wrangler@4.173.1 secret put ADMIN_TOTP_SECRET --config wrangler.production.generated.toml >/dev/null
           printf '%s' "$PLATFORM_FIELD_ENCRYPTION_KEY_V1" | npx --yes wrangler@4.173.1 secret put FIELD_ENCRYPTION_KEY_V1 --config wrangler.production.generated.toml >/dev/null
+          if [[ -n "$PLATFORM_ADMIN_TOTP_SECRET" ]]; then
+            printf '%s' "$PLATFORM_ADMIN_TOTP_SECRET" | npx --yes wrangler@4.173.1 secret put ADMIN_TOTP_SECRET --config wrangler.production.generated.toml >/dev/null
+          fi
           if [[ -n "$PLATFORM_ADMIN_LOGIN_SECRET" ]]; then
             printf '%s' "$PLATFORM_ADMIN_LOGIN_SECRET" | npx --yes wrangler@4.173.1 secret put ADMIN_LOGIN_SECRET --config wrangler.production.generated.toml >/dev/null
             echo '::notice::Sayyer admin login secret installed.'

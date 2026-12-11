@@ -200,10 +200,12 @@ test('throttles repeated failures without persisting the raw client IP', async (
   db.close();
 });
 
-test('fails closed when required secrets are absent and rejects tampered session tokens', async () => {
+test('fails closed without the admin secret, supports password-only until MFA is configured, and rejects tampered sessions', async () => {
   const { db } = makeDatabase();
-  const missingSecrets = await worker.fetch(loginRequest({ totp: await totpAt(Date.now() / 1000) }), makeEnv(db, { ADMIN_TOTP_SECRET: undefined }));
-  assert.equal(missingSecrets.status, 503);
+  const missingAdminSecret = await worker.fetch(loginRequest({ totp: await totpAt(Date.now() / 1000) }), makeEnv(db, { ADMIN_LOGIN_SECRET: undefined }));
+  assert.equal(missingAdminSecret.status, 503);
+  const passwordOnly = await login(db, makeEnv(db, { ADMIN_TOTP_SECRET: undefined }));
+  assert.equal(passwordOnly.status, 200, 'an owner secret enables access before optional TOTP enrollment');
 
   const env = makeEnv(db);
   const loginResponse = await login(db, env);

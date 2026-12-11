@@ -26,9 +26,9 @@
       <form id="loginForm" autocomplete="on">
         <label class="field-label" for="loginSecret" data-t="secretLabel">سر الدخول</label>
         <input class="field-control" id="loginSecret" name="password" type="password" autocomplete="current-password" required minlength="32" data-t-placeholder="secretPlaceholder" placeholder="أدخل سر الدخول">
-        <label class="field-label" for="totpCode" data-t="mfaLabel">رمز التحقق المؤقت</label>
-        <input class="field-control code-control" id="totpCode" name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" aria-describedby="mfaHint">
-        <small class="field-hint" id="mfaHint" data-t="mfaHint">الرمز يتغير دورياً من تطبيق المصادقة.</small>
+        <label class="field-label" for="totpCode" data-t="mfaLabel">رمز تحقق إضافي (اختياري)</label>
+        <input class="field-control code-control" id="totpCode" name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" aria-describedby="mfaHint">
+        <small class="field-hint" id="mfaHint" data-t="mfaHint">يُطلب فقط عند تفعيل تطبيق المصادقة.</small>
         <p class="form-error" id="loginError" role="alert" hidden></p>
         <button class="button button-primary auth-submit" type="submit"><span data-t="signIn">دخول آمن</span><span aria-hidden="true">←</span></button>
       </form>

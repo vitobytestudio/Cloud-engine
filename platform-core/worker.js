@@ -215,8 +215,7 @@ async function allowLoginAttempt(db, fingerprint, nowSeconds) {
 async function handleLogin(request, env, nowSeconds) {
   if (!validOrigin(request, env)) return json({ error: 'forbidden_origin' }, 403);
   if (!env.CONTROL_PLANE_DB || !env.ADMIN_LOGIN_SECRET || encoder.encode(env.ADMIN_LOGIN_SECRET).byteLength < 32
-    || !env.SESSION_SECRET || encoder.encode(env.SESSION_SECRET).byteLength < 32
-    || !env.ADMIN_TOTP_SECRET || !env.ADMIN_ORIGIN) {
+    || !env.SESSION_SECRET || encoder.encode(env.SESSION_SECRET).byteLength < 32 || !env.ADMIN_ORIGIN) {
     return json({ error: 'authentication_unavailable' }, 503);
   }
   if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) {
@@ -234,29 +233,35 @@ async function handleLogin(request, env, nowSeconds) {
   let passwordValid = false;
   let totpStep = null;
   try {
-    [passwordValid, totpStep] = await Promise.all([
-      verifyAdminSecret(body.password, env),
-      verifyTotp(body.totp, env.ADMIN_TOTP_SECRET, nowSeconds),
-    ]);
+    if (env.ADMIN_TOTP_SECRET) {
+      [passwordValid, totpStep] = await Promise.all([
+        verifyAdminSecret(body.password, env),
+        verifyTotp(body.totp, env.ADMIN_TOTP_SECRET, nowSeconds),
+      ]);
+    } else {
+      passwordValid = await verifyAdminSecret(body.password, env);
+    }
   } catch {
     return json({ error: 'authentication_unavailable' }, 503);
   }
-  if (!passwordValid || totpStep === null) return json({ error: 'invalid_credentials' }, 401);
+  if (!passwordValid || (env.ADMIN_TOTP_SECRET && totpStep === null)) return json({ error: 'invalid_credentials' }, 401);
 
   const admin = await env.CONTROL_PLANE_DB.prepare(
     "SELECT admin_id, role, session_version FROM admin_accounts WHERE admin_id = 'platform-owner' AND active = 1",
   ).first();
   if (!admin || admin.role !== 'owner') return json({ error: 'authentication_unavailable' }, 503);
-  const replayCheck = await env.CONTROL_PLANE_DB.prepare(`
-    INSERT INTO admin_totp_counters (admin_id, last_used_step)
-    VALUES (?1, ?2)
-    ON CONFLICT(admin_id) DO UPDATE SET
-      last_used_step = excluded.last_used_step,
-      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-    WHERE admin_totp_counters.last_used_step < excluded.last_used_step
-    RETURNING admin_id
-  `).bind(admin.admin_id, totpStep).first();
-  if (!replayCheck) return json({ error: 'invalid_credentials' }, 401);
+  if (env.ADMIN_TOTP_SECRET) {
+    const replayCheck = await env.CONTROL_PLANE_DB.prepare(`
+      INSERT INTO admin_totp_counters (admin_id, last_used_step)
+      VALUES (?1, ?2)
+      ON CONFLICT(admin_id) DO UPDATE SET
+        last_used_step = excluded.last_used_step,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE admin_totp_counters.last_used_step < excluded.last_used_step
+      RETURNING admin_id
+    `).bind(admin.admin_id, totpStep).first();
+    if (!replayCheck) return json({ error: 'invalid_credentials' }, 401);
+  }
   await env.CONTROL_PLANE_DB.prepare('DELETE FROM admin_login_attempts WHERE ip_fingerprint = ?1').bind(fingerprint).run();
 
   const csrf = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
