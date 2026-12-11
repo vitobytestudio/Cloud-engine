@@ -1,11 +1,12 @@
 const PROVIDER_ORDER = ['gemini', 'groq', 'openrouter', 'huggingface', 'workers_ai'];
-const MODELS = {
+export const AI_MODELS = {
   gemini: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
   groq: ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b'],
   openrouter: ['openrouter/free', 'meta-llama/llama-3.3-70b-instruct:free', 'google/gemma-3-27b-it:free', 'qwen/qwen3-235b-a22b:free'],
   huggingface: ['Qwen/Qwen2.5-72B-Instruct', 'meta-llama/Llama-3.3-70B-Instruct', 'Qwen/Qwen2.5-7B-Instruct'],
   workers_ai: ['@cf/meta/llama-3.1-8b-instruct', '@cf/qwen/qwen1.5-14b-chat-awq', '@cf/google/gemma-3-12b-it'],
 };
+const MODELS = AI_MODELS;
 const PROVIDER_FIELDS = {
   gemini: ['gemini', 'google', 'gemini_api_key', 'google_api_key', 'google_genai', 'google_generative_ai', 'google_generative_ai_api_key', 'google_ai_studio_api_key'],
   groq: ['groq', 'groq_api_key', 'groq_token'],
@@ -191,6 +192,18 @@ async function workerAiChat(env, credential, model, messages) {
   const text = payload?.result?.response || payload?.result?.choices?.[0]?.message?.content;
   if (typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('empty_response'), { status: 503 });
   return text.trim();
+}
+
+export async function probeAiModel(env, provider, credential, model, messages = [
+  { role: 'system', content: 'You are a safe connectivity checker. Reply only OK.' },
+  { role: 'user', content: 'OK' },
+]) {
+  if (!PROVIDER_ORDER.includes(provider) || typeof model !== 'string' || model.length > 200) {
+    throw new Error('invalid_provider_probe');
+  }
+  if (provider === 'gemini') return geminiChat(credential, model, messages);
+  if (provider === 'workers_ai') return workerAiChat(env, credential, model, messages);
+  return openAiChat(provider, credential, model, messages);
 }
 
 async function requestCompletion(env, fleet, messages) {

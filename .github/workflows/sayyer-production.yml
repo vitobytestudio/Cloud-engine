@@ -20,6 +20,7 @@ on:
         options:
           - deploy
           - ai-smoke
+          - free-model-scan
 
 permissions:
   contents: read
@@ -30,7 +31,7 @@ concurrency:
 
 jobs:
   ai-smoke:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'ai-smoke' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'ai-smoke' || inputs.mode == 'free-model-scan') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -42,12 +43,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Call configured AI providers safely
+      - name: Check configured AI provider credentials
+        if: ${{ inputs.mode == 'ai-smoke' }}
         working-directory: platform-core
         run: node scripts/smoke-ai-providers.mjs
+      - name: Discover and test free model candidates
+        if: ${{ inputs.mode == 'free-model-scan' }}
+        working-directory: platform-core
+        run: node scripts/scan-free-ai-models.mjs
 
   deploy:
-    if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ai-smoke') }}
+    if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
