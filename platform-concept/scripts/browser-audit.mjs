@@ -11,6 +11,7 @@ const { chromium } = await import(pathToFileURL(path.join(playwrightRoot, 'node_
 const browser = await chromium.launch({ headless: true });
 const problems = [];
 const screenshots = [];
+let stage = 'browser launch';
 
 try {
   for (const viewport of [{ name: 'desktop', width: 1440, height: 1000 }, { name: 'mobile', width: 390, height: 844 }, { name: 'narrow', width: 320, height: 740 }]) {
@@ -24,6 +25,7 @@ try {
       const url = new URL(response.url());
       if (url.origin === new URL(previewUrl).origin && response.status() >= 400) badResponses.push(`${url.pathname}: ${response.status()}`);
     });
+    stage = `${viewport.name}: load document and static resources`;
     const response = await page.goto(previewUrl, { waitUntil: 'networkidle', timeout: 45000 });
     assert.equal(response?.status(), 200, `${viewport.name}: page returns HTTP 200`);
     await page.evaluate(() => document.fonts.ready);
@@ -39,6 +41,7 @@ try {
       navVisible: getComputedStyle(document.querySelector('#sidebar')).display !== 'none',
       rowLayout: getComputedStyle(document.querySelector('#storeRows tr')).display
     }));
+    stage = `${viewport.name}: viewport layout ${JSON.stringify(layout)}`;
     assert.ok(layout.document <= layout.viewport, `${viewport.name}: document must not overflow horizontally (${layout.document}px > ${layout.viewport}px)`);
     assert.ok(layout.kufiArabic && layout.plexArabic, `${viewport.name}: local Arabic fonts load`);
     assert.equal(layout.direction, 'rtl', `${viewport.name}: Arabic layout is RTL`);
@@ -48,6 +51,7 @@ try {
     screenshots.push(screenshotPath);
 
     if (viewport.name === 'desktop') {
+      stage = 'desktop: pending filter and activation dialog interactions';
       await page.getByRole('tab', { name: /بانتظار التفعيل|Pending activation|Activation en attente/ }).click();
       assert.equal(await page.locator('#storeRows tr:visible').count(), 2, 'pending filter shows only two fictional pending stores');
       await page.getByRole('button', { name: /مراجعة|Review|Vérifier/ }).first().click();
@@ -74,6 +78,11 @@ try {
     await context.close();
   }
   console.log(JSON.stringify({ status: 'passed', previewUrl, viewports: ['1440x1000', '390x844', '320x740'], screenshots }, null, 2));
+} catch (error) {
+  const message = String(error?.message || error).replace(/[\r\n%]/g, ' ');
+  console.log(`::error title=Deployed UI audit failed::${stage} — ${message}`);
+  console.error(error?.stack || error);
+  throw error;
 } finally {
   await browser.close();
 }
