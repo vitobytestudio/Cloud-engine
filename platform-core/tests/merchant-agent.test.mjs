@@ -85,7 +85,7 @@ test('uses CF_API_TOKEN for the Workers AI provider API fallback', async () => {
       store: { display_name: 'مستودع' }, summary: {}, stats: {}, products: [],
     }, 'مرحبا');
     assert.deepEqual(result, { message: 'Workers AI متصل.' });
-    assert.equal(captured.url, 'https://api.cloudflare.com/client/v4/accounts/account-test/ai/run/%40cf%2Fmeta%2Fllama-3.1-8b-instruct');
+    assert.equal(captured.url, 'https://api.cloudflare.com/client/v4/accounts/account-test/ai/run/%40cf/meta/llama-3.1-8b-instruct');
     assert.equal(captured.authorization, 'Bearer cf-workers-token');
   } finally { globalThis.fetch = originalFetch; }
 });

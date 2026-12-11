@@ -177,7 +177,7 @@ async function workerAiChat(env, credential, model, messages) {
   }
   const accountId = env.CLOUDFLARE_ACCOUNT_ID;
   if (!accountId) throw Object.assign(new Error('provider_unavailable'), { status: 503 });
-  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${encodeURIComponent(model)}`, {
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${model.split('/').map(encodeURIComponent).join('/')}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credential.key}` },
     body: JSON.stringify({ messages }),
