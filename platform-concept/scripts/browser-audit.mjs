@@ -58,8 +58,10 @@ try {
     await page.screenshot({ path: screenshotPath, fullPage: true });
     screenshots.push(screenshotPath);
 
-    const internalAsset = await page.request.get(new URL('/admin.html', previewUrl).href);
-    assert.equal(internalAsset.status(), 404, `${viewport.name}: internal manager HTML is not directly exposed`);
+    for (const internalPath of ['/admin.html', '/admin', '/admin/']) {
+      const internalAsset = await page.request.get(new URL(internalPath, previewUrl).href);
+      assert.equal(internalAsset.status(), 404, `${viewport.name}: internal manager route ${internalPath} is not directly exposed`);
+    }
     assert.deepEqual(badResponses, [], `${viewport.name}: public resources load successfully`);
     assert.deepEqual(errors, [], `${viewport.name}: no browser errors`);
     await context.close();

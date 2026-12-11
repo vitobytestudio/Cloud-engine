@@ -456,7 +456,7 @@ export default {
       const url = new URL(request.url);
       if (url.pathname.startsWith('/api/')) return await route(request, env);
       if (!env.ASSETS) return json({ error: 'not_found' }, 404);
-      if (url.pathname === '/admin.html') return json({ error: 'not_found' }, 404);
+      if (['/admin.html', '/admin', '/admin/'].includes(url.pathname)) return json({ error: 'not_found' }, 404);
       if (await isManagerRoute(url.pathname)) {
         if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'not_found' }, 404);
         const adminUrl = new URL(request.url);

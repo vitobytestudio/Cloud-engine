@@ -139,8 +139,10 @@ test('serves the public landing at root and never exposes the internal manager a
   const landing = await worker.fetch(new Request(`${origin}/`), env);
   assert.equal(landing.status, 200);
   assert.equal(await landing.text(), 'asset:/');
-  const directManagerFile = await worker.fetch(new Request(`${origin}/admin.html`), env);
-  assert.equal(directManagerFile.status, 404, 'the internal manager HTML asset cannot be opened by its filename');
+  for (const internalPath of ['/admin.html', '/admin', '/admin/']) {
+    const directManagerFile = await worker.fetch(new Request(`${origin}${internalPath}`), env);
+    assert.equal(directManagerFile.status, 404, `internal manager asset path ${internalPath} is blocked`);
+  }
   assert.deepEqual(requestedAssets, ['/']);
   db.close();
 });
