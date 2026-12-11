@@ -107,5 +107,21 @@ jobs:
           else
             echo '::notice::Worker deployed safely; admin sign-in remains locked until the owner adds PLATFORM_ADMIN_LOGIN_SECRET.'
           fi
+      - name: Verify public signup and private dashboard routes
+        shell: bash
+        env:
+          SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
+        run: |
+          set -euo pipefail
+          signup_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-signup.html" -w '%{http_code}' "$SAYYER_URL/join")
+          [[ "$signup_status" == 200 ]] || { echo "::error::Signup route returned HTTP $signup_status"; exit 1; }
+          grep -q 'id="signupForm"' "$RUNNER_TEMP/sayyer-signup.html"
+          direct_asset_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/merchant-signup.html")
+          [[ "$direct_asset_status" == 404 ]] || { echo "::error::Direct signup asset returned HTTP $direct_asset_status"; exit 1; }
+          workspace_headers=$(curl --silent --show-error -D - -o /dev/null "$SAYYER_URL/s/deployment-smoke-test")
+          grep -qi '^x-robots-tag: noindex, nofollow, noarchive' <<< "$workspace_headers"
+          session_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/api/merchant/session")
+          [[ "$session_status" == 401 ]] || { echo "::error::Unauthenticated merchant API returned HTTP $session_status"; exit 1; }
+          echo 'Production signup, private dashboard shell, direct-asset denial, and unauthenticated API checks passed.'
       - name: Report production URL
         run: echo "Sayyer is deployed at ${{ steps.prepare.outputs.public_url }}"
