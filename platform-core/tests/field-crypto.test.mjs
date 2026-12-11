@@ -23,6 +23,14 @@ test('encrypts and decrypts Arabic UTF-8 field values with randomized AES-GCM no
   assert.doesNotMatch(first.ciphertext, /contact@example\.test|مدير المتجر/u);
 });
 
+test('supports a long high-entropy text secret with punctuation through stable SHA-256 key derivation', async () => {
+  const textSecret = 'sayyer.random-owner-key.with-punctuation!2026-very-long';
+  const keyring = { 1: textSecret };
+  const encrypted = await encryptField('protected owner data', { activeVersion: 1, keyring, context });
+  assert.equal(await decryptField(encrypted.ciphertext, { keyVersion: 1, keyring, context }), 'protected owner data');
+  await assert.rejects(encryptField('x', { activeVersion: 1, keyring: { 1: 'too-short' }, context }), /at least 32 UTF-8 bytes/u);
+});
+
 test('binds ciphertext to record/field context and detects tampering or metadata mismatch', async () => {
   const keyring = { 1: keyV1 };
   const encrypted = await encryptField('sensitive-value', { activeVersion: 1, keyring, context });

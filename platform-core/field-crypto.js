@@ -35,9 +35,21 @@ function envelopeVersion(envelope) {
   return { version, nonce: match[2], ciphertext: match[3] };
 }
 
-async function importAesKey(encodedKey) {
-  const raw = decodeBase64Url(encodedKey);
-  if (raw.byteLength !== 32) throw new Error('Field encryption keys must be 256 bits');
+async function importAesKey(keyMaterial) {
+  if (typeof keyMaterial !== 'string' || keyMaterial.length === 0) throw new Error('Field encryption key material is required');
+  let raw;
+  try {
+    const decoded = decodeBase64Url(keyMaterial);
+    if (decoded.byteLength === 32) raw = decoded;
+  } catch {
+    // A high-entropy text secret may also be used; derive a fixed-size AES key below.
+  }
+  if (!raw) {
+    const materialBytes = encoder.encode(keyMaterial);
+    if (materialBytes.byteLength < 32) throw new Error('Field encryption key material must be at least 32 UTF-8 bytes');
+    const domainSeparated = encoder.encode(`cloud-engine:field-key:v1:${keyMaterial}`);
+    raw = new Uint8Array(await crypto.subtle.digest('SHA-256', domainSeparated));
+  }
   return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 
