@@ -128,10 +128,59 @@ async function readStoreState(env, shopId) {
   }
   return { state, revision: Number(meta.revision || 0) };
 }
+function validId(value) { return typeof value === 'string' && value.length > 0 && value.length <= 200; }
+function validText(value, maxLength, { nonEmpty = true } = {}) {
+  return typeof value === 'string' && value.length <= maxLength && (!nonEmpty || Boolean(value.trim()));
+}
+function validMoney(value, minimum = 0) { return typeof value === 'number' && Number.isFinite(value) && value >= minimum; }
+function validDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const timestamp = Date.parse(`${value}T00:00:00Z`);
+  return !Number.isNaN(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+}
+function validImage(value) {
+  return typeof value === 'string' && value.length <= 1_500_000 && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
+}
+function validRecordData(data, kind) {
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !validId(data.id)) return false;
+  if (kind === 'product') {
+    return validText(data.name, 80) && validText(data.detail, 100, { nonEmpty: false }) && validMoney(data.price, 1)
+      && (data.wholesalePrice == null || validMoney(data.wholesalePrice, 1))
+      && (data.cost == null || validMoney(data.cost))
+      && (data.image == null || data.image === '' || validImage(data.image))
+      && (data.icon == null || validText(data.icon, 32, { nonEmpty: false }));
+  }
+  if (kind === 'sale') {
+    if (!validDate(data.date) || !Array.isArray(data.items) || data.items.length < 1 || data.items.length > 1000
+      || (data.customerType != null && !['retail', 'wholesale'].includes(data.customerType))
+      || (data.time != null && (typeof data.time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(data.time)))) return false;
+    const ids = new Set();
+    return data.items.every(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item) || !validId(item.id) || ids.has(item.id)
+        || !validText(item.name, 80) || !Number.isSafeInteger(item.qty) || item.qty < 1 || !validMoney(item.price)
+        || (item.cost != null && !validMoney(item.cost))
+        || (item.costSource != null && !['purchase', 'product'].includes(item.costSource))) return false;
+      ids.add(item.id);
+      return true;
+    });
+  }
+  if (kind === 'purchase') {
+    if (!validDate(data.date) || !validText(data.name, 120) || !Array.isArray(data.items) || data.items.length < 1 || data.items.length > 1000) return false;
+    const productIds = new Set();
+    return data.items.every(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item) || !validId(item.productId) || productIds.has(item.productId)
+        || !validText(item.name, 80) || !Number.isSafeInteger(item.qty) || item.qty < 1 || !validMoney(item.unitCost)) return false;
+      productIds.add(item.productId);
+      return true;
+    });
+  }
+  return false;
+}
+export { validRecordData };
 function validRecordMutation(item, kind) {
-  if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.id !== 'string' || !item.id || item.id.length > 200 || !Number.isSafeInteger(item.position) || item.position < 0 || !item.data || typeof item.data !== 'object' || Array.isArray(item.data)) return false;
-  if (item.data.id !== undefined && String(item.data.id) !== item.id) return false;
-  return kind === 'product' || kind === 'sale' || kind === 'purchase';
+  if (!item || typeof item !== 'object' || Array.isArray(item) || !validId(item.id) || !Number.isSafeInteger(item.position) || item.position < 0 || !item.data || typeof item.data !== 'object' || Array.isArray(item.data)) return false;
+  if (item.data.id !== undefined && item.data.id !== item.id) return false;
+  return validRecordData(item.data, kind);
 }
 async function applyStorePatch(request, env, shopId) {
   const length = Number(request.headers.get('Content-Length') || 0);

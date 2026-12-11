@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { IDBDatabase, indexedDB } from 'fake-indexeddb';
+import { validRecordData } from '../src/index.js';
 
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 const boot = await readFile(new URL('../public/boot.js', import.meta.url), 'utf8');
@@ -13,6 +14,19 @@ const styles = await readFile(new URL('../public/styles.css', import.meta.url), 
 const serviceWorker = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
 assert.match(api, /state\.products\.length > 1000/, 'full-state response guard allows at most 1,000 products');
 assert.match(api, /counts\.product > 1000/, 'incremental sync guard allows at most 1,000 products');
+assert.match(api, /return validRecordData\(item\.data, kind\)/, 'incremental writes validate complete type-specific record data server-side');
+const validProduct = { id: 'p-1', name: 'مياه', detail: 'قارورة 1.5 لتر', price: 80, wholesalePrice: 65, cost: 48, icon: '◉', image: '' };
+const validSale = { id: 's-1', date: '2026-11-29', time: '14:30', customerType: 'retail', items: [{ id: 'p-1', name: 'مياه', qty: 2, price: 80, cost: 48, costSource: 'purchase' }] };
+const validPurchase = { id: 'b-1', date: '2026-11-29', name: 'فاتورة المورد', items: [{ productId: 'p-1', name: 'مياه', qty: 10, unitCost: 48 }] };
+assert.equal(validRecordData(validProduct, 'product'), true, 'server schema accepts a valid product');
+assert.equal(validRecordData({ ...validProduct, price: '80' }, 'product'), false, 'server schema rejects string-encoded product prices');
+assert.equal(validRecordData({ ...validProduct, image: 'data:text/html;base64,AAAA' }, 'product'), false, 'server schema rejects unsafe product images');
+assert.equal(validRecordData(validSale, 'sale'), true, 'server schema accepts a valid sale');
+assert.equal(validRecordData({ ...validSale, date: '2026-02-30' }, 'sale'), false, 'server schema rejects impossible sale dates');
+assert.equal(validRecordData({ ...validSale, items: [{ ...validSale.items[0], qty: 1.5 }] }, 'sale'), false, 'server schema rejects fractional sale quantities');
+assert.equal(validRecordData({ ...validSale, items: [validSale.items[0], validSale.items[0]] }, 'sale'), false, 'server schema rejects duplicate products in one sale');
+assert.equal(validRecordData(validPurchase, 'purchase'), true, 'server schema accepts a valid purchase');
+assert.equal(validRecordData({ ...validPurchase, items: [{ ...validPurchase.items[0], unitCost: -1 }] }, 'purchase'), false, 'server schema rejects negative purchase costs');
 assert.match(api, /const results = await env\.DB\.batch\(/, 'PIN credential update and rate-limit cleanup are committed atomically');
 assert.match(api, /template-api-failure/, 'unexpected API failures receive a safe diagnostic reference without logging secrets');
 assert.match(api, /shopId, demoMode: env\.DEMO_MODE/, 'authorized state responses expose tenant identity and explicit preview-only demo mode');
