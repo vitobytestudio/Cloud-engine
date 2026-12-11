@@ -39,6 +39,11 @@
       const value = copy[language][node.dataset.i18nAriaLabel];
       if (value !== undefined) node.setAttribute('aria-label', value);
     });
+    const mobileLabels = ['', 'thStatus', 'thPlan', 'thDate', 'thUpdated', ''];
+    $$('#storeRows tr').forEach(row => [...row.cells].forEach((cell, index) => {
+      const key = mobileLabels[index];
+      if (key) cell.dataset.label = copy[language][key];
+    }));
     $('#languageButton').innerHTML = `${language.toUpperCase()} <span>⌄</span>`;
     $('#languageButton').setAttribute('aria-label', t('language'));
     $('#notificationButton').setAttribute('aria-label', t('notifications'));
