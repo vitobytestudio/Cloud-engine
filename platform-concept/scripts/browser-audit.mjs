@@ -40,6 +40,12 @@ try {
     assert.ok(layout.arabicFonts, `${viewport.name}: locally hosted Arabic fonts load`);
     assert.equal(layout.direction, 'rtl', `${viewport.name}: Arabic landing is RTL`);
     assert.equal(layout.latinDigitsOnly, true, `${viewport.name}: rendered text uses Latin digits only`);
+    const sceneSpace = await page.evaluate(() => {
+      const scene = document.querySelector('#threeWorld').getBoundingClientRect();
+      const dashboard = document.querySelector('.dashboard-window').getBoundingClientRect();
+      return dashboard.top - scene.top;
+    });
+    assert.ok(sceneSpace >= 140, `${viewport.name}: the 3D planet has visible room above the dashboard (${sceneSpace}px)`);
 
     if (viewport.name === 'desktop') {
       await page.locator('#languageToggle').click();

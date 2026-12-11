@@ -64,7 +64,7 @@ function initCommerceWorld() {
   mount.replaceChildren(renderer.domElement);
 
   const world = new THREE.Group();
-  world.position.set(0.75, 0.38, 0);
+  world.position.set(-0.72, 1.02, 0);
   scene.add(world);
   scene.add(new THREE.HemisphereLight(0xffefe1, 0x15110f, 2.0));
   const keyLight = new THREE.PointLight(0xff641a, 42, 14, 2);
@@ -75,14 +75,14 @@ function initCommerceWorld() {
   scene.add(rimLight);
 
   const coreMaterial = new THREE.MeshPhysicalMaterial({
-    color: 0x171310, metalness: 0.72, roughness: 0.28, clearcoat: 0.95,
-    clearcoatRoughness: 0.18, emissive: 0x671d06, emissiveIntensity: 0.21,
+    color: 0x43200f, metalness: 0.5, roughness: 0.31, clearcoat: 1,
+    clearcoatRoughness: 0.16, emissive: 0x8f2805, emissiveIntensity: 0.48,
   });
-  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5, 5), coreMaterial);
+  const core = new THREE.Mesh(new THREE.SphereGeometry(1.58, 64, 48), coreMaterial);
   world.add(core);
-  const wire = new THREE.LineSegments(
-    new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(1.515, 2)),
-    new THREE.LineBasicMaterial({ color: 0xff6a1a, transparent: true, opacity: 0.53 }),
+  const wire = new THREE.Mesh(
+    new THREE.SphereGeometry(1.595, 22, 16),
+    new THREE.MeshBasicMaterial({ color: 0xff7a2d, wireframe: true, transparent: true, opacity: 0.5 }),
   );
   world.add(wire);
 
@@ -93,7 +93,7 @@ function initCommerceWorld() {
   ];
   const rings = [];
   for (let index = 0; index < 3; index += 1) {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.0 + index * 0.18, index === 1 ? 0.012 : 0.018, 8, 180), orbitMaterials[index]);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.22 + index * 0.2, index === 1 ? 0.016 : 0.024, 8, 180), orbitMaterials[index]);
     ring.rotation.set(0.8 + index * 0.62, 0.25 + index * 0.72, index * 0.44);
     ring.scale.set(1.18, 0.72, 0.8);
     world.add(ring);
