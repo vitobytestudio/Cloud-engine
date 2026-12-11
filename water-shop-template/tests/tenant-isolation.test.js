@@ -26,9 +26,21 @@ class TestD1 {
   }
 }
 
+const schemaSql = await readFile(new URL('../schema.sql', import.meta.url), 'utf8');
+const migrationSql = await readFile(new URL('../migrations/0001_audit_events.sql', import.meta.url), 'utf8');
+const existingShard = new DatabaseSync(':memory:');
+existingShard.exec(schemaSql);
+existingShard.exec('DROP TABLE audit_events');
+existingShard.prepare("INSERT INTO store_meta (shop_id, state_bytes, product_count) VALUES (?, 1, 1)").run('preserved_tenant_0001');
+existingShard.prepare("INSERT INTO shop_records (shop_id, record_type, record_id, position, data_json, byte_length) VALUES (?, 'product', ?, 0, '{}', 2)").run('preserved_tenant_0001', 'preserved_product');
+existingShard.exec(migrationSql);
+assert.equal(existingShard.prepare('SELECT record_id FROM shop_records WHERE shop_id = ?').get('preserved_tenant_0001').record_id, 'preserved_product', 'additive audit migration preserves existing tenant records');
+existingShard.close();
+
 const sqlite = new DatabaseSync(':memory:');
 const db = new TestD1(sqlite);
-sqlite.exec(await readFile(new URL('../schema.sql', import.meta.url), 'utf8'));
+sqlite.exec(schemaSql);
+sqlite.exec(migrationSql); // Migration is idempotent on newly initialized shards too.
 const common = { DB: db };
 const envA = { ...common, SHOP_ID: 'tenant_alpha_0001', APP_PIN: 'alpha test pin', SESSION_SECRET: 'tenant-alpha-session-secret' };
 const envB = { ...common, SHOP_ID: 'tenant_bravo_0002', APP_PIN: 'bravo test pin', SESSION_SECRET: 'tenant-bravo-session-secret' };
@@ -67,6 +79,7 @@ try {
   const productB = { ...productA, name: 'منتج باء', price: 20 };
   const writeA = await patch(envA, cookieA, 'alpha-write', { upserts: [{ type: 'product', id: productA.id, position: 0, data: productA }] });
   assert.equal(writeA.status, 200, 'tenant A can write its product');
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM audit_events WHERE shop_id = ? AND action = ?').get(envA.SHOP_ID, 'state.patch').count, 1, 'state changes add metadata-only audit events scoped to their tenant');
 
   const stateBBefore = await state(envB, cookieB);
   assert.deepEqual(stateBBefore.state.products, [], 'tenant B cannot read tenant A records from the shared D1 shard');
@@ -89,6 +102,13 @@ try {
   assert.equal(deleteB.status, 200, 'tenant B can delete its own row');
   assert.deepEqual((await state(envB, cookieB)).state.products, [], 'tenant B delete affects only tenant B');
   assert.equal((await state(envA, cookieA)).state.products[0].name, productA.name, 'tenant B delete does not remove tenant A data');
+
+  const pinChange = await call(envA, '/api/change-pin', { method: 'POST', cookie: cookieA, body: { currentPin: envA.APP_PIN, newPin: 'alpha new offline-safe phrase' } });
+  assert.equal(pinChange.status, 200, 'tenant PIN can be changed through its authorized API');
+  const cookieAAfterPinChange = pinChange.headers.get('set-cookie').split(';', 1)[0];
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM audit_events WHERE shop_id = ? AND action = ?').get(envA.SHOP_ID, 'auth.pin_change').count, 1, 'PIN changes add only a tenant-scoped metadata audit event');
+  assert.equal((await state(envA, cookieAAfterPinChange)).shopId, envA.SHOP_ID, 'new session remains scoped to tenant A');
+  assert.equal((await call(envA, '/api/state', { cookie: cookieA })).status, 401, 'changing a PIN invalidates the prior session version');
   console.log('Tenant isolation integration tests passed.');
 } finally {
   sqlite.close();

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { webcrypto } from 'node:crypto';
 import { JSDOM } from 'jsdom';
-import { IDBDatabase, indexedDB } from 'fake-indexeddb';
+import { IDBDatabase, IDBFactory, indexedDB } from 'fake-indexeddb';
 import { validRecordData } from '../src/index.js';
 
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
@@ -11,6 +12,8 @@ const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8')
 const legacyApp = await readFile(new URL('../public/app.legacy.js', import.meta.url), 'utf8');
 const api = await readFile(new URL('../src/index.js', import.meta.url), 'utf8');
 const styles = await readFile(new URL('../public/styles.css', import.meta.url), 'utf8');
+const printStyles = await readFile(new URL('../public/print.css', import.meta.url), 'utf8');
+const headers = await readFile(new URL('../public/_headers', import.meta.url), 'utf8');
 const serviceWorker = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
 assert.match(api, /state\.products\.length > 1000/, 'full-state response guard allows at most 1,000 products');
 assert.match(api, /counts\.product > 1000/, 'incremental sync guard allows at most 1,000 products');
@@ -39,6 +42,11 @@ assert.doesNotMatch(legacyApp, /\?\.|\?\?/, 'legacy bundle transpiles optional c
 assert.match(html, /<html[^>]*data-theme="orange"/, 'the orange identity is active before styles paint to avoid a green startup flash');
 assert.match(html, /<script src="\/boot\.js"><\/script>/, 'the CSP-safe external bootstrap starts the app');
 assert.equal([...new JSDOM(html).window.document.scripts].filter(script => !script.src).length, 0, 'the document has no inline scripts blocked by the production CSP');
+assert.match(headers, /style-src 'self';/, 'style CSP now blocks inline styles');
+assert.doesNotMatch(headers, /style-src[^;]*unsafe-inline/, 'production style policy contains no unsafe-inline exception');
+assert.doesNotMatch(app, /\sstyle\s*=/, 'application markup has no inline style attributes');
+assert.match(app, /href="\/print\.css"/, 'print reports use an external stylesheet');
+assert.match(printStyles, /@page[^{]*\{/, 'external print stylesheet retains print-page sizing');
 assert.match(boot, /'noModule' in document\.createElement\('script'\)/, 'module support selects a legacy bundle for browsers without ES modules');
 assert.match(boot, /modern-browser-check\.js/, 'modern browsers load the external syntax probe');
 assert.match(boot, /loadApp\('\/app\.js'\)/, 'modern syntax-capable browsers load the current bundle');
@@ -59,10 +67,12 @@ assert.match(serviceWorker, /event\.waitUntil\(refreshPromise\.then\(/, 'backgro
 assert.match(serviceWorker, /if \(cached\) return cached/, 'cached application assets render immediately while refreshing in the background');
 assert.match(serviceWorker, /status: 503/, 'failed uncached static assets return a controlled fallback response');
 assert.doesNotMatch(serviceWorker, /Response\.error\(\)/, 'service-worker failures never turn requests into ERR_FAILED');
-assert.match(serviceWorker, /customer-shop-template-shell-v9/, 'the isolated color assets receive a fresh service-worker cache version');
+assert.match(serviceWorker, /customer-shop-template-shell-v10/, 'the CSP-compliant report stylesheet receives a fresh service-worker cache version');
 assert.doesNotMatch(serviceWorker, /APP_FILES = \[[^\]]*fonts\//, 'font downloads are deferred instead of blocking the offline shell cache');
-assert.match(serviceWorker, /APP_FILES = \['\/index\.html', '\/boot\.js', '\/modern-browser-check\.js', '\/app\.js', '\/app\.legacy\.js', '\/styles\.css'\]/, 'the CSP-safe bootstrap and compatibility bundles are cached for offline and low-bandwidth use');
-assert.match(app, /if\(!appReady&&localStorage\.getItem\(OFFLINE_KEY\)==='1'\)await renderCachedApp\(\)/, 'previously authorized users see local data before a slow API request finishes');
+assert.match(serviceWorker, /APP_FILES = \['\/index\.html', '\/boot\.js', '\/modern-browser-check\.js', '\/app\.js', '\/app\.legacy\.js', '\/styles\.css', '\/print\.css'\]/, 'the CSP-safe app and external report stylesheet are cached for offline use');
+assert.doesNotMatch(app, /if\(!appReady&&localStorage\.getItem\(OFFLINE_KEY\)==='1'\)await renderCachedApp\(\)/, 'cached data is not rendered while online session authorization is still pending');
+assert.match(app, /IDLE_LOCK_MS=10\*60\*1000/, 'the app locks its UI after ten minutes without activity');
+assert.match(app, /PBKDF2.*OFFLINE_PIN_ITERATIONS/, 'offline unlock relies on a local PIN verifier rather than the plaintext PIN');
 assert.match(api, /const PIN_ITERATIONS = 100_000/, 'PIN derivation stays within the Cloudflare Workers Web Crypto limit');
 assert.match(api, /iterations > PIN_ITERATIONS/, 'saved PIN hashes above the runtime-supported limit are rejected safely');
 assert.match(api, /env\.APP_PIN/, 'a Worker Secret is used only as the initial bootstrap PIN');
@@ -387,5 +397,53 @@ largeWindow.document.querySelector('[data-purchase-cost="p-1"]').value = '10';
 largeWindow.document.querySelector('[data-purchase-cost="p-1"]').dispatchEvent(new largeWindow.Event('input', { bubbles: true }));
 assert.equal(largeWindow.document.querySelector('#purchaseModalTotal').textContent, '80 دج', 'purchase draft and calculated total persist across product pages');
 largeWindow.close();
+
+// An expired local session requests the PIN before exposing cached data, even while offline.
+const offlineWindow = new JSDOM(html, { runScripts: 'outside-only', url: 'https://offline-template.test/', pretendToBeVisual: true }).window;
+offlineWindow.scrollTo = () => {};
+offlineWindow.AbortSignal = AbortSignal;
+offlineWindow.TextEncoder = TextEncoder;
+offlineWindow.indexedDB = new IDBFactory();
+Object.defineProperty(offlineWindow.crypto, 'subtle', { value: webcrypto.subtle });
+Object.defineProperty(offlineWindow.navigator, 'onLine', { configurable: true, value: false });
+offlineWindow.HTMLCanvasElement.prototype.getContext = window.HTMLCanvasElement.prototype.getContext;
+offlineWindow.fetch = async () => { throw new TypeError('offline'); };
+const offlineShopId = 'offline-shop-0001', offlinePin = 'correct offline test phrase';
+offlineWindow.localStorage.setItem('customer-shop-template-active-shop-id-v1', offlineShopId);
+offlineWindow.localStorage.setItem('customer-shop-template-offline-access-v1', '1');
+offlineWindow.localStorage.setItem('customer-shop-template-last-active-v1', String(Date.now() - 11 * 60 * 1000));
+const offlineDb = await new Promise((resolve, reject) => {
+  const request = offlineWindow.indexedDB.open('customer-shop-template-offline-v1', 1);
+  request.onupgradeneeded = () => request.result.createObjectStore('snapshots');
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+const offlineSalt = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+const offlineKey = await webcrypto.subtle.importKey('raw', new TextEncoder().encode(offlinePin), 'PBKDF2', false, ['deriveBits']);
+const offlineHash = await webcrypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: offlineSalt, iterations: 120000 }, offlineKey, 256);
+const b64url = bytes => Buffer.from(bytes).toString('base64url');
+const offlineSnapshot = { shop: { name: 'متجر دون اتصال', owner: 'المالك', logo: '' }, settings: { theme: 'orange' }, products: [], sales: [], purchases: [] };
+await new Promise((resolve, reject) => {
+  const tx = offlineDb.transaction('snapshots', 'readwrite');
+  tx.objectStore('snapshots').put(JSON.stringify(offlineSnapshot), 'customer-shop-template-v1');
+  tx.objectStore('snapshots').put(JSON.stringify({ shopId: offlineShopId, iterations: 120000, salt: b64url(offlineSalt), hash: b64url(offlineHash) }), 'customer-shop-template-offline-pin-verifier-v1');
+  tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+});
+offlineDb.close();
+offlineWindow.eval(legacyApp);
+await new Promise(resolve => setTimeout(resolve, 50));
+assert.ok(offlineWindow.document.querySelector('#loginForm'), 'expired offline session shows a PIN form instead of cached store data');
+assert.doesNotMatch(offlineWindow.document.body.textContent, /متجر دون اتصال/, 'cached store details remain hidden before offline reauthentication');
+offlineWindow.document.querySelector('#pinInput').value = 'wrong offline phrase';
+offlineWindow.document.querySelector('#loginForm').dispatchEvent(new offlineWindow.Event('submit', { bubbles: true, cancelable: true }));
+await new Promise(resolve => setTimeout(resolve, 150));
+assert.ok(offlineWindow.document.querySelector('#loginForm'), 'an incorrect offline PIN does not unlock the cached store');
+offlineWindow.document.querySelector('#pinInput').value = offlinePin;
+offlineWindow.document.querySelector('#loginForm').dispatchEvent(new offlineWindow.Event('submit', { bubbles: true, cancelable: true }));
+for (let i = 0; i < 30 && offlineWindow.document.body.classList.contains('locked'); i++) await new Promise(resolve => setTimeout(resolve, 50));
+assert.ok(!offlineWindow.document.body.classList.contains('locked'), 'the correct locally verified PIN unlocks the cached store offline');
+assert.match(offlineWindow.document.body.textContent, /متجر دون اتصال/);
+offlineWindow.close();
+window.close();
 
 console.log('Template browser smoke tests passed.');

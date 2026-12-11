@@ -128,7 +128,7 @@ jobs:
             });
             await page.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'deep-audit-desktop.png'), fullPage: true });
             const resourceChecks = {};
-            for (const route of ['/', '/boot.js', '/modern-browser-check.js', '/app.js', '/app.legacy.js', '/styles.css', '/sw.js', '/api/state']) {
+            for (const route of ['/', '/boot.js', '/modern-browser-check.js', '/app.js', '/app.legacy.js', '/styles.css', '/print.css', '/sw.js', '/api/state']) {
               const r = await page.request.get(new URL(route, process.env.PREVIEW_URL).href, { timeout: 20000 });
               const h = r.headers();
               resourceChecks[route] = { status: r.status(), type: h['content-type'] || '', cache: h['cache-control'] || '', csp: route === '/' ? h['content-security-policy'] || '' : undefined };

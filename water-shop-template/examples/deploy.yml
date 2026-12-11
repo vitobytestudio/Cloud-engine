@@ -1,9 +1,13 @@
 name: Deploy customer store template
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      confirm_backup_and_target:
+        description: I verified the target Worker and D1 shard and completed a restorable pre-deployment backup.
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,8 +18,11 @@ concurrency:
 
 jobs:
   deploy:
+    if: ${{ inputs.confirm_backup_and_target == true }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    environment:
+      name: production
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -32,24 +39,19 @@ jobs:
           npm run check
           npm test
       - name: Validate required secrets and target database
-        id: config
         run: |
           set -euo pipefail
-          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::Set CLOUDFLARE_API_TOKEN in repository Actions secrets"; exit 1; }
-          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "::error::Set CLOUDFLARE_ACCOUNT_ID in repository Actions secrets"; exit 1; }
-          [ -n "$SESSION_SECRET" ] || { echo "::error::Set a separate random SESSION_SECRET in repository Actions secrets"; exit 1; }
-          python3 -c 'import os,sys; sys.exit(0 if len(os.environ["SESSION_SECRET"].encode()) >= 32 else 1)' || { echo "::error::SESSION_SECRET must contain at least 32 bytes; its value is not displayed"; exit 1; }
-          if grep -Eq 'REPLACE_WITH_SHARED_SHARD_D1_DATABASE_ID|REPLACE_WITH_UNIQUE_SHOP_ID|00000000-0000-0000-0000-000000000000' wrangler.toml; then
-            echo "::error::Set a real shared-shard D1 ID and unique SHOP_ID in wrangler.toml"; exit 1
-          fi
-          SHOP_ID="$(python3 -c 'import tomllib; print(tomllib.load(open("wrangler.toml", "rb"))["vars"]["SHOP_ID"])')"
-          if [[ ! "$SHOP_ID" =~ ^[A-Za-z0-9_-]{8,64}$ || "$SHOP_ID" == REPLACE_* ]]; then
-            echo "::error::SHOP_ID must be 8-64 ASCII letters, digits, underscores, or hyphens"; exit 1
-          fi
-          echo "::notice::Required deployment secrets, shard database and tenant namespace are present; secret values are not printed"
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Missing CLOUDFLARE_API_TOKEN Actions secret'; exit 1; }
+          [[ -n "$CLOUDFLARE_ACCOUNT_ID" ]] || { echo '::error::Missing CLOUDFLARE_ACCOUNT_ID Actions secret'; exit 1; }
+          [[ -n "$SESSION_SECRET" ]] || { echo '::error::Missing SESSION_SECRET Actions secret'; exit 1; }
+          python3 -c 'import os,sys; sys.exit(0 if len(os.environ["SESSION_SECRET"].encode()) >= 32 else 1)' || { echo '::error::SESSION_SECRET must contain at least 32 bytes; its value is not displayed'; exit 1; }
+          python3 scripts/validate-provisioning.py wrangler.toml
+          DB_NAME="$(python3 -c 'import tomllib; print(tomllib.load(open("wrangler.toml", "rb"))["d1_databases"][0]["database_name"])')"
+          echo "D1_DATABASE_NAME=$DB_NAME" >> "$GITHUB_ENV"
+          echo 'Required secret values are present; values were not printed.'
+      - name: Apply additive D1 migrations to the confirmed target
+        run: npx wrangler d1 migrations apply "$D1_DATABASE_NAME" --remote
+      - name: Set Worker session secret
+        run: printf '%s' "$SESSION_SECRET" | npx wrangler secret put SESSION_SECRET
       - name: Deploy Worker
         run: npx wrangler deploy
-      - name: Set Worker secrets
-        run: |
-          set -euo pipefail
-          printf '%s' "$SESSION_SECRET" | npx wrangler secret put SESSION_SECRET

@@ -17,3 +17,4 @@ binding = "DB"
 database_name = "customer-stores-shard-01"
 # Bind every customer's Worker in this shard to the same D1 ID.
 database_id = "REPLACE_WITH_SHARED_SHARD_D1_DATABASE_ID"
+migrations_dir = "migrations"

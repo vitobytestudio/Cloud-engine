@@ -66,6 +66,10 @@ function ipDigest(request) {
 }
 async function checkAuthRateLimit(request, env, shopId) {
   const now = Math.floor(Date.now() / 1000), ipHash = await ipDigest(request);
+  // Bound stale rate-limit rows without adding a cleanup write to every login attempt.
+  if ((crypto.getRandomValues(new Uint8Array(1))[0] & 63) === 0) {
+    await env.DB.prepare('DELETE FROM auth_attempts WHERE shop_id = ? AND rowid IN (SELECT rowid FROM auth_attempts WHERE shop_id = ? AND window_started < ? LIMIT 100)').bind(shopId, shopId, now - 86_400).run();
+  }
   const result = await env.DB.prepare("INSERT INTO auth_attempts (shop_id, ip_hash, window_started, attempts) VALUES (?, ?, ?, 1) ON CONFLICT(shop_id, ip_hash) DO UPDATE SET attempts=CASE WHEN auth_attempts.window_started <= ? THEN 1 ELSE auth_attempts.attempts + 1 END, window_started=CASE WHEN auth_attempts.window_started <= ? THEN ? ELSE auth_attempts.window_started END RETURNING attempts").bind(shopId, ipHash, now, now - 900, now - 900, now).first();
   return { ipHash, blocked: Number(result?.attempts || 0) > 10 };
 }
@@ -245,6 +249,8 @@ async function applyStorePatch(request, env, shopId) {
   if (nextProfile) statements.push(env.DB.prepare('UPDATE store_profiles SET shop_json = ?, settings_json = ?, payload_bytes = ? WHERE shop_id = ? AND EXISTS (SELECT 1 FROM store_meta WHERE shop_id = ? AND revision = ? AND write_token = ?)').bind(nextProfile.shopJson, nextProfile.settingsJson, nextProfile.bytes, shopId, shopId, nextRevision, writeToken));
   for (const item of upserts) statements.push(env.DB.prepare('INSERT INTO shop_records (shop_id, record_type, record_id, position, data_json, byte_length) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM store_meta WHERE shop_id = ? AND revision = ? AND write_token = ?) ON CONFLICT(shop_id, record_type, record_id) DO UPDATE SET position = excluded.position, data_json = excluded.data_json, byte_length = excluded.byte_length WHERE EXISTS (SELECT 1 FROM store_meta WHERE shop_id = ? AND revision = ? AND write_token = ?)').bind(shopId, item.type, item.id, item.position, item._dataJson, item._byteLength, shopId, nextRevision, writeToken, shopId, nextRevision, writeToken));
   for (const item of deletes) statements.push(env.DB.prepare('DELETE FROM shop_records WHERE shop_id = ? AND record_type = ? AND record_id = ? AND EXISTS (SELECT 1 FROM store_meta WHERE shop_id = ? AND revision = ? AND write_token = ?)').bind(shopId, item.type, item.id, shopId, nextRevision, writeToken));
+  statements.push(env.DB.prepare("INSERT INTO audit_events (shop_id, event_id, action, request_id) SELECT ?, ?, 'state.patch', ? WHERE EXISTS (SELECT 1 FROM store_meta WHERE shop_id = ? AND revision = ? AND write_token = ?)").bind(shopId, crypto.randomUUID(), body.requestId, shopId, nextRevision, writeToken));
+  statements.push(env.DB.prepare("DELETE FROM audit_events WHERE shop_id = ? AND created_at < datetime('now', '-180 days') AND event_id IN (SELECT event_id FROM audit_events WHERE shop_id = ? AND created_at < datetime('now', '-180 days') LIMIT 100)").bind(shopId, shopId));
   const results = await env.DB.batch(statements);
   if (Number(results[0]?.meta?.changes || 0) !== 1) {
     const latest = await env.DB.prepare('SELECT revision, last_request_id FROM store_meta WHERE shop_id = ?').bind(shopId).first();
@@ -271,7 +277,7 @@ async function api(request, env) {
     await env.DB.prepare('DELETE FROM auth_attempts WHERE shop_id = ? AND ip_hash = ?').bind(shopId, limit.ipHash).run();
     const version = Number(credential?.session_version || 0), payload = sessionToken(version, Math.floor(Date.now() / 1000) + SESSION_SECONDS);
     const token = `${payload}.${await hmac(env.SESSION_SECRET, payload)}`;
-    return json({ ok: true }, 200, { 'set-cookie': sessionCookie(request, token, SESSION_SECONDS) });
+    return json({ ok: true, shopId }, 200, { 'set-cookie': sessionCookie(request, token, SESSION_SECONDS) });
   }
   if (request.method === 'POST' && pathname === '/api/change-pin') {
     if (!originOkay(request)) return json({ error: 'طلب غير مسموح' }, 403);
@@ -291,7 +297,9 @@ async function api(request, env) {
     const payload = sessionToken(nextVersion, Math.floor(Date.now() / 1000) + SESSION_SECONDS), token = `${payload}.${await hmac(env.SESSION_SECRET, payload)}`;
     const results = await env.DB.batch([
       env.DB.prepare("INSERT INTO auth_credentials (shop_id, pin_salt, pin_hash, iterations, session_version, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now')) ON CONFLICT(shop_id) DO UPDATE SET pin_salt=excluded.pin_salt, pin_hash=excluded.pin_hash, iterations=excluded.iterations, session_version=auth_credentials.session_version + 1, updated_at=datetime('now') WHERE auth_credentials.session_version = ?").bind(shopId, hashed.salt, hashed.hash, hashed.iterations, nextVersion, version),
-      env.DB.prepare('DELETE FROM auth_attempts WHERE shop_id = ? AND ip_hash = ?').bind(shopId, limit.ipHash)
+      env.DB.prepare('DELETE FROM auth_attempts WHERE shop_id = ? AND ip_hash = ?').bind(shopId, limit.ipHash),
+      env.DB.prepare("INSERT INTO audit_events (shop_id, event_id, action) SELECT ?, ?, 'auth.pin_change' WHERE EXISTS (SELECT 1 FROM auth_credentials WHERE shop_id = ? AND session_version = ?)").bind(shopId, crypto.randomUUID(), shopId, nextVersion),
+      env.DB.prepare("DELETE FROM audit_events WHERE shop_id = ? AND created_at < datetime('now', '-180 days') AND event_id IN (SELECT event_id FROM audit_events WHERE shop_id = ? AND created_at < datetime('now', '-180 days') LIMIT 100)").bind(shopId, shopId)
     ]);
     if (Number(results[0]?.meta?.changes || 0) !== 1) return json({ error: 'تغيرت بيانات الدخول في جلسة أخرى. سجّل الدخول مجدداً.' }, 409);
     return json({ ok: true }, 200, { 'set-cookie': sessionCookie(request, token, SESSION_SECONDS) });

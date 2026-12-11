@@ -1,5 +1,5 @@
-const CACHE_NAME = 'customer-shop-template-shell-v9';
-const APP_FILES = ['/index.html', '/boot.js', '/modern-browser-check.js', '/app.js', '/app.legacy.js', '/styles.css'];
+const CACHE_NAME = 'customer-shop-template-shell-v10';
+const APP_FILES = ['/index.html', '/boot.js', '/modern-browser-check.js', '/app.js', '/app.legacy.js', '/styles.css', '/print.css'];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
