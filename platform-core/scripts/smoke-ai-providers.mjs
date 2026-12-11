@@ -25,24 +25,50 @@ function redact(text) {
   return secretValues.reduce((safe, secret) => safe.split(secret).join('[redacted]'), text);
 }
 
+async function safeResponse(response) {
+  let code = '';
+  let detail = '';
+  if (!response.ok) {
+    try {
+      const payload = await response.clone().json();
+      const error = payload?.error || payload;
+      code = typeof error?.status === 'string' ? error.status
+        : Number.isInteger(error?.code) ? String(error.code) : '';
+      const message = typeof error?.message === 'string' ? error.message
+        : typeof error === 'string' ? error : '';
+      detail = redact(message).slice(0, 160);
+    } catch { /* status alone is a safe diagnostic */ }
+  }
+  return { status: response.status, code, detail };
+}
+
+function normalizeBearer(value) {
+  return value.replace(/^Bearer\s+/iu, '').trim();
+}
+
+async function preflight(provider, credential) {
+  const headers = provider === 'gemini'
+    ? { 'x-goog-api-key': credential.key }
+    : { Authorization: `Bearer ${normalizeBearer(credential.key)}` };
+  const url = provider === 'gemini' ? 'https://generativelanguage.googleapis.com/v1beta/models'
+    : provider === 'groq' ? 'https://api.groq.com/openai/v1/models'
+      : provider === 'openrouter' ? 'https://openrouter.ai/api/v1/auth/key'
+        : 'https://huggingface.co/api/whoami-v2';
+  try {
+    const response = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(8000) });
+    return await safeResponse(response);
+  } catch {
+    return { status: 'network_error', code: '', detail: '' };
+  }
+}
+
 async function invokeSafely(env) {
   const outcomes = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (...args) => {
     try {
       const response = await originalFetch(...args);
-      let code = '';
-      let detail = '';
-      if (!response.ok) {
-        try {
-          const payload = await response.clone().json();
-          const error = payload?.error || payload;
-          code = typeof error?.status === 'string' ? error.status
-            : Number.isInteger(error?.code) ? String(error.code) : '';
-          detail = typeof error?.message === 'string' ? redact(error.message).slice(0, 160) : '';
-        } catch { /* status alone is a safe diagnostic */ }
-      }
-      outcomes.push({ status: response.status, code, detail });
+      outcomes.push(await safeResponse(response));
       return response;
     } catch {
       outcomes.push({ status: 'network_error', code: '', detail: '' });
@@ -75,14 +101,22 @@ for (const [providerLabel, provider] of checks) {
   }
   for (const [index, credential] of credentials.entries()) {
     const label = `${providerLabel} key ${index + 1}${provider === 'gemini' && credential.key.startsWith('AQ') ? ' (AQ prefix)' : ''}`;
+    const identity = await preflight(provider, credential);
+    if (identity.status !== 200) {
+      const summary = statusSummary([identity]);
+      console.log(`${label}: FAIL (preflight rejected)`);
+      report('error', label, `Provider key preflight failed. ${summary}`);
+      failed = true;
+      continue;
+    }
     const result = await invokeSafely({ AI_KEYS: JSON.stringify({ [provider]: [credential] }) });
     const summary = statusSummary(result.outcomes);
     if (result.ok) {
-      console.log(`${label}: PASS (received a response)`);
-      report('notice', label, `Live provider request succeeded. ${summary}`);
+      console.log(`${label}: PASS (preflight and inference succeeded)`);
+      report('notice', label, `Preflight and live inference succeeded. ${summary}`);
     } else {
-      console.log(`${label}: FAIL (no usable response)`);
-      report('error', label, `Live provider request did not return a usable response. ${summary}`);
+      console.log(`${label}: FAIL (preflight passed, inference failed)`);
+      report('error', label, `Credential is accepted by the provider, but inference failed. ${summary}`);
       failed = true;
     }
   }

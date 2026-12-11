@@ -21,10 +21,13 @@ const MAX_CALL_MS = 7000;
 function addCredentials(output, provider, value) {
   const list = Array.isArray(value) ? value : [value];
   for (const item of list) {
-    const key = typeof item === 'string' ? item.trim()
+    const rawKey = typeof item === 'string' ? item.trim()
       : typeof item?.key === 'string' ? item.key.trim()
         : typeof item?.api_key === 'string' ? item.api_key.trim()
-          : typeof item?.token === 'string' ? item.token.trim() : '';
+          : typeof item?.apiKey === 'string' ? item.apiKey.trim()
+            : typeof item?.token === 'string' ? item.token.trim()
+              : typeof item?.access_token === 'string' ? item.access_token.trim() : '';
+    const key = rawKey.replace(/^Bearer\s+/iu, '').trim();
     if (!key || key.length > 4096) continue;
     const name = typeof item === 'object' && typeof item.name === 'string' ? item.name.slice(0, 80) : provider;
     if (!output[provider].some(entry => entry.key === key)) output[provider].push({ name, key });

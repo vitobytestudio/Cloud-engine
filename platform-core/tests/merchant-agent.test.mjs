@@ -14,7 +14,7 @@ test('parses provider credentials without persisting or emitting their values', 
   const fleet = parseAiKey(JSON.stringify({
     GEMINI_API_KEY: 'gemini-test-secret',
     GROQ_API_KEY: ['groq-test-secret', { key: 'another-groq-secret', name: 'secondary' }],
-    OPEN_ROUTER_API_KEY: 'openrouter-test-secret',
+    OPEN_ROUTER_API_KEY: { apiKey: 'Bearer openrouter-test-secret' },
     HUGGING_FACE_API_KEY: 'hf-test-secret',
     CF_API_TOKEN: 'cf-workers-ai-test-secret',
   }));
@@ -22,6 +22,7 @@ test('parses provider credentials without persisting or emitting their values', 
   assert.equal(fleet.gemini.length, 1);
   assert.equal(fleet.groq.length, 2);
   assert.equal(fleet.openrouter.length, 1);
+  assert.equal(fleet.openrouter[0].key, 'openrouter-test-secret');
   assert.equal(fleet.huggingface.length, 1);
   assert.equal(fleet.workers_ai.length, 1);
   assert.equal(parseAiKey('').gemini.length, 0);
