@@ -147,6 +147,23 @@ test('serves the public landing at root and never exposes the internal manager a
   db.close();
 });
 
+test('serves the manager page only through the configured concealed path', { skip: !process.env.SAYYER_MANAGER_TEST_PATH }, async () => {
+  const path = process.env.SAYYER_MANAGER_TEST_PATH;
+  const assets = {
+    async fetch(request) {
+      return new Response(`asset:${new URL(request.url).pathname}`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    },
+  };
+  const { db } = makeDatabase();
+  const env = makeEnv(db, { ASSETS: assets });
+  const manager = await worker.fetch(new Request(`${origin}${path}`), env);
+  assert.equal(manager.status, 200);
+  assert.equal(await manager.text(), 'asset:/admin.html');
+  assert.equal(manager.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
+  assert.equal(manager.headers.get('Cache-Control'), 'no-store');
+  db.close();
+});
+
 test('requires the admin secret and a valid TOTP, then issues a secure signed session', async () => {
   const { db } = makeDatabase();
   const env = makeEnv(db);
