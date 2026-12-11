@@ -73,7 +73,7 @@ try {
       await page.locator('#ownerName').fill('مالك اختباري');
       await page.locator('#ownerContact').fill('synthetic@example.test');
       await page.locator('#createStoreForm button[type="submit"]').click();
-      await page.getByText('متجر المدار').waitFor();
+      await page.getByText('متجر سير').waitFor();
       assert.equal(await page.locator('#metricTotal').innerText(), '2', 'store count reflects the API response');
       await page.locator('#languageToggle').click();
       assert.equal(await page.locator('html').getAttribute('dir'), 'ltr', 'English switches to LTR');
