@@ -47,11 +47,10 @@ test('tries every Gemini model before moving to Groq and keeps credentials out o
     }, 'كم بقي من المخزون؟');
     assert.deepEqual(result, { message: 'تم التحقق من المخزون.' });
     assert.deepEqual(requests.map(request => new URL(request.url).hostname), [
-      'generativelanguage.googleapis.com', 'generativelanguage.googleapis.com',
       'generativelanguage.googleapis.com', 'generativelanguage.googleapis.com', 'api.groq.com',
     ]);
     assert.equal(requests[0].headers['x-goog-api-key'], 'gemini-secret-value');
-    assert.match(requests[4].headers.Authorization, /^Bearer groq-secret-value$/u);
+    assert.match(requests[2].headers.Authorization, /^Bearer groq-secret-value$/u);
     assert.equal(JSON.stringify(result).includes('secret-value'), false);
     assert.match(requests[0].body.systemInstruction.parts[0].text, /Settings are outside your access/u);
   } finally { globalThis.fetch = originalFetch; }
