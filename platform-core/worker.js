@@ -462,14 +462,14 @@ export default {
       if (!['GET', 'HEAD'].includes(request.method) && (url.pathname === '/signup' || isMerchantWorkspacePath(url.pathname))) return json({ error: 'not_found' }, 404);
       if (url.pathname === '/signup' || url.pathname === '/signup/') {
         const signupUrl = new URL(request.url); signupUrl.pathname = '/signup.html';
-        const asset = await env.ASSETS.fetch(new Request(signupUrl, request));
+        const asset = await env.ASSETS.fetch(new Request(signupUrl, { method: request.method, headers: request.headers }));
         const headers = new Headers(asset.headers); headers.set('Cache-Control', 'no-store');
         headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive'); headers.set('Referrer-Policy', 'no-referrer');
         return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
       }
       if (isMerchantWorkspacePath(url.pathname)) {
         const merchantUrl = new URL(request.url); merchantUrl.pathname = '/merchant.html';
-        const asset = await env.ASSETS.fetch(new Request(merchantUrl, request));
+        const asset = await env.ASSETS.fetch(new Request(merchantUrl, { method: request.method, headers: request.headers }));
         const headers = new Headers(asset.headers); headers.set('Cache-Control', 'no-store');
         headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive'); headers.set('Referrer-Policy', 'no-referrer');
         return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
