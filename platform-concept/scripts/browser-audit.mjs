@@ -54,7 +54,7 @@ try {
       stage = 'desktop: pending filter and activation dialog interactions';
       await page.getByRole('tab', { name: /بانتظار التفعيل|Pending activation|Activation en attente/ }).click();
       assert.equal(await page.locator('#storeRows tr:visible').count(), 2, 'pending filter shows only two fictional pending stores');
-      await page.getByRole('button', { name: /مراجعة|Review|Vérifier/ }).first().click();
+      await page.locator('#storeRows [data-action="activate"]').first().click();
       const confirm = page.locator('#confirmActivation');
       assert.equal(await confirm.isDisabled(), true, 'activation remains disabled until confirmation requirements are met');
       await page.locator('#termSelect').selectOption('30');
