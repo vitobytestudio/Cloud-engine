@@ -25,6 +25,7 @@ assert.match(publicJs, /from 'three'/, 'Three.js powers the public hero');
 assert.match(publicJs, /from 'motion'/, 'Motion animates the public sections');
 assert.match(publicCss, /prefers-reduced-motion/, 'motion respects reduced-motion preferences');
 assert.match(publicCss, /--accent:#ff681d/, 'public identity uses Sayyer orange');
+assert.match(publicCss, /:root\[dir=ltr\] \.hero h1[\s\S]*?letter-spacing:-\.015em;line-height:1\.24/, 'English and French headlines use safer tracking and line height');
 assert.match(publicCss, /background:#101010/, 'the hero establishes the carbon-black identity');
 assert.match(adminCss, /--orange:#ff681d/, 'the manager UI shares the orange and black brand palette');
 assert.match(publicHtml, /7 أيام|7 days|7 jours/u, 'public site explains the seven-day free trial');

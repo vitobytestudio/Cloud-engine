@@ -34,3 +34,8 @@ body{color:var(--ink);background:var(--paper)}
 @media(max-width:760px){.orbit-benefits{height:350px}.orbit-card{min-width:119px;min-height:42px;padding:6px 8px;gap:7px;border-radius:12px}.orbit-card span{width:25px;height:25px;font-size:13px}.orbit-card b{font-size:10px}.orbit-speed{inset-block-start:8px;inset-inline-start:0}.orbit-organization{inset-block-start:8px;inset-inline-end:0}.orbit-professional{inset-block-start:286px;inset-inline-start:0}.orbit-ease{inset-block-start:286px;inset-inline-end:0}}
 @media(max-width:370px){.orbit-card{min-width:111px;padding-inline:6px}.orbit-card b{font-size:9px}.orbit-professional,.orbit-ease{inset-block-start:279px}}
 @media(prefers-reduced-motion:reduce){.orbit-card{animation:none}}
+/* Latin headlines need looser tracking than Arabic to prevent glyphs from colliding. */
+:root[dir=ltr] .hero h1,:root[dir=ltr] .section-heading h2,:root[dir=ltr] .faq-heading h2,:root[dir=ltr] .final-cta h2{letter-spacing:-.015em;line-height:1.24}
+:root[dir=ltr] .feature-card h3,:root[dir=ltr] .mock-heading h2{letter-spacing:0;line-height:1.4}
+@media(max-width:760px){:root[dir=ltr] .hero h1{font-size:clamp(35px,9vw,47px)}:root[dir=ltr] .section-heading h2{font-size:clamp(35px,8.5vw,43px)}}
+@media(max-width:370px){:root[dir=ltr] .hero h1{font-size:35px}:root[dir=ltr] .orbit-card{max-width:52%}:root[dir=ltr] .orbit-card b{white-space:normal;line-height:1.15}}

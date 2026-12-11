@@ -47,6 +47,35 @@ try {
     });
     assert.ok(sceneSpace >= 140, `${viewport.name}: the 3D planet has visible room above the dashboard (${sceneSpace}px)`);
 
+    for (const locale of ['en', 'fr', 'ar']) {
+      await page.locator('#languageToggle').click();
+      await page.evaluate(() => document.fonts.ready);
+      const localizedLayout = await page.evaluate(() => {
+        const headings = [...document.querySelectorAll('h1,h2,h3')].filter(node => node.offsetWidth && !node.matches('.mock-heading h2'));
+        const collisions = headings.flatMap(node => {
+          const next = node.nextElementSibling;
+          if (!next || !next.getClientRects().length) return [];
+          return node.getBoundingClientRect().bottom > next.getBoundingClientRect().top + 1 ? [node.innerText] : [];
+        });
+        return {
+          lang: document.documentElement.lang,
+          dir: document.documentElement.dir,
+          width: document.documentElement.scrollWidth,
+          headingsOverflow: headings.filter(node => node.scrollWidth > node.clientWidth + 2).map(node => node.innerText),
+          collisions,
+          latinFonts: document.fonts.check('600 24px ReemKufi', 'Business performance') && document.fonts.check('400 14px IBMPlexLatin', 'activité commerciale'),
+        };
+      });
+      assert.equal(localizedLayout.lang, locale, `${viewport.name}: language switch reaches ${locale}`);
+      assert.equal(localizedLayout.dir, locale === 'ar' ? 'rtl' : 'ltr', `${viewport.name}: ${locale} uses its correct reading direction`);
+      assert.ok(localizedLayout.width <= viewport.width, `${viewport.name}/${locale}: no horizontal overflow (${localizedLayout.width}px > ${viewport.width}px)`);
+      if (locale !== 'ar') {
+        assert.ok(localizedLayout.latinFonts, `${viewport.name}/${locale}: Latin headline fonts load`);
+        assert.deepEqual(localizedLayout.headingsOverflow, [], `${viewport.name}/${locale}: headings fit their boxes`);
+        assert.deepEqual(localizedLayout.collisions, [], `${viewport.name}/${locale}: headings do not collide with following content`);
+      }
+    }
+
     if (viewport.name === 'desktop') {
       await page.locator('#languageToggle').click();
       assert.equal(await page.locator('html').getAttribute('lang'), 'en', 'public landing switches to English');
