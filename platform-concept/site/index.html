@@ -7,8 +7,8 @@
   <meta name="description" content="تصور واجهة لوحة إدارة منصة المتاجر — نموذج تفاعلي ببيانات خيالية.">
   <title>منصة المتاجر · لوحة الإدارة</title>
   <link rel="preload" href="assets/fonts/ibm-plex-arabic-400.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css">
-  <script src="app.js" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=mobile-first-2">
+  <script src="/app.js?v=mobile-first-2" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -52,6 +52,7 @@
     <main class="main-content" id="overview">
       <header class="topbar">
         <button class="mobile-menu" id="mobileMenu" type="button" aria-label="فتح القائمة" aria-expanded="false" aria-controls="sidebar"><span></span><span></span><span></span></button>
+        <a class="mobile-brand" href="#overview" aria-label="مَدار"><span class="brand-mark"><span class="brand-orbit"></span><b>م</b></span><strong>مَدار</strong></a>
         <div class="breadcrumbs"><span data-i18n="workspace">مساحة العمل</span><i>/</i><strong data-i18n="overview">نظرة عامة</strong></div>
         <div class="topbar-actions">
           <label class="global-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input type="search" id="globalSearch" data-i18n-placeholder="search" placeholder="ابحث عن متجر أو مالك…"><kbd>⌘ K</kbd></label>
