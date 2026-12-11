@@ -24,7 +24,7 @@ try {
       const url = new URL(response.url());
       if (url.origin === new URL(previewUrl).origin && response.status() >= 400 && !url.pathname.startsWith('/api/')) badResponses.push(`${url.pathname}: ${response.status()}`);
     });
-    await page.route('**/api/admin/session', route => route.fulfill({ status: 401, json: { error: 'unauthorized' } }));
+    await page.route('**/api/admin/session', route => route.fulfill({ status: 200, json: { authenticated: false } }));
     await page.route('**/api/admin/login', async route => {
       await route.fulfill({ status: 200, json: { authenticated: true, role: 'owner', csrfToken: 'synthetic-csrf-token' } });
     });
@@ -54,7 +54,7 @@ try {
       document: document.documentElement.scrollWidth,
       headingFont: getComputedStyle(document.querySelector('h1')).fontFamily,
       bodyFont: getComputedStyle(document.body).fontFamily,
-      kufiArabic: document.fonts.check('600 24px "Reem Kufi"', 'مدار'),
+      kufiArabic: document.fonts.check('600 24px "Reem Kufi"', 'سير'),
       plexArabic: document.fonts.check('400 14px "IBM Plex Arabic"', 'منصة المتاجر'),
       direction: document.documentElement.dir,
       rowLayout: getComputedStyle(document.querySelector('#storeRows tr')).display,
@@ -68,8 +68,8 @@ try {
 
     if (viewport.name === 'desktop') {
       await page.locator('#addStoreButton').click();
-      await page.locator('#storeName').fill('متجر المدار');
-      await page.locator('#storeSlug').fill('madar-demo-shop');
+      await page.locator('#storeName').fill('متجر سير');
+      await page.locator('#storeSlug').fill('sayyer-demo-shop');
       await page.locator('#ownerName').fill('مالك اختباري');
       await page.locator('#ownerContact').fill('synthetic@example.test');
       await page.locator('#createStoreForm button[type="submit"]').click();
