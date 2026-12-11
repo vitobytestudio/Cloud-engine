@@ -35,7 +35,7 @@ assert.match(publicCss, /background:#101010/, 'the hero establishes the carbon-b
 assert.match(adminCss, /--orange:#ff681d/, 'the manager UI shares the orange and black brand palette');
 assert.match(publicHtml, /7 أيام|7 days|7 jours/u, 'public site explains the seven-day free trial');
 assert.match(publicHtml, /href="#plans"/, 'public navigation can reach the trial and plans');
-assert.match(publicHtml, /href="\/signup"/, 'public calls to action lead to merchant registration');
+assert.match(publicHtml, /href="\/join"/, 'public calls to action lead to merchant registration');
 assert.match(signupHtml, /id="signupForm"[\s\S]*name="password"/, 'signup page captures credentials without embedding them in the public landing');
 assert.match(signupJs, /\/api\/merchant\/register/, 'signup posts only to the merchant registration API');
 assert.match(signupJs, /location\.assign[\s\S]*result\.store\.slug/, 'successful signup opens the trader-specific workspace');

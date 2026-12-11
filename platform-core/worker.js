@@ -459,8 +459,8 @@ export default {
       if (url.pathname.startsWith('/api/')) return await route(request, env);
       if (!env.ASSETS) return json({ error: 'not_found' }, 404);
       if (['/admin.html', '/admin', '/admin/', '/merchant.html', '/signup.html'].includes(url.pathname)) return json({ error: 'not_found' }, 404);
-      if (!['GET', 'HEAD'].includes(request.method) && (url.pathname === '/signup' || isMerchantWorkspacePath(url.pathname))) return json({ error: 'not_found' }, 404);
-      if (url.pathname === '/signup' || url.pathname === '/signup/') {
+      if (!['GET', 'HEAD'].includes(request.method) && (['/signup', '/signup/', '/join', '/join/'].includes(url.pathname) || isMerchantWorkspacePath(url.pathname))) return json({ error: 'not_found' }, 404);
+      if (['/signup', '/signup/', '/join', '/join/'].includes(url.pathname)) {
         const signupUrl = new URL(request.url); signupUrl.pathname = '/signup.html';
         const asset = await env.ASSETS.fetch(new Request(signupUrl, { method: request.method, headers: request.headers }));
         const headers = new Headers(asset.headers); headers.set('Cache-Control', 'no-store');
