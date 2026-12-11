@@ -458,10 +458,10 @@ export default {
       const url = new URL(request.url);
       if (url.pathname.startsWith('/api/')) return await route(request, env);
       if (!env.ASSETS) return json({ error: 'not_found' }, 404);
-      if (['/admin.html', '/admin', '/admin/', '/merchant.html', '/signup.html'].includes(url.pathname)) return json({ error: 'not_found' }, 404);
+      if (['/admin.html', '/admin', '/admin/', '/merchant.html', '/merchant-signup.html'].includes(url.pathname)) return json({ error: 'not_found' }, 404);
       if (!['GET', 'HEAD'].includes(request.method) && (['/signup', '/signup/', '/join', '/join/'].includes(url.pathname) || isMerchantWorkspacePath(url.pathname))) return json({ error: 'not_found' }, 404);
       if (['/signup', '/signup/', '/join', '/join/'].includes(url.pathname)) {
-        const signupUrl = new URL(request.url); signupUrl.pathname = '/signup.html';
+        const signupUrl = new URL(request.url); signupUrl.pathname = '/merchant-signup.html';
         const asset = await env.ASSETS.fetch(new Request(signupUrl, { method: request.method, headers: request.headers }));
         const headers = new Headers(asset.headers); headers.set('Cache-Control', 'no-store');
         headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive'); headers.set('Referrer-Policy', 'no-referrer');

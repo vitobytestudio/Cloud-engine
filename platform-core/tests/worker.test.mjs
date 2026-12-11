@@ -410,13 +410,13 @@ test('serves merchant workspaces only through their private slug route and hides
   for (const path of ['/signup', '/join']) {
     const signup = await worker.fetch(new Request(`${origin}${path}`), env);
     assert.equal(signup.status, 200);
-    assert.equal(await signup.text(), 'asset:/signup.html');
+    assert.equal(await signup.text(), 'asset:/merchant-signup.html');
     assert.equal(signup.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
   }
-  for (const path of ['/merchant.html', '/signup.html']) {
+  for (const path of ['/merchant.html', '/merchant-signup.html']) {
     assert.equal((await worker.fetch(new Request(`${origin}${path}`), env)).status, 404);
   }
-  assert.deepEqual(requestedAssets, ['/merchant.html', '/signup.html', '/signup.html']);
+  assert.deepEqual(requestedAssets, ['/merchant.html', '/merchant-signup.html', '/merchant-signup.html']);
   db.close();
 });
 
