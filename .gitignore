@@ -3,6 +3,7 @@ node_modules/
 .wrangler/
 .dev.vars
 platform-core/wrangler.production.generated.toml
+platform-concept/site/landing.bundle.js
 *.log
 
 # VDB empire local disks + built bundles

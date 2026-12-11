@@ -6,6 +6,9 @@ on:
     paths:
       - 'platform-core/**'
       - 'platform-concept/site/**'
+      - 'platform-concept/package.json'
+      - 'platform-concept/package-lock.json'
+      - 'platform-concept/scripts/check.mjs'
       - '.github/workflows/sayyer-production.yml'
   workflow_dispatch:
 
@@ -32,6 +35,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install and build the public Three.js experience
+        run: npm ci --prefix platform-concept --no-audit --no-fund && npm run check --prefix platform-concept
       - name: Validate required deployment secrets without displaying values
         shell: bash
         run: |

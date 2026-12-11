@@ -28,10 +28,11 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: water-shop-template/package-lock.json
-      - name: Check concept translations, security headers, and local assets
-        run: node platform-concept/scripts/check.mjs
+      - name: Install and build local Three.js and Motion assets
+        working-directory: platform-concept
+        run: npm ci --no-audit --no-fund && npm run check
       - name: Check JavaScript syntax
-        run: node --check platform-concept/site/app.js
+        run: node --check platform-concept/site/app.js && node --check platform-concept/site/landing.js
       - name: Install the existing test toolchain
         working-directory: water-shop-template
         run: npm ci --no-audit --no-fund

@@ -1,3 +1,6 @@
+import * as THREE from 'three';
+import { animate, inView } from 'motion';
+
 const copy = {
   ar: {
     skip:'تجاوز إلى المحتوى',brandLine:'تجارتك، على طريقتك',navPlatform:'المنصة',navFeatures:'المزايا',navPlans:'الباقات',navFaq:'الأسئلة',navCta:'ابدأ مجاناً',
@@ -41,3 +44,161 @@ function applyLanguage(next) {
 languageButton.addEventListener('click', () => applyLanguage(languageOrder[(languageOrder.indexOf(language) + 1) % languageOrder.length]));
 document.querySelector('#year').textContent = String(new Date().getFullYear());
 applyLanguage(language);
+
+function initCommerceWorld() {
+  const mount = document.querySelector('#threeWorld');
+  if (!mount || !window.WebGLRenderingContext) return;
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
+  } catch {
+    mount.classList.add('world-fallback');
+    return;
+  }
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(37, 1, 0.1, 80);
+  camera.position.set(0, 0, 7.5);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
+  renderer.setClearColor(0x000000, 0);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  mount.replaceChildren(renderer.domElement);
+
+  const world = new THREE.Group();
+  world.position.set(0.75, 0.38, 0);
+  scene.add(world);
+  scene.add(new THREE.HemisphereLight(0xffefe1, 0x15110f, 2.0));
+  const keyLight = new THREE.PointLight(0xff641a, 42, 14, 2);
+  keyLight.position.set(-3, 2.2, 4);
+  scene.add(keyLight);
+  const rimLight = new THREE.PointLight(0xffad72, 22, 12, 2);
+  rimLight.position.set(2.6, -1.2, 2.5);
+  scene.add(rimLight);
+
+  const coreMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0x171310, metalness: 0.72, roughness: 0.28, clearcoat: 0.95,
+    clearcoatRoughness: 0.18, emissive: 0x671d06, emissiveIntensity: 0.21,
+  });
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5, 5), coreMaterial);
+  world.add(core);
+  const wire = new THREE.LineSegments(
+    new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(1.515, 2)),
+    new THREE.LineBasicMaterial({ color: 0xff6a1a, transparent: true, opacity: 0.53 }),
+  );
+  world.add(wire);
+
+  const orbitMaterials = [
+    new THREE.MeshBasicMaterial({ color: 0xff681d, transparent: true, opacity: 0.9 }),
+    new THREE.MeshBasicMaterial({ color: 0xffc39a, transparent: true, opacity: 0.58 }),
+    new THREE.MeshBasicMaterial({ color: 0xd94d0b, transparent: true, opacity: 0.7 }),
+  ];
+  const rings = [];
+  for (let index = 0; index < 3; index += 1) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.0 + index * 0.18, index === 1 ? 0.012 : 0.018, 8, 180), orbitMaterials[index]);
+    ring.rotation.set(0.8 + index * 0.62, 0.25 + index * 0.72, index * 0.44);
+    ring.scale.set(1.18, 0.72, 0.8);
+    world.add(ring);
+    rings.push(ring);
+  }
+
+  const satellites = [];
+  const satelliteMaterials = [
+    new THREE.MeshStandardMaterial({ color: 0xff6a1a, emissive: 0x7e2500, emissiveIntensity: 0.55, metalness: 0.25, roughness: 0.28 }),
+    new THREE.MeshStandardMaterial({ color: 0xfff3e9, emissive: 0x45200c, emissiveIntensity: 0.28, metalness: 0.38, roughness: 0.32 }),
+    new THREE.MeshStandardMaterial({ color: 0x82300f, emissive: 0x521905, emissiveIntensity: 0.62, metalness: 0.55, roughness: 0.22 }),
+  ];
+  const satelliteData = [
+    { radius: 0.12, distance: 2.25, angle: 0.4, speed: 0.42, tilt: 0.8 },
+    { radius: 0.09, distance: 2.65, angle: 2.6, speed: -0.3, tilt: -0.65 },
+    { radius: 0.15, distance: 2.35, angle: 4.1, speed: 0.24, tilt: 0.34 },
+    { radius: 0.065, distance: 1.92, angle: 5.3, speed: -0.56, tilt: -0.9 },
+  ];
+  for (const [index, item] of satelliteData.entries()) {
+    const shape = index === 2 ? new THREE.BoxGeometry(item.radius * 1.7, item.radius * 1.7, item.radius * 1.7) : new THREE.IcosahedronGeometry(item.radius, 2);
+    const satellite = new THREE.Mesh(shape, satelliteMaterials[index % satelliteMaterials.length]);
+    world.add(satellite);
+    satellites.push({ mesh: satellite, ...item });
+  }
+
+  const speckCount = 360;
+  const speckPositions = new Float32Array(speckCount * 3);
+  for (let index = 0; index < speckCount; index += 1) {
+    const distance = 2.7 + Math.random() * 3.8;
+    const theta = Math.random() * Math.PI * 2;
+    const vertical = (Math.random() - 0.5) * 4.8;
+    speckPositions[index * 3] = Math.cos(theta) * distance;
+    speckPositions[index * 3 + 1] = vertical;
+    speckPositions[index * 3 + 2] = Math.sin(theta) * distance - 0.7;
+  }
+  const specksGeometry = new THREE.BufferGeometry();
+  specksGeometry.setAttribute('position', new THREE.BufferAttribute(speckPositions, 3));
+  const specks = new THREE.Points(specksGeometry, new THREE.PointsMaterial({ color: 0xff9456, size: 0.016, transparent: true, opacity: 0.72, sizeAttenuation: true }));
+  scene.add(specks);
+
+  const resize = () => {
+    const width = Math.max(mount.clientWidth, 1);
+    const height = Math.max(mount.clientHeight, 1);
+    camera.aspect = width / height;
+    camera.position.z = width < 540 ? 8.7 : 7.5;
+    camera.updateProjectionMatrix();
+    renderer.setSize(width, height, false);
+    renderer.render(scene, camera);
+  };
+  const resizeObserver = new ResizeObserver(resize);
+  resizeObserver.observe(mount);
+  resize();
+  let pointerX = 0;
+  let pointerY = 0;
+  const onPointerMove = event => {
+    const bounds = mount.getBoundingClientRect();
+    pointerX = ((event.clientX - bounds.left) / bounds.width - 0.5) * 0.34;
+    pointerY = ((event.clientY - bounds.top) / bounds.height - 0.5) * 0.22;
+  };
+  mount.addEventListener('pointermove', onPointerMove, { passive: true });
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let clock = 0;
+  renderer.setAnimationLoop(() => {
+    if (document.visibilityState !== 'visible') return;
+    if (!reducedMotion) {
+      clock += 0.005;
+      world.rotation.y += (pointerX - world.rotation.y) * 0.012 + 0.0018;
+      world.rotation.x += (pointerY - world.rotation.x) * 0.012;
+      core.rotation.y += 0.0017;
+      wire.rotation.y -= 0.0011;
+      rings[0].rotation.z += 0.0017;
+      rings[1].rotation.x -= 0.0012;
+      rings[2].rotation.y += 0.0014;
+      for (const item of satellites) {
+        item.mesh.position.set(
+          Math.cos(clock * item.speed + item.angle) * item.distance,
+          Math.sin(clock * item.speed + item.angle) * item.distance * item.tilt * 0.31,
+          Math.sin(clock * item.speed + item.angle) * item.distance * 0.63,
+        );
+        item.mesh.rotation.x += 0.008;
+        item.mesh.rotation.y += 0.011;
+      }
+      specks.rotation.y += 0.00023;
+      keyLight.intensity = 39 + Math.sin(clock * 1.4) * 5;
+    }
+    renderer.render(scene, camera);
+  });
+  window.addEventListener('pagehide', () => {
+    resizeObserver.disconnect();
+    mount.removeEventListener('pointermove', onPointerMove);
+    renderer.dispose();
+    specksGeometry.dispose();
+  }, { once: true });
+}
+
+function initMotion() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (const selector of ['.feature-card', '.steps-list article', '.plan-card', '.faq-list details']) {
+    inView(selector, element => {
+      animate(element, { opacity: [0, 1], y: [22, 0] }, { duration: 0.62, ease: 'easeOut' });
+    }, { amount: 0.16 });
+  }
+  const hero = document.querySelector('.hero-copy');
+  if (hero) animate(hero, { opacity: [0, 1], y: [18, 0] }, { duration: 0.8, ease: 'easeOut' });
+}
+
+initCommerceWorld();
+initMotion();

@@ -1,33 +1,27 @@
-# تصور لوحة إدارة منصة المتاجر
+# Sayyer public site and manager UI
 
-نموذج واجهة تفاعلي مستقل لمراجعة شكل لوحة المشغّل، اتجاه الهوية، اللغات، وتدفق مراجعة تفعيل متجر. هذا **ليس جزءاً من التطبيق الإنتاجي** ولا يتصل بأي API أو قاعدة بيانات.
+`site/` contains the public Sayyer website and the private manager interface. The production Worker serves the public marketing pages at `/` and exposes the manager only through its owner-selected concealed route; admin APIs still require the owner login and signed session. The public site is Arabic-first with English and French translations, a warm orange / carbon-black / white identity, and a Three.js hero scene with Motion-driven reveals.
 
-## تشغيل محلي
+## Build and local preview
 
-من مجلد المستودع:
+From this directory:
 
 ```sh
-python3 -m http.server 4173 --bind 0.0.0.0 --directory platform-concept/site
+npm ci
+npm run check
+python3 -m http.server 4173 --bind 0.0.0.0 --directory site
 ```
 
-ثم افتح `/` على معاينة المنفذ 4173. ملفات النشر في `site/` فقط؛ لا تُنشر ملفات التوثيق أو سكربتات الفحص.
+`npm run check` validates translations, fonts, security boundaries and Latin digits, then bundles Three.js and Motion locally into the ignored `site/landing.bundle.js`. The deployed page makes no third-party runtime requests for those libraries. For full API use, run the local Worker instructions in `../platform-core/README.md` instead of the static file server.
 
-## معاينة Cloudflare المعزولة
+## Preview and production
 
-تُطلق تعديلات هذا المجلد من الفرع الحالي إلى Worker مستقل باسم تقني مؤقت `platform-admin-review-0c157bc6` عبر GitHub Actions. رابط `workers.dev` المقصود هو `https://platform-admin-review-0c157bc6.vitobytestudio.workers.dev` بعد نجاح أول نشر. هذه **معاينة عامة** يمكن لأي شخص يملك الرابط فتحها؛ لذلك لا تحتوي بيانات حقيقية، أو API، أو قاعدة بيانات، أو أسرار، ولا تعتبر إطلاقاً لمنصة إنتاجية أو لوحة إدارة عاملة. إذا أردنا إبقاء التصميم غير عام، نضيف Cloudflare Access قبل مشاركة الرابط خارج الفريق.
+GitHub Actions deploys this concept to an isolated review Worker and runs a Chromium audit on desktop and narrow screens. That preview uses synthetic API responses only. The production Worker is deployed separately by `.github/workflows/sayyer-production.yml`; its public home, manager routing and API share one origin.
 
-## ما يمكن تجربته
+## Product truth
 
-- تبديل الواجهة بين العربية RTL والإنجليزية والفرنسية LTR من زر اللغة.
-- البحث عن متجر، وتصفية القائمة، والتنقل على الهاتف.
-- عرض المتاجر كبطاقات واضحة على الشاشات الضيقة بدلاً من جدول مضغوط أفقياً.
-- فتح مراجعة تفعيل متجر، وتجربة شروط تفعيل الزر.
-- التنبيه التجريبي في نافذة التفعيل يوضح أن لا اشتراك أو بيانات تُحفظ.
-
-## ملاحظات مهمة
-
-- بيانات المتاجر والأرقام والأسماء في الواجهة **خيالية**.
-- زر التفعيل يعرض تفاعلاً تجريبياً فقط؛ لا يحدث اتصالاً بخادم، ولا يغير اشتراكاً فعلياً، ولا يسجل دفعة.
-- خيارات مدة الاشتراك مجرد أمثلة مرئية غير معتمدة، وتُزال أو تُعدّل بعد حسم السياسة التجارية.
-- الخطوط مرفقة محلياً: Reem Kufi للعناوين حصراً، وIBM Plex للنصوص، مع نسخ تراخيص SIL OFL ضمن `assets/fonts/`.
-- التصميم يلتزم بالبرتقالي مع الأسود والأبيض، ويبتعد عمداً عن المشاهد ثلاثية الأبعاد في لوحة الإدارة اليومية كي تبقى خفيفة وواضحة.
+- The public site clearly shows the agreed seven-day free trial.
+- Paid plan amounts still need owner approval; no amounts are invented in the page.
+- Self-service merchant signup and full per-store dashboard provisioning are not yet implemented. The public CTA currently leads to trial/plan information rather than falsely claiming a store has been provisioned.
+- The operational dashboard/API is real, but automated browser review mocks its API and is not a production penetration test.
+- Local fonts and their SIL OFL notices are included in `site/assets/fonts/`.

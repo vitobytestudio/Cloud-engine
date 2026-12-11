@@ -15,6 +15,14 @@ const headers = await readFile(path.join(site, '_headers'), 'utf8');
 const wrangler = await readFile(path.join(root, 'wrangler.toml'), 'utf8');
 
 assert.match(publicHtml, /<main[\s\S]*id="plans"[\s\S]*id="faq"/, 'public landing page includes useful sections and pricing');
+assert.match(publicHtml, /id="threeWorld"/, 'hero includes a dedicated Three.js scene mount');
+assert.match(publicHtml, /landing\.bundle\.js/, 'the browser loads locally bundled Three.js and Motion libraries');
+assert.match(publicJs, /from 'three'/, 'Three.js powers the public hero');
+assert.match(publicJs, /from 'motion'/, 'Motion animates the public sections');
+assert.match(publicCss, /prefers-reduced-motion/, 'motion respects reduced-motion preferences');
+assert.match(publicCss, /--accent:#ff681d/, 'public identity uses Sayyer orange');
+assert.match(publicCss, /background:#101010/, 'the hero establishes the carbon-black identity');
+assert.match(adminCss, /--orange:#ff681d/, 'the manager UI shares the orange and black brand palette');
 assert.match(publicHtml, /7 أيام|7 days|7 jours/u, 'public site explains the seven-day free trial');
 assert.match(publicHtml, /href="#plans"/, 'public calls to action lead to the trial and plans');
 assert.doesNotMatch(publicHtml, /admin\.html|دخول الإدارة/u, 'public navigation does not expose manager-only resources');
