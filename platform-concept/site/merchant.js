@@ -40,6 +40,19 @@ function setStore(data) {
   $('#trialBadge').textContent = data.status === 'trial' ? `تجربة حتى ${new Intl.DateTimeFormat('ar-DZ-u-nu-latn', { dateStyle: 'medium' }).format(new Date(data.trialEndsAt))}` : 'مساحة التاجر';
   $('#brandLink').href = `/s/${encodeURIComponent(data.slug)}`;
 }
+function setAgentUsage(usage) {
+  if (!usage || !Number.isFinite(usage.used) || !Number.isFinite(usage.limit)) return;
+  const node = $('#agentQuota');
+  const resetTime = usage.resetsAt
+    ? new Intl.DateTimeFormat('ar-DZ-u-nu-latn', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Algiers' }).format(new Date(usage.resetsAt))
+    : 'منتصف الليل';
+  node.textContent = `استخدمت ${usage.used} من ${usage.limit} رسالة اليوم · يتجدد ${resetTime} بتوقيت الجزائر`;
+  node.classList.toggle('exhausted', usage.remaining === 0);
+}
+function dailyLimitMessage(usage) {
+  setAgentUsage(usage);
+  return `بلغت الحد اليومي للمساعد (${usage?.limit || 250} رسالة). يمكنك المحاولة بعد التجديد اليومي.`;
+}
 function showApp(data) {
   setStore(data);
   $('#authScreen').hidden = true;
@@ -77,6 +90,7 @@ async function restoreSession() {
     if (!response.ok || payload.authenticated !== true) return showLogin();
     if (payload.store.slug !== pageSlug) return showLogin('هذه الجلسة تخص مساحة نشاط أخرى. سجّل الدخول من رابطها الخاص.');
     csrfToken = payload.csrfToken;
+    setAgentUsage(payload.aiUsage);
     if (!payload.access?.allowed) return showPaymentGate(payload);
     $('#paymentGate').hidden = true;
     showApp(payload.store);
@@ -153,6 +167,8 @@ async function askAgent(message) {
     const response = await request('/api/merchant/agent', { method: 'POST', body: { message } });
     const result = await response.json();
     pending.remove();
+    setAgentUsage(result.aiUsage);
+    if (response.status === 429 && result.error === 'daily_message_limit_reached') return addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant');
     if (!response.ok) return addChatMessage(result.error === 'agent_unavailable' ? 'الوكيل غير مهيأ حالياً. لم تُرسل رسالتك إلى أي مزوّد.' : 'الوكيل مشغول مؤقتاً. حاول بعد قليل.', 'assistant');
     const messageNode = addChatMessage(result.message || 'تمت مراجعة طلبك.', 'assistant');
     if (result.proposedAction) showActionCard(messageNode, result.proposedAction);
@@ -243,6 +259,8 @@ async function sendAudio(blob) {
   try {
     const response = await request('/api/merchant/agent/audio', { method: 'POST', body: blob, headers: { 'Content-Type': blob.type.split(';')[0] || 'audio/webm' } });
     const result = await response.json(); pending.remove();
+    setAgentUsage(result.aiUsage);
+    if (response.status === 429 && result.error === 'daily_message_limit_reached') return addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant');
     if (!response.ok) return addChatMessage(result.error === 'transcription_unavailable' ? 'تعذّر تفريغ الصوت حالياً. جرّب الكتابة أو أعد المحاولة لاحقاً.' : 'تعذّر معالجة الرسالة الصوتية.', 'assistant');
     addChatMessage(`سمعتك تقول: «${result.transcript}»`, 'user');
     const responseNode = addChatMessage(result.message || 'تمت مراجعة سؤالك.', 'assistant');

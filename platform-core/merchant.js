@@ -1,5 +1,5 @@
 import { encryptField, fieldKeyringFromEnv } from './field-crypto.js';
-import { merchantAgentReply, transcribeMerchantAudio } from './merchant-agent.js';
+import { hasConfiguredAiProvider, merchantAgentReply, transcribeMerchantAudio } from './merchant-agent.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -8,6 +8,8 @@ const SESSION_TTL = 8 * 60 * 60;
 const PASSWORD_ITERATIONS = 210_000;
 const MAX_JSON_BYTES = 12_000;
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+const DAILY_AI_MESSAGE_LIMIT = 250;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const RESERVED_SLUGS = new Set(['admin', 'api', 'assets', 'login', 'signup', 'settings', 'help', 'support', 's', 'www']);
 
 function json(body, status = 200, headers = {}) {
@@ -413,6 +415,46 @@ async function applyAgentAction(request, env, session) {
   return json({ ok: true, action: 'inventory.adjusted', stock: prior.stock_on_hand + action.delta });
 }
 
+function dailyAiUsageRecord(usageDate, used) {
+  const resetsAt = new Date(Date.parse(`${usageDate}T00:00:00.000Z`) + DAY_MS).toISOString();
+  return { used, limit: DAILY_AI_MESSAGE_LIMIT, remaining: Math.max(0, DAILY_AI_MESSAGE_LIMIT - used), resetsAt };
+}
+
+async function getDailyAiUsage(env, storeId, now = new Date()) {
+  const usageDate = now.toISOString().slice(0, 10);
+  const row = await env.CONTROL_PLANE_DB.prepare(`SELECT messages_used FROM merchant_ai_daily_usage
+    WHERE store_id = ?1 AND usage_date = ?2`).bind(storeId, usageDate).first();
+  return dailyAiUsageRecord(usageDate, row?.messages_used || 0);
+}
+
+async function reserveDailyAiMessage(env, storeId, now = new Date()) {
+  const usageDate = now.toISOString().slice(0, 10);
+  const row = await env.CONTROL_PLANE_DB.prepare(`INSERT INTO merchant_ai_daily_usage (store_id, usage_date, messages_used)
+    VALUES (?1, ?2, 1)
+    ON CONFLICT (store_id, usage_date) DO UPDATE SET
+      messages_used = merchant_ai_daily_usage.messages_used + 1,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE merchant_ai_daily_usage.messages_used < ?3
+    RETURNING messages_used`).bind(storeId, usageDate, DAILY_AI_MESSAGE_LIMIT).first();
+  if (row) return { allowed: true, usage: dailyAiUsageRecord(usageDate, row.messages_used), usageDate };
+  const usage = await getDailyAiUsage(env, storeId, now);
+  return { allowed: false, usage, usageDate };
+}
+
+async function releaseDailyAiMessage(env, storeId, usageDate) {
+  await env.CONTROL_PLANE_DB.prepare(`UPDATE merchant_ai_daily_usage
+    SET messages_used = messages_used - 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE store_id = ?1 AND usage_date = ?2 AND messages_used > 0`).bind(storeId, usageDate).run();
+  const row = await env.CONTROL_PLANE_DB.prepare(`SELECT messages_used FROM merchant_ai_daily_usage
+    WHERE store_id = ?1 AND usage_date = ?2`).bind(storeId, usageDate).first();
+  return dailyAiUsageRecord(usageDate, row?.messages_used || 0);
+}
+
+function dailyLimitResponse(usage) {
+  const retryAfter = Math.max(1, Math.ceil((Date.parse(usage.resetsAt) - Date.now()) / 1000));
+  return json({ error: 'daily_message_limit_reached', aiUsage: usage }, 429, { 'Retry-After': String(retryAfter) });
+}
+
 async function api(request, env, pathname) {
   if (pathname === '/api/merchant/register' && request.method === 'POST') return register(request, env);
   if (pathname === '/api/merchant/login' && request.method === 'POST') return login(request, env);
@@ -426,13 +468,17 @@ async function api(request, env, pathname) {
   }
   const session = await authenticate(request, env);
   if (!session) return json({ error: 'unauthorized' }, 401);
-  if (pathname === '/api/merchant/session' && request.method === 'GET') return json({ authenticated: true,
-    access: { allowed: session.accessAllowed, endsAt: session.accessEndsAt,
-      reason: session.accessAllowed ? null : session.storeInfo.status },
-    store: { slug: session.slug, displayName: session.storeInfo.display_name, status: session.storeInfo.status,
-      trialEndsAt: session.storeInfo.trial_ends_at,
-      subscriptionEndsAt: session.storeInfo.last_subscription_ends_at || session.storeInfo.subscription_ends_at },
-    csrfToken: session.csrf });
+  if (pathname === '/api/merchant/session' && request.method === 'GET') {
+    let aiUsage = null;
+    try { aiUsage = await getDailyAiUsage(env, session.store); } catch { /* session auth remains available if usage display is temporarily unavailable */ }
+    return json({ authenticated: true,
+      access: { allowed: session.accessAllowed, endsAt: session.accessEndsAt,
+        reason: session.accessAllowed ? null : session.storeInfo.status },
+      store: { slug: session.slug, displayName: session.storeInfo.display_name, status: session.storeInfo.status,
+        trialEndsAt: session.storeInfo.trial_ends_at,
+        subscriptionEndsAt: session.storeInfo.last_subscription_ends_at || session.storeInfo.subscription_ends_at },
+      aiUsage, csrfToken: session.csrf });
+  }
   if (pathname === '/api/merchant/payment/whatsapp-request' && request.method === 'POST') return requestWhatsAppPayment(request, env, session);
   if (!session.accessAllowed) return json({ error: 'subscription_required', status: session.storeInfo.status,
     endsAt: session.accessEndsAt, whatsapp: '213777845635' }, 402);
@@ -454,9 +500,16 @@ async function api(request, env, pathname) {
     if (!question) return json({ error: 'invalid_message' }, 400);
     try {
       const workspace = await loadWorkspace(env, session);
+      const reservation = await reserveDailyAiMessage(env, session.store);
+      if (!reservation.allowed) return dailyLimitResponse(reservation.usage);
       const result = await merchantAgentReply(env, { store: session.storeInfo, summary: workspace.summary,
         stats: workspace.stats, products: workspace.products }, question);
-      return result.error ? json(result, 503) : json(result);
+      if (result.error === 'agent_unavailable') {
+        const aiUsage = await releaseDailyAiMessage(env, session.store, reservation.usageDate);
+        return json({ ...result, aiUsage }, 503);
+      }
+      return result.error ? json({ ...result, aiUsage: reservation.usage }, 503)
+        : json({ ...result, aiUsage: reservation.usage });
     } catch { return json({ error: 'agent_temporarily_unavailable' }, 503); }
   }
   if (pathname === '/api/merchant/agent/audio' && request.method === 'POST') {
@@ -465,12 +518,16 @@ async function api(request, env, pathname) {
     if (!['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/wav', 'audio/mpeg'].includes(mimeType)) return json({ error: 'audio_type_unsupported' }, 415);
     const bytes = await readBytes(request, MAX_AUDIO_BYTES);
     if (!bytes || !bytes.byteLength) return json({ error: 'audio_too_large' }, 413);
+    if (!hasConfiguredAiProvider(env)) return json({ error: 'transcription_unavailable' }, 503);
+    const reservation = await reserveDailyAiMessage(env, session.store);
+    if (!reservation.allowed) return dailyLimitResponse(reservation.usage);
     const transcript = await transcribeMerchantAudio(env, bytes, mimeType);
-    if (!transcript) return json({ error: 'transcription_unavailable' }, 503);
+    if (!transcript) return json({ error: 'transcription_unavailable', aiUsage: reservation.usage }, 503);
     const workspace = await loadWorkspace(env, session);
     const result = await merchantAgentReply(env, { store: session.storeInfo, summary: workspace.summary,
       stats: workspace.stats, products: workspace.products }, transcript);
-    return result.error ? json({ ...result, transcript }, 503) : json({ ...result, transcript });
+    return result.error ? json({ ...result, transcript, aiUsage: reservation.usage }, 503)
+      : json({ ...result, transcript, aiUsage: reservation.usage });
   }
   if (pathname === '/api/merchant/agent/action' && request.method === 'POST') return applyAgentAction(request, env, session);
   if (pathname.startsWith('/api/merchant/settings')) return json({ error: 'not_found' }, 404);

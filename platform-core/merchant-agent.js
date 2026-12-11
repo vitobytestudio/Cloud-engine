@@ -325,6 +325,11 @@ function parseActionEnvelope(text) {
   return { message: text.slice(0, 3000) };
 }
 
+export function hasConfiguredAiProvider(env) {
+  const fleet = credentialsFromEnv(env);
+  return PROVIDER_ORDER.some(provider => fleet[provider].length) || Boolean(env.AI?.run);
+}
+
 export async function merchantAgentReply(env, context, question) {
   const fleet = credentialsFromEnv(env);
   if (!PROVIDER_ORDER.some(provider => fleet[provider].length) && !env.AI?.run) return { error: 'agent_unavailable' };

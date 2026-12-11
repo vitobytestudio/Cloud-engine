@@ -373,7 +373,10 @@ test('creates a private merchant workspace, encrypts contact details, and starts
     cookie: sessionCookie, csrf: payload.csrfToken, body: { message: 'كم المخزون؟' },
   }), env);
   assert.equal(noProvider.status, 503);
-  assert.deepEqual(await noProvider.json(), { error: 'agent_unavailable' });
+  assert.deepEqual(await noProvider.json(), { error: 'agent_unavailable', aiUsage: {
+    used: 0, limit: 250, remaining: 250,
+    resetsAt: `${new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)}T00:00:00.000Z`,
+  } });
 
   const wrongPassword = await worker.fetch(merchantRequest('/api/merchant/login', 'POST', {
     body: { slug: 'atlas-wholesale', password: 'incorrect-password-123!' },
@@ -391,6 +394,73 @@ test('creates a private merchant workspace, encrypts contact details, and starts
   }), env);
   assert.equal(logout.status, 200);
   db.close();
+});
+
+test('enforces an atomic 250-message UTC daily AI cap per store for text and audio', async () => {
+  const { db, sqlite, tenantDb } = makeDatabase();
+  const env = makeEnv(db, { TENANT_DATA_DB: tenantDb, AI_KEYS: JSON.stringify({ gemini: 'synthetic-provider-key' }) });
+  const firstSignup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
+    body: { slug: 'quota-store', displayName: 'متجر الحد', password: 'quota-test-password-long-123!' },
+  }), env);
+  assert.equal(firstSignup.status, 201);
+  const firstPayload = await firstSignup.json();
+  const firstCookie = firstSignup.headers.get('Set-Cookie').split(';')[0];
+  const firstStoreId = sqlite.prepare('SELECT store_id FROM stores WHERE slug = ?').get('quota-store').store_id;
+  const usageDate = new Date().toISOString().slice(0, 10);
+  sqlite.prepare(`INSERT INTO merchant_ai_daily_usage (store_id, usage_date, messages_used)
+    VALUES (?, ?, 248)`).run(firstStoreId, usageDate);
+
+  const secondSignup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
+    body: { slug: 'other-quota-store', displayName: 'متجر آخر', password: 'other-quota-test-password-123!' },
+  }), env);
+  assert.equal(secondSignup.status, 201);
+  const secondPayload = await secondSignup.json();
+  const secondCookie = secondSignup.headers.get('Set-Cookie').split(';')[0];
+  const secondStoreId = sqlite.prepare('SELECT store_id FROM stores WHERE slug = ?').get('other-quota-store').store_id;
+
+  const originalFetch = globalThis.fetch;
+  let providerCalls = 0;
+  globalThis.fetch = async () => {
+    providerCalls++;
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{
+      text: JSON.stringify({ type: 'text', message: 'تم التحقق.' }),
+    }] } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const concurrentRequests = await Promise.all(Array.from({ length: 3 }, (_, index) => worker.fetch(merchantRequest('/api/merchant/agent', 'POST', {
+      cookie: firstCookie, csrf: firstPayload.csrfToken, body: { message: `سؤال متزامن ${index}` },
+    }), env)));
+    assert.deepEqual(concurrentRequests.map(response => response.status).sort(), [200, 200, 429]);
+    const successfulUsage = await Promise.all(concurrentRequests.filter(response => response.status === 200)
+      .map(async response => (await response.json()).aiUsage.used));
+    assert.deepEqual(successfulUsage.sort((a, b) => a - b), [249, 250]);
+    const deniedText = concurrentRequests.find(response => response.status === 429);
+    const deniedTextResult = await deniedText.json();
+    assert.equal(deniedTextResult.error, 'daily_message_limit_reached');
+    assert.equal(deniedTextResult.aiUsage.used, 250);
+    assert.ok(Number(deniedText.headers.get('Retry-After')) > 0);
+    assert.equal(providerCalls, 2, 'only the two remaining quota slots may reach a provider');
+
+    const deniedAudio = await worker.fetch(merchantRequest('/api/merchant/agent/audio', 'POST', {
+      cookie: firstCookie, csrf: firstPayload.csrfToken, contentType: 'audio/webm', body: new Blob(['synthetic-audio']),
+    }), env);
+    assert.equal(deniedAudio.status, 429);
+    assert.equal((await deniedAudio.json()).error, 'daily_message_limit_reached');
+    assert.equal(providerCalls, 2, 'a blocked audio request must not call transcription or chat providers');
+
+    const otherStoreQuestion = await worker.fetch(merchantRequest('/api/merchant/agent', 'POST', {
+      cookie: secondCookie, csrf: secondPayload.csrfToken, body: { message: 'سؤال أول' },
+    }), env);
+    assert.equal(otherStoreQuestion.status, 200);
+    assert.equal((await otherStoreQuestion.json()).aiUsage.used, 1);
+    assert.equal(sqlite.prepare('SELECT messages_used FROM merchant_ai_daily_usage WHERE store_id = ? AND usage_date = ?')
+      .get(firstStoreId, usageDate).messages_used, 250);
+    assert.equal(sqlite.prepare('SELECT messages_used FROM merchant_ai_daily_usage WHERE store_id = ? AND usage_date = ?')
+      .get(secondStoreId, usageDate).messages_used, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
 });
 
 test('serves merchant workspaces only through their private slug route and hides direct dashboard assets', async () => {

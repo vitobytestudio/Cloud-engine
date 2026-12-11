@@ -165,3 +165,15 @@ CREATE TABLE IF NOT EXISTS ai_model_health (
 );
 CREATE INDEX IF NOT EXISTS ai_model_health_cooldown_idx ON ai_model_health (cooldown_until);
 INSERT OR IGNORE INTO schema_migrations (version) VALUES ('control-plane-0004');
+
+-- Metadata-only daily cap; prompts and AI responses are never stored here.
+CREATE TABLE IF NOT EXISTS merchant_ai_daily_usage (
+  store_id TEXT NOT NULL REFERENCES stores(store_id) ON DELETE RESTRICT,
+  usage_date TEXT NOT NULL CHECK (usage_date = date(usage_date) AND usage_date GLOB '????-??-??'),
+  messages_used INTEGER NOT NULL DEFAULT 0 CHECK (typeof(messages_used) = 'integer' AND messages_used BETWEEN 0 AND 250),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (store_id, usage_date)
+);
+CREATE INDEX IF NOT EXISTS merchant_ai_daily_usage_retention_idx
+  ON merchant_ai_daily_usage (usage_date);
+INSERT OR IGNORE INTO schema_migrations (version) VALUES ('control-plane-0005');

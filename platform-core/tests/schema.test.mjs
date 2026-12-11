@@ -8,6 +8,7 @@ const controlMigration = await readFile(new URL('../database/control-plane-migra
 const controlMigration2 = await readFile(new URL('../database/control-plane-migrations/0002_totp_replay_protection.sql', import.meta.url), 'utf8');
 const controlMigration3 = await readFile(new URL('../database/control-plane-migrations/0003_merchant_accounts.sql', import.meta.url), 'utf8');
 const controlMigration4 = await readFile(new URL('../database/control-plane-migrations/0004_ai_model_health.sql', import.meta.url), 'utf8');
+const controlMigration5 = await readFile(new URL('../database/control-plane-migrations/0005_merchant_ai_daily_usage.sql', import.meta.url), 'utf8');
 const tenantMigration = await readFile(new URL('../database/tenant-shard-migrations/0001_initial.sql', import.meta.url), 'utf8');
 assert.equal(tenantMigration, tenantSql, 'tenant-shard baseline migration matches the tested schema');
 const control = new DatabaseSync(':memory:');
@@ -21,11 +22,12 @@ migratedControl.exec(controlMigration);
 migratedControl.exec(controlMigration2);
 migratedControl.exec(controlMigration3);
 migratedControl.exec(controlMigration4);
+migratedControl.exec(controlMigration5);
 data.exec(tenantSql);
 
-assert.deepEqual(control.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004']);
+assert.deepEqual(control.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005']);
 assert.equal(data.prepare('SELECT version FROM schema_migrations').get().version, 'tenant-shard-0001');
-assert.equal(control.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 13, 'control-plane creates the expected thirteen tables');
+assert.equal(control.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 14, 'control-plane creates the expected fourteen tables');
 assert.deepEqual(
   migratedControl.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all(),
   control.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all(),
