@@ -33,9 +33,9 @@ if (preferredWorkerName && !/^[a-z0-9][a-z0-9-]{0,56}[a-z0-9]$/u.test(preferredW
 const scripts = await cloudflare('/workers/scripts?per_page=100');
 if (!Array.isArray(scripts)) throw new Error('Cloudflare Worker inventory response was unexpected.');
 const occupiedNames = new Set(scripts.map(script => script.id).filter(name => typeof name === 'string'));
-const workerName = preferredWorkerName || (occupiedNames.has('sayyer') ? 'sayyer-platform' : 'sayyer');
-if (workerName === 'sayyer' && occupiedNames.has('sayyer') && !preferredWorkerName) {
-  throw new Error('The short Sayyer Worker name is already reserved; set SAYYER_WORKER_NAME to an owned Worker name before deploying.');
+const workerName = preferredWorkerName || 'sayyer';
+if (occupiedNames.has(workerName)) {
+  console.log(`Reusing the configured Sayyer Worker name ${workerName}; deployment will update this account-owned Worker.`);
 }
 
 const databases = [];
