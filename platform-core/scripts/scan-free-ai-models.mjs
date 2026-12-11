@@ -44,9 +44,14 @@ async function testModel(provider, credential, model, env = {}) {
   const outcomes = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (...args) => {
-    const response = await originalFetch(...args);
-    outcomes.push(await readResponse(response));
-    return response;
+    try {
+      const response = await originalFetch(...args);
+      outcomes.push(await readResponse(response));
+      return response;
+    } catch {
+      outcomes.push({ status: 'network_error', code: '', detail: '' });
+      throw new Error('provider_network_error');
+    }
   };
   try {
     const responseText = await probeAiModel(env, provider, credential, model, prompt);
@@ -101,11 +106,11 @@ const geminiKey = await findUsableCredential('gemini', credential => fetchJson(
 ));
 if (geminiKey) {
   const catalog = await fetchJson('https://generativelanguage.googleapis.com/v1beta/models', { 'x-goog-api-key': geminiKey.key });
-  const listed = new Set((catalog.payload?.models || [])
-    .filter(model => !model.supportedGenerationMethods || model.supportedGenerationMethods.includes('generateContent'))
-    .map(model => String(model.name || '').replace(/^models\//u, '')));
-  const candidates = AI_MODELS.gemini.filter(model => listed.has(model));
-  console.log(`Gemini: ${candidates.length}/${AI_MODELS.gemini.length} configured free-tier candidates listed`);
+  const candidates = (catalog.payload?.models || [])
+    .filter(model => model.supportedGenerationMethods?.includes('generateContent')
+      && /gemini.*flash/iu.test(model.name || ''))
+    .map(model => String(model.name).replace(/^models\//u, ''));
+  console.log(`Gemini: ${candidates.length} account-listed Flash/Flash-Lite text-generation models`);
   await scanConfiguredModels('gemini', 'Gemini', geminiKey, candidates);
 } else {
   await scanConfiguredModels('gemini', 'Gemini', null, AI_MODELS.gemini);
@@ -116,9 +121,11 @@ const groqKey = await findUsableCredential('groq', credential => fetchJson(
 ));
 if (groqKey) {
   const catalog = await fetchJson('https://api.groq.com/openai/v1/models', { Authorization: `Bearer ${groqKey.key}` });
-  const listed = new Set((catalog.payload?.data || []).map(model => model.id));
-  const candidates = AI_MODELS.groq.filter(model => listed.has(model));
-  console.log(`Groq: ${candidates.length}/${AI_MODELS.groq.length} configured free-tier candidates listed`);
+  const candidates = (catalog.payload?.data || [])
+    .filter(model => model.id && model.active !== false
+      && !/(whisper|speech|tts|embedding|moderation|guard)/iu.test(model.id))
+    .map(model => model.id);
+  console.log(`Groq: ${candidates.length} active account-listed chat models`);
   await scanConfiguredModels('groq', 'Groq', groqKey, candidates);
 } else {
   await scanConfiguredModels('groq', 'Groq', null, AI_MODELS.groq);
@@ -128,8 +135,13 @@ const openrouterCatalog = await fetchJson('https://openrouter.ai/api/v1/models')
 const freeOpenrouterIds = (openrouterCatalog.payload?.data || []).filter(model => {
   const promptPrice = Number(model.pricing?.prompt);
   const completionPrice = Number(model.pricing?.completion);
-  return model.id === 'openrouter/free' || model.id?.endsWith(':free')
+  const isFree = model.id === 'openrouter/free' || model.id?.endsWith(':free')
     || (Number.isFinite(promptPrice) && Number.isFinite(completionPrice) && promptPrice === 0 && completionPrice === 0);
+  const inputModes = model.architecture?.input_modalities || [];
+  const outputModes = model.architecture?.output_modalities || [];
+  const isTextChat = model.id === 'openrouter/free'
+    || (inputModes.includes('text') && outputModes.includes('text'));
+  return isFree && isTextChat;
 }).map(model => model.id);
 console.log(`OpenRouter public free-model catalog: ${freeOpenrouterIds.length} model IDs`);
 if (freeOpenrouterIds.length) {
