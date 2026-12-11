@@ -31,6 +31,9 @@ assert.doesNotMatch(headers, /unsafe-inline|unsafe-eval/i, 'CSP does not permit 
 assert.match(headers, /X-Frame-Options: DENY/, 'the interface cannot be framed');
 assert.match(wrangler, /name\s*=\s*"platform-admin-review-0c157bc6"/, 'the review site uses its isolated Worker');
 assert.match(wrangler, /directory\s*=\s*"\.\/site"/, 'only the site directory is deployed');
+assert.match(wrangler, /run_worker_first\s*=\s*true/, 'manager-page access control runs before static asset serving');
+const productionBootstrap = await readFile(path.join(root, '..', 'platform-core', 'scripts', 'prepare-cloudflare-production.mjs'), 'utf8');
+assert.match(productionBootstrap, /run_worker_first = true/, 'production static assets pass through Worker route controls');
 
 const allSource = `${publicHtml}\n${publicCss}\n${publicJs}\n${adminHtml}\n${adminCss}\n${adminJs}`;
 assert.doesNotMatch(allSource, /[٠-٩۰-۹]/u, 'all public and manager UI source uses Latin digits only');

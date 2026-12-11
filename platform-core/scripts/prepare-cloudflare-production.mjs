@@ -57,6 +57,7 @@ workers_dev = true
 [assets]
 directory = "../platform-concept/site"
 binding = "ASSETS"
+run_worker_first = true
 
 [vars]
 ADMIN_ORIGIN = "${origin}"
