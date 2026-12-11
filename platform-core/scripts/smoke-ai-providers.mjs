@@ -17,6 +17,33 @@ const checks = [
 ];
 let failed = false;
 
+async function invokeSafely(env) {
+  const statuses = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (...args) => {
+    try {
+      const response = await originalFetch(...args);
+      statuses.push(response.status);
+      return response;
+    } catch {
+      statuses.push('network_error');
+      throw new Error('provider_network_error');
+    }
+  };
+  try {
+    const result = await merchantAgentReply(env, testContext, prompt);
+    return { ok: typeof result?.message === 'string' && Boolean(result.message.trim()), statuses };
+  } catch {
+    return { ok: false, statuses };
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+function statusSummary(statuses) {
+  return statuses.length ? `; HTTP outcomes: ${statuses.join(', ')}` : '; no request reached a provider';
+}
+
 for (const [label, provider] of checks) {
   const credentials = configured[provider];
   if (!credentials.length) {
@@ -25,16 +52,13 @@ for (const [label, provider] of checks) {
     failed = true;
     continue;
   }
-  try {
-    const result = await merchantAgentReply({
-      AI_KEYS: JSON.stringify({ [provider]: credentials }),
-    }, testContext, prompt);
-    if (typeof result?.message !== 'string' || !result.message.trim()) throw new Error('no response');
+  const result = await invokeSafely({ AI_KEYS: JSON.stringify({ [provider]: credentials }) });
+  if (result.ok) {
     console.log(`${label}: PASS (received a response)`);
-    report('notice', label, 'Live provider request succeeded.');
-  } catch {
+    report('notice', label, `Live provider request succeeded${statusSummary(result.statuses)}.`);
+  } else {
     console.log(`${label}: FAIL (no usable response)`);
-    report('error', label, 'Live provider request did not return a usable response.');
+    report('error', label, `Live provider request did not return a usable response${statusSummary(result.statuses)}.`);
     failed = true;
   }
 }
@@ -48,17 +72,16 @@ if (!process.env.CF_API_TOKEN?.trim()) {
   report('error', 'Cloudflare Workers AI', 'Account ID is not configured.');
   failed = true;
 } else {
-  try {
-    const result = await merchantAgentReply({
-      CF_API_TOKEN: process.env.CF_API_TOKEN,
-      CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
-    }, testContext, prompt);
-    if (typeof result?.message !== 'string' || !result.message.trim()) throw new Error('no response');
+  const result = await invokeSafely({
+    CF_API_TOKEN: process.env.CF_API_TOKEN,
+    CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
+  });
+  if (result.ok) {
     console.log('Cloudflare Workers AI: PASS (received a response)');
-    report('notice', 'Cloudflare Workers AI', 'Live provider request succeeded.');
-  } catch {
+    report('notice', 'Cloudflare Workers AI', `Live provider request succeeded${statusSummary(result.statuses)}.`);
+  } else {
     console.log('Cloudflare Workers AI: FAIL (no usable response)');
-    report('error', 'Cloudflare Workers AI', 'Live provider request did not return a usable response.');
+    report('error', 'Cloudflare Workers AI', `Live provider request did not return a usable response${statusSummary(result.statuses)}.`);
     failed = true;
   }
 }
