@@ -12,6 +12,9 @@ run_worker_first = true
 ADMIN_ORIGIN = "http://localhost:8787"
 INITIAL_TENANT_SHARD_KEY = "tenant-shard-local-test"
 
+[ai]
+binding = "AI"
+
 [[d1_databases]]
 binding = "CONTROL_PLANE_DB"
 database_name = "cloud-engine-control-plane-local-test"

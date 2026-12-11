@@ -76,6 +76,9 @@ CLOUDFLARE_ACCOUNT_ID = "${accountId}"
 INITIAL_TENANT_SHARD_KEY = "sayyer-primary"
 FIELD_ENCRYPTION_ACTIVE_VERSION = "1"
 
+[ai]
+binding = "AI"
+
 [[d1_databases]]
 binding = "CONTROL_PLANE_DB"
 database_name = "sayyer-control-plane"

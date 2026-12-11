@@ -114,7 +114,7 @@ async function issueSession(account, store, env, now = Math.floor(Date.now() / 1
     exp: now + SESSION_TTL, csrf }, env.SESSION_SECRET);
   return { csrf, cookie: `${COOKIE}=${token}; Path=/; Max-Age=${SESSION_TTL}; Secure; HttpOnly; SameSite=Strict` };
 }
-async function authenticate(request, env, now = Math.floor(Date.now() / 1000)) {
+async function authenticate(request, env, now = Date.now() / 1000) {
   if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32 || !env.CONTROL_PLANE_DB) return null;
   try {
     const token = readCookie(request);
@@ -129,13 +129,40 @@ async function authenticate(request, env, now = Math.floor(Date.now() / 1000)) {
       || typeof session.csrf !== 'string') return null;
     const account = await env.CONTROL_PLANE_DB.prepare(`
       SELECT a.merchant_id, a.store_id, a.session_version, a.active,
-        s.slug, s.display_name, s.status, s.trial_ends_at
+        s.slug, s.display_name, s.status, s.trial_ends_at,
+        sub.subscription_id, sub.starts_at AS subscription_starts_at, sub.ends_at AS subscription_ends_at,
+        (SELECT latest.ends_at FROM subscriptions latest WHERE latest.store_id = s.store_id ORDER BY latest.ends_at DESC LIMIT 1) AS last_subscription_ends_at
       FROM merchant_accounts a JOIN stores s ON s.store_id = a.store_id
+      LEFT JOIN subscriptions sub ON sub.store_id = s.store_id AND sub.status = 'active'
       WHERE a.merchant_id = ?1 AND a.store_id = ?2
     `).bind(session.sub, session.store).first();
     if (!account || account.active !== 1 || account.session_version !== session.sv
       || account.slug !== session.slug || ['suspended', 'cancelled'].includes(account.status)) return null;
-    return { ...session, storeInfo: account };
+    const nowIso = new Date(now * 1000).toISOString();
+    const trialIsCurrent = account.status === 'trial' && account.trial_ends_at > nowIso;
+    const subscriptionIsCurrent = account.status === 'active' && account.subscription_id
+      && account.subscription_starts_at <= nowIso && account.subscription_ends_at > nowIso;
+    if (!trialIsCurrent && !subscriptionIsCurrent && ['trial', 'active'].includes(account.status)) {
+      if (account.subscription_id && account.subscription_ends_at <= nowIso) {
+        await env.CONTROL_PLANE_DB.prepare("UPDATE subscriptions SET status = 'expired' WHERE subscription_id = ?1 AND status = 'active'")
+          .bind(account.subscription_id).run();
+      }
+      const expiredStore = await env.CONTROL_PLANE_DB.prepare("UPDATE stores SET status = 'expired', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE store_id = ?1 AND status IN ('trial', 'active')")
+        .bind(account.store_id).run();
+      if (expiredStore?.meta?.changes > 0 || expiredStore?.changes > 0) {
+        try {
+          await env.CONTROL_PLANE_DB.prepare(`
+            INSERT INTO platform_audit_events (event_id, actor_admin_id, store_id, action, request_id, metadata_json)
+            VALUES (?1, 'platform-owner', ?2, 'store.status_changed', ?3, '{"status":"expired","automatic":true}')
+          `).bind(crypto.randomUUID(), account.store_id, `merchant-expire-${crypto.randomUUID()}`).run();
+        } catch { /* the tenant gate remains effective even if audit storage is temporarily unavailable */ }
+      }
+      account.status = 'expired';
+    }
+    const accessEndsAt = subscriptionIsCurrent ? account.subscription_ends_at
+      : account.last_subscription_ends_at || account.trial_ends_at;
+    return { ...session, accessAllowed: trialIsCurrent || subscriptionIsCurrent,
+      accessEndsAt, storeInfo: account };
   } catch { return null; }
 }
 async function ipFingerprint(request, env, scope) {
@@ -319,6 +346,22 @@ function safeAction(action) {
   return null;
 }
 
+async function requestWhatsAppPayment(request, env, session) {
+  if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
+  if (session.accessAllowed) return json({ error: 'subscription_still_active' }, 409);
+  if (session.storeInfo.status === 'payment_pending') return json({ paymentPending: true });
+  const result = await env.CONTROL_PLANE_DB.prepare(`
+    UPDATE stores SET status = 'payment_pending', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE store_id = ?1 AND status = 'expired'
+  `).bind(session.store).run();
+  if (!(result?.meta?.changes > 0 || result?.changes > 0)) return json({ error: 'payment_request_unavailable' }, 409);
+  await env.CONTROL_PLANE_DB.prepare(`
+    INSERT INTO platform_audit_events (event_id, actor_admin_id, store_id, action, request_id, metadata_json)
+    VALUES (?1, 'platform-owner', ?2, 'store.status_changed', ?3, '{"status":"payment_pending","channel":"whatsapp"}')
+  `).bind(crypto.randomUUID(), session.store, `wa-payment-${crypto.randomUUID()}`).run();
+  return json({ paymentPending: true });
+}
+
 async function applyAgentAction(request, env, session) {
   if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
   const body = await readJson(request, 4096);
@@ -384,8 +427,15 @@ async function api(request, env, pathname) {
   const session = await authenticate(request, env);
   if (!session) return json({ error: 'unauthorized' }, 401);
   if (pathname === '/api/merchant/session' && request.method === 'GET') return json({ authenticated: true,
+    access: { allowed: session.accessAllowed, endsAt: session.accessEndsAt,
+      reason: session.accessAllowed ? null : session.storeInfo.status },
     store: { slug: session.slug, displayName: session.storeInfo.display_name, status: session.storeInfo.status,
-      trialEndsAt: session.storeInfo.trial_ends_at }, csrfToken: session.csrf });
+      trialEndsAt: session.storeInfo.trial_ends_at,
+      subscriptionEndsAt: session.storeInfo.last_subscription_ends_at || session.storeInfo.subscription_ends_at },
+    csrfToken: session.csrf });
+  if (pathname === '/api/merchant/payment/whatsapp-request' && request.method === 'POST') return requestWhatsAppPayment(request, env, session);
+  if (!session.accessAllowed) return json({ error: 'subscription_required', status: session.storeInfo.status,
+    endsAt: session.accessEndsAt, whatsapp: '213777845635' }, 402);
   if (pathname === '/api/merchant/overview' && request.method === 'GET') {
     try {
       const workspace = await loadWorkspace(env, session);

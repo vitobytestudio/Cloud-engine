@@ -398,6 +398,125 @@ function validCsrf(request, session, env) {
   return validOrigin(request, env) && constantTimeEqual(encoder.encode(supplied), encoder.encode(session.csrf));
 }
 
+async function activateStoreSubscription(request, env, session) {
+  if (!validCsrf(request, session, env)) return json({ error: 'csrf_failed' }, 403);
+  const body = await readLimitedJson(request, 4096);
+  const storeId = typeof body?.storeId === 'string' && body.storeId.length <= 64 ? body.storeId : '';
+  const idempotencyKey = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : '';
+  const paymentReference = body?.paymentReference === undefined || body.paymentReference === ''
+    ? null : typeof body.paymentReference === 'string' && body.paymentReference.trim().length <= 160
+      && !/[\u0000-\u001f\u007f]/u.test(body.paymentReference) ? body.paymentReference.trim() : false;
+  if (!storeId || !/^[A-Za-z0-9_-]{8,64}$/u.test(storeId)
+    || !/^[A-Za-z0-9_-]{16,128}$/u.test(idempotencyKey) || paymentReference === false) {
+    return json({ error: 'invalid_request' }, 400);
+  }
+  const prior = await env.CONTROL_PLANE_DB.prepare(`
+    SELECT verification_id, store_id FROM payment_verifications WHERE idempotency_key = ?1
+  `).bind(idempotencyKey).first();
+  if (prior) {
+    if (prior.store_id !== storeId) return json({ error: 'idempotency_conflict' }, 409);
+    const activated = await env.CONTROL_PLANE_DB.prepare(`
+      SELECT subscription_id, starts_at, ends_at FROM subscriptions
+      WHERE payment_verification_id = ?1 AND store_id = ?2
+    `).bind(prior.verification_id, storeId).first();
+    return activated ? json({ activated: true, ...activated, idempotent: true }) : json({ error: 'activation_incomplete' }, 409);
+  }
+  const store = await env.CONTROL_PLANE_DB.prepare(`
+    SELECT store_id, status FROM stores WHERE store_id = ?1
+  `).bind(storeId).first();
+  if (!store) return json({ error: 'store_not_found' }, 404);
+  if (['suspended', 'cancelled'].includes(store.status)) return json({ error: 'store_not_eligible' }, 409);
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const active = await env.CONTROL_PLANE_DB.prepare(`
+    SELECT subscription_id, starts_at, ends_at FROM subscriptions
+    WHERE store_id = ?1 AND status = 'active'
+  `).bind(storeId).first();
+  const currentSubscription = active && active.ends_at > nowIso ? active : null;
+  const startsAt = currentSubscription ? currentSubscription.starts_at : nowIso;
+  const anchor = currentSubscription ? new Date(currentSubscription.ends_at) : now;
+  const endsAt = new Date(anchor.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const verificationId = crypto.randomUUID();
+  const subscriptionId = currentSubscription?.subscription_id || crypto.randomUUID();
+  let referenceCiphertext = null;
+  let keyVersion = null;
+  if (paymentReference) {
+    try {
+      const activeVersion = Number(env.FIELD_ENCRYPTION_ACTIVE_VERSION);
+      const keyring = fieldKeyringFromEnv(env);
+      const encrypted = await encryptField(paymentReference, {
+        activeVersion, keyring, context: `control-plane:payment:${verificationId}:reference`,
+      });
+      referenceCiphertext = encrypted.ciphertext;
+      keyVersion = encrypted.keyVersion;
+    } catch { return json({ error: 'payment_reference_encryption_unavailable' }, 503); }
+  }
+  const statements = [env.CONTROL_PLANE_DB.prepare(`
+    INSERT INTO payment_verifications
+      (verification_id, store_id, verified_by_admin_id, verified_at, reference_ciphertext, encryption_key_version, idempotency_key)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+  `).bind(verificationId, storeId, session.sub, nowIso, referenceCiphertext, keyVersion, idempotencyKey)];
+  if (active && !currentSubscription) {
+    statements.push(env.CONTROL_PLANE_DB.prepare("UPDATE subscriptions SET status = 'expired' WHERE subscription_id = ?1 AND status = 'active'")
+      .bind(active.subscription_id));
+  }
+  statements.push(currentSubscription
+    ? env.CONTROL_PLANE_DB.prepare(`UPDATE subscriptions
+        SET ends_at = ?1, payment_verification_id = ?2
+        WHERE subscription_id = ?3 AND store_id = ?4 AND status = 'active'`)
+      .bind(endsAt, verificationId, subscriptionId, storeId)
+    : env.CONTROL_PLANE_DB.prepare(`INSERT INTO subscriptions
+        (subscription_id, store_id, status, starts_at, ends_at, payment_verification_id, activated_by_admin_id)
+        VALUES (?1, ?2, 'active', ?3, ?4, ?5, ?6)`)
+      .bind(subscriptionId, storeId, startsAt, endsAt, verificationId, session.sub));
+  statements.push(env.CONTROL_PLANE_DB.prepare("UPDATE stores SET status = 'active', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE store_id = ?1")
+    .bind(storeId));
+  statements.push(env.CONTROL_PLANE_DB.prepare(`
+    INSERT INTO platform_audit_events (event_id, actor_admin_id, store_id, action, request_id, metadata_json)
+    VALUES (?1, ?2, ?3, 'payment.verified', ?4, json_object('method', 'whatsapp_manual', 'reference_encrypted', ?5))
+  `).bind(crypto.randomUUID(), session.sub, storeId, `verify-${idempotencyKey}`, paymentReference ? 1 : 0));
+  statements.push(env.CONTROL_PLANE_DB.prepare(`
+    INSERT INTO platform_audit_events (event_id, actor_admin_id, store_id, action, request_id, metadata_json)
+    VALUES (?1, ?2, ?3, 'subscription.activated', ?4, '{"days":30}')
+  `).bind(crypto.randomUUID(), session.sub, storeId, `activate-${idempotencyKey}`));
+  try {
+    await env.CONTROL_PLANE_DB.batch(statements);
+  } catch {
+    return json({ error: 'activation_conflict' }, 409);
+  }
+  return json({ activated: true, subscriptionId, startsAt, endsAt, durationDays: 30 });
+}
+
+async function expireDueAccess(env) {
+  const now = new Date().toISOString();
+  const due = await env.CONTROL_PLANE_DB.prepare(`
+    SELECT s.store_id, s.status, sub.subscription_id
+    FROM stores s LEFT JOIN subscriptions sub ON sub.store_id = s.store_id AND sub.status = 'active'
+    WHERE (s.status = 'trial' AND s.trial_ends_at <= ?1)
+       OR (s.status = 'active' AND (sub.subscription_id IS NULL OR sub.ends_at <= ?1))
+  `).bind(now).all();
+  for (const store of due.results || []) {
+    const statements = [];
+    if (store.subscription_id) statements.push(env.CONTROL_PLANE_DB.prepare(
+      "UPDATE subscriptions SET status = 'expired' WHERE subscription_id = ?1 AND status = 'active'",
+    ).bind(store.subscription_id));
+    statements.push(env.CONTROL_PLANE_DB.prepare(`
+      UPDATE stores SET status = 'expired', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE store_id = ?1 AND status IN ('trial', 'active')
+    `).bind(store.store_id));
+    if (store.subscription_id) statements.push(env.CONTROL_PLANE_DB.prepare(`
+      INSERT INTO platform_audit_events (event_id, actor_admin_id, store_id, action, request_id, metadata_json)
+      VALUES (?1, 'platform-owner', ?2, 'subscription.expired', ?3, '{"reason":"term_ended"}')
+    `).bind(crypto.randomUUID(), store.store_id, `expire-${crypto.randomUUID()}`));
+    statements.push(env.CONTROL_PLANE_DB.prepare(`
+      INSERT INTO platform_audit_events (event_id, actor_admin_id, store_id, action, request_id, metadata_json)
+      VALUES (?1, 'platform-owner', ?2, 'store.status_changed', ?3, '{"status":"expired","automatic":true}')
+    `).bind(crypto.randomUUID(), store.store_id, `expire-store-${crypto.randomUUID()}`));
+    await env.CONTROL_PLANE_DB.batch(statements);
+  }
+}
+
 async function route(request, env) {
   const url = new URL(request.url);
   if (url.pathname.startsWith('/api/merchant/')) return handleMerchantApi(request, env, url.pathname);
@@ -430,6 +549,11 @@ async function route(request, env) {
       'Set-Cookie': `${SESSION_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`,
     });
   }
+  if (url.pathname === '/api/admin/subscriptions/activate' && request.method === 'POST') {
+    const session = await verifySession(cookieValue(request), env, Math.floor(Date.now() / 1000));
+    if (!session) return json({ error: 'unauthorized' }, 401);
+    return activateStoreSubscription(request, env, session);
+  }
   if (url.pathname === '/api/admin/stores' && request.method === 'POST') {
     const session = await verifySession(cookieValue(request), env, Math.floor(Date.now() / 1000));
     if (!session) return json({ error: 'unauthorized' }, 401);
@@ -438,9 +562,12 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/stores' && request.method === 'GET') {
     const session = await verifySession(cookieValue(request), env, Math.floor(Date.now() / 1000));
     if (!session) return json({ error: 'unauthorized' }, 401);
+    await expireDueAccess(env);
     const result = await env.CONTROL_PLANE_DB.prepare(`
       SELECT s.store_id, s.slug, s.display_name, s.status,
-        s.trial_started_at, s.trial_ends_at, s.created_at, a.shard_key
+        s.trial_started_at, s.trial_ends_at,
+        (SELECT latest.ends_at FROM subscriptions latest WHERE latest.store_id = s.store_id ORDER BY latest.ends_at DESC LIMIT 1) AS subscription_ends_at,
+        s.created_at, a.shard_key
       FROM stores AS s
       LEFT JOIN store_shard_assignments AS a
         ON a.store_id = s.store_id AND a.retired_at IS NULL

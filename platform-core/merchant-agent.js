@@ -7,11 +7,11 @@ const MODELS = {
   workers_ai: ['@cf/meta/llama-3.1-8b-instruct', '@cf/qwen/qwen1.5-14b-chat-awq', '@cf/google/gemma-3-12b-it'],
 };
 const PROVIDER_FIELDS = {
-  gemini: ['gemini', 'google', 'gemini_api_key', 'google_api_key'],
-  groq: ['groq', 'groq_api_key'],
-  openrouter: ['openrouter', 'open_router', 'openrouter_api_key'],
-  huggingface: ['huggingface', 'hugging_face', 'hf', 'huggingface_api_key'],
-  workers_ai: ['workers_ai', 'worker_ai', 'cloudflare_ai', 'workers_ai_api_key'],
+  gemini: ['gemini', 'google', 'gemini_api_key', 'google_api_key', 'google_genai', 'google_generative_ai', 'google_generative_ai_api_key', 'google_ai_studio_api_key'],
+  groq: ['groq', 'groq_api_key', 'groq_token'],
+  openrouter: ['openrouter', 'open_router', 'openrouter_api_key', 'open_router_api_key'],
+  huggingface: ['huggingface', 'hugging_face', 'hf', 'huggingface_api_key', 'hugging_face_api_key', 'hf_api_key', 'hf_token', 'huggingface_token'],
+  workers_ai: ['workers_ai', 'worker_ai', 'cloudflare_ai', 'workers_ai_api_key', 'cf_api_token', 'workers_ai_token', 'cloudflare_workers_ai_token'],
 };
 const COOLDOWN_MS = 30 * 60 * 1000;
 const QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000;
@@ -77,6 +77,15 @@ export function parseAiKey(raw) {
     }
   }
   return output;
+}
+
+function credentialsFromEnv(env) {
+  const fleet = parseAiKey(env.AI_KEYS || env.AI_KEY);
+  const token = typeof env.CF_API_TOKEN === 'string' ? env.CF_API_TOKEN.trim() : '';
+  if (token && !fleet.workers_ai.some(credential => credential.key === token)) {
+    fleet.workers_ai.push({ name: 'cloudflare-workers-ai', key: token });
+  }
+  return fleet;
 }
 
 function base64(bytes) {
@@ -160,6 +169,12 @@ async function geminiChat(credential, model, messages) {
 }
 
 async function workerAiChat(env, credential, model, messages) {
+  if (env.AI?.run) {
+    const payload = await env.AI.run(model, { messages });
+    const text = payload?.response || payload?.result?.response || payload?.choices?.[0]?.message?.content;
+    if (typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('empty_response'), { status: 503 });
+    return text.trim();
+  }
   const accountId = env.CLOUDFLARE_ACCOUNT_ID;
   if (!accountId) throw Object.assign(new Error('provider_unavailable'), { status: 503 });
   const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${encodeURIComponent(model)}`, {
@@ -177,7 +192,9 @@ async function workerAiChat(env, credential, model, messages) {
 
 async function requestCompletion(env, fleet, messages) {
   for (const provider of PROVIDER_ORDER) {
-    for (const credential of fleet[provider]) {
+    const credentials = fleet[provider].length ? fleet[provider]
+      : provider === 'workers_ai' && env.AI?.run ? [{ name: 'workers-ai-binding', key: 'workers-ai-binding' }] : [];
+    for (const credential of credentials) {
       for (const model of MODELS[provider]) {
         if (await isCooling(env, provider, credential, model)) continue;
         try {
@@ -235,6 +252,12 @@ async function transcribeHuggingFace(credential, bytes, mimeType) {
 }
 
 async function transcribeWorkersAi(env, credential, bytes, mimeType) {
+  if (env.AI?.run) {
+    const payload = await env.AI.run('@cf/openai/whisper', { audio: [...bytes] });
+    const text = payload?.text || payload?.result?.text;
+    if (typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('empty_response'), { status: 503 });
+    return text.trim();
+  }
   const accountId = env.CLOUDFLARE_ACCOUNT_ID;
   if (!accountId) throw Object.assign(new Error('provider_unavailable'), { status: 503 });
   const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/openai/whisper`, {
@@ -251,7 +274,9 @@ async function transcribeWorkersAi(env, credential, bytes, mimeType) {
 async function requestTranscription(env, fleet, bytes, mimeType) {
   const audioProviders = ['gemini', 'groq', 'huggingface', 'workers_ai'];
   for (const provider of audioProviders) {
-    for (const credential of fleet[provider]) {
+    const credentials = fleet[provider].length ? fleet[provider]
+      : provider === 'workers_ai' && env.AI?.run ? [{ name: 'workers-ai-binding', key: 'workers-ai-binding' }] : [];
+    for (const credential of credentials) {
       const models = provider === 'gemini' ? MODELS.gemini : provider === 'groq' ? ['whisper-large-v3-turbo']
         : provider === 'workers_ai' ? ['@cf/openai/whisper'] : MODELS.huggingface;
       for (const model of models) {
@@ -285,8 +310,8 @@ function parseActionEnvelope(text) {
 }
 
 export async function merchantAgentReply(env, context, question) {
-  const fleet = parseAiKey(env.AI_KEY);
-  if (!PROVIDER_ORDER.some(provider => fleet[provider].length)) return { error: 'agent_unavailable' };
+  const fleet = credentialsFromEnv(env);
+  if (!PROVIDER_ORDER.some(provider => fleet[provider].length) && !env.AI?.run) return { error: 'agent_unavailable' };
   const products = context.products.map(product => ({
     id: product.product_id, name: product.name, sku: product.sku || '', stock: product.stock_on_hand,
     price: product.retail_price_minor, wholesalePrice: product.wholesale_price_minor,
@@ -298,7 +323,7 @@ export async function merchantAgentReply(env, context, question) {
 }
 
 export async function transcribeMerchantAudio(env, bytes, mimeType) {
-  const fleet = parseAiKey(env.AI_KEY);
-  if (!PROVIDER_ORDER.some(provider => fleet[provider].length)) return null;
+  const fleet = credentialsFromEnv(env);
+  if (!PROVIDER_ORDER.some(provider => fleet[provider].length) && !env.AI?.run) return null;
   return requestTranscription(env, fleet, bytes, mimeType);
 }

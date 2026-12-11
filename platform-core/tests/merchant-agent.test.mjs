@@ -12,16 +12,18 @@ function providerResponse(text) {
 
 test('parses provider credentials without persisting or emitting their values', () => {
   const fleet = parseAiKey(JSON.stringify({
-    google_api_key: 'gemini-test-secret',
+    GEMINI_API_KEY: 'gemini-test-secret',
     GROQ_API_KEY: ['groq-test-secret', { key: 'another-groq-secret', name: 'secondary' }],
-    openrouter: { api_key: 'openrouter-test-secret' },
-    hf: 'hf-test-secret',
+    OPEN_ROUTER_API_KEY: 'openrouter-test-secret',
+    HUGGING_FACE_API_KEY: 'hf-test-secret',
+    CF_API_TOKEN: 'cf-workers-ai-test-secret',
   }));
   assert.deepEqual(Object.keys(fleet), ['gemini', 'groq', 'openrouter', 'huggingface', 'workers_ai']);
   assert.equal(fleet.gemini.length, 1);
   assert.equal(fleet.groq.length, 2);
   assert.equal(fleet.openrouter.length, 1);
   assert.equal(fleet.huggingface.length, 1);
+  assert.equal(fleet.workers_ai.length, 1);
   assert.equal(parseAiKey('').gemini.length, 0);
 });
 
@@ -36,7 +38,7 @@ test('tries every Gemini model before moving to Groq and keeps credentials out o
   };
   try {
     const result = await merchantAgentReply({
-      AI_KEY: JSON.stringify({ gemini: 'gemini-secret-value', groq: 'groq-secret-value' }),
+      AI_KEYS: JSON.stringify({ gemini: 'gemini-secret-value', groq: 'groq-secret-value' }),
     }, {
       store: { display_name: 'مستودع تجريبي' },
       summary: { product_count: 1 }, stats: { revenue_minor: 1200 },
@@ -52,6 +54,39 @@ test('tries every Gemini model before moving to Groq and keeps credentials out o
     assert.match(requests[4].headers.Authorization, /^Bearer groq-secret-value$/u);
     assert.equal(JSON.stringify(result).includes('secret-value'), false);
     assert.match(requests[0].body.systemInstruction.parts[0].text, /Settings are outside your access/u);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('uses the native Cloudflare Workers AI binding when provider API keys are absent', async () => {
+  let bindingCalled = false;
+  const result = await merchantAgentReply({
+    AI_KEY: '',
+    AI: { run: async (model, input) => {
+      bindingCalled = true;
+      assert.equal(model, '@cf/meta/llama-3.1-8b-instruct');
+      assert.equal(input.messages.at(-1).content, 'عرض المنتجات');
+      return { response: '{"type":"text","message":"هذه قائمة المنتجات."}' };
+    } },
+  }, { store: { display_name: 'مستودع' }, summary: {}, stats: {}, products: [] }, 'عرض المنتجات');
+  assert.deepEqual(result, { message: 'هذه قائمة المنتجات.' });
+  assert.equal(bindingCalled, true);
+});
+
+test('uses CF_API_TOKEN for the Workers AI provider API fallback', async () => {
+  let captured;
+  globalThis.fetch = async (url, init) => {
+    captured = { url: String(url), authorization: init.headers.Authorization };
+    return new Response(JSON.stringify({ result: { response: '{"type":"text","message":"Workers AI متصل."}' } }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  try {
+    const result = await merchantAgentReply({ CF_API_TOKEN: 'cf-workers-token', CLOUDFLARE_ACCOUNT_ID: 'account-test' }, {
+      store: { display_name: 'مستودع' }, summary: {}, stats: {}, products: [],
+    }, 'مرحبا');
+    assert.deepEqual(result, { message: 'Workers AI متصل.' });
+    assert.equal(captured.url, 'https://api.cloudflare.com/client/v4/accounts/account-test/ai/run/%40cf%2Fmeta%2Fllama-3.1-8b-instruct');
+    assert.equal(captured.authorization, 'Bearer cf-workers-token');
   } finally { globalThis.fetch = originalFetch; }
 });
 

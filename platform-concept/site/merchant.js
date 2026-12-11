@@ -1,6 +1,7 @@
 const $ = selector => document.querySelector(selector);
 const pageSlug = decodeURIComponent(location.pathname.split('/').filter(Boolean)[1] || '').toLowerCase();
 let csrfToken = '';
+let accessTimer = 0;
 let storeInfo = null;
 let pendingAction = null;
 let mediaRecorder = null;
@@ -22,6 +23,8 @@ function toast(message, error = false) {
   toast.timer = setTimeout(() => node.classList.remove('shown'), 3200);
 }
 function showLogin(message = '') {
+  clearTimeout(accessTimer);
+  $('#paymentGate').hidden = true;
   $('#authScreen').hidden = false;
   $('#merchantApp').hidden = true;
   if (message) { $('#loginError').hidden = false; $('#loginError').textContent = message; }
@@ -43,6 +46,29 @@ function showApp(data) {
   $('#merchantApp').hidden = false;
   $('#footerYear').textContent = String(new Date().getFullYear());
 }
+function showPaymentGate(payload) {
+  clearTimeout(accessTimer);
+  storeInfo = payload.store;
+  $('#authScreen').hidden = true;
+  $('#merchantApp').hidden = true;
+  $('#paymentGate').hidden = false;
+  const pending = payload.store.status === 'payment_pending';
+  $('#paymentGateCopy').textContent = pending
+    ? 'تم تسجيل إشعار الدفع. ستبقى لوحة نشاطك وكل بياناتها مقفلة حتى نتحقق من وصول الدفع ونفعّل الاشتراك يدوياً.'
+    : 'انتهت فترة الوصول. تم قفل لوحة نشاطك وبياناتها بالكامل حتى نتأكد من الدفع ونفعّل الاشتراك يدوياً.';
+  $('#paymentPendingStatus').hidden = !pending;
+  $('#paymentSentButton').hidden = pending;
+  const end = payload.access.endsAt ? new Date(payload.access.endsAt) : null;
+  $('#accessEndedAt').textContent = end ? `انتهى الوصول في ${new Intl.DateTimeFormat('ar-DZ-u-nu-latn', { dateStyle: 'medium' }).format(end)}` : '';
+  const message = `مرحباً، أريد دفع/تجديد اشتراك سير لمدة 30 يوماً. النشاط: ${payload.store.displayName}، الرابط: ${payload.store.slug}.`;
+  $('#whatsappPaymentLink').href = `https://wa.me/213777845635?text=${encodeURIComponent(message)}`;
+}
+function scheduleAccessCheck(endsAt) {
+  clearTimeout(accessTimer);
+  const delay = Date.parse(endsAt || '') - Date.now() + 500;
+  if (!Number.isFinite(delay)) return;
+  accessTimer = setTimeout(() => { void restoreSession(); }, Math.max(0, Math.min(delay, 2_147_000_000)));
+}
 async function restoreSession() {
   if (!pageSlug || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(pageSlug)) return showLogin('رابط مساحة النشاط غير صالح.');
   try {
@@ -51,7 +77,10 @@ async function restoreSession() {
     if (!response.ok || payload.authenticated !== true) return showLogin();
     if (payload.store.slug !== pageSlug) return showLogin('هذه الجلسة تخص مساحة نشاط أخرى. سجّل الدخول من رابطها الخاص.');
     csrfToken = payload.csrfToken;
+    if (!payload.access?.allowed) return showPaymentGate(payload);
+    $('#paymentGate').hidden = true;
     showApp(payload.store);
+    scheduleAccessCheck(payload.access.endsAt);
     await loadOverview();
   } catch { showLogin('تعذّر الاتصال الآن. حاول مجدداً.'); }
 }
@@ -222,13 +251,28 @@ async function sendAudio(blob) {
   } catch { pending.remove(); addChatMessage('تعذّر الاتصال بخدمة الصوت.', 'assistant'); }
 }
 
+$('#paymentSentButton').addEventListener('click', async event => {
+  const button = event.currentTarget; button.disabled = true;
+  try {
+    const response = await request('/api/merchant/payment/whatsapp-request', { method: 'POST', body: {} });
+    if (response.ok) { $('#paymentPendingStatus').hidden = false; button.hidden = true; }
+    else if (response.status === 401) showLogin('انتهت الجلسة. سجّل الدخول مجدداً.');
+    else toast('تعذّر إرسال الإشعار. حاول مجدداً.', true);
+  } catch { toast('تعذّر الاتصال. حاول مجدداً.', true); }
+  finally { button.disabled = false; }
+});
+$('#refreshAccessButton').addEventListener('click', () => { void restoreSession(); });
+$('#paymentLogoutButton').addEventListener('click', async () => {
+  try { await request('/api/merchant/logout', { method: 'POST', body: {} }); } catch {}
+  csrfToken = ''; location.reload();
+});
 $('#merchantLoginForm').addEventListener('submit', async event => {
   event.preventDefault(); const button = event.submitter; button.disabled = true; $('#loginError').hidden = true;
   try {
     const response = await request('/api/merchant/login', { method: 'POST', body: { slug: pageSlug, password: $('#merchantPassword').value } });
     const result = await response.json();
     if (!response.ok) { $('#loginError').hidden = false; $('#loginError').textContent = result.error === 'too_many_attempts' ? 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.' : 'الرابط أو كلمة المرور غير صحيحة.'; }
-    else { csrfToken = result.csrfToken; showApp(result.store); await loadOverview(); }
+    else { csrfToken = result.csrfToken; await restoreSession(); }
   } catch { $('#loginError').hidden = false; $('#loginError').textContent = 'تعذّر الاتصال الآن.'; }
   finally { button.disabled = false; }
 });

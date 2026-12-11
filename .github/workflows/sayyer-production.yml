@@ -11,6 +11,15 @@ on:
       - 'platform-concept/scripts/check.mjs'
       - '.github/workflows/sayyer-production.yml'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Run a live AI provider check without deploying, or deploy the platform
+        type: choice
+        required: true
+        default: deploy
+        options:
+          - deploy
+          - ai-smoke
 
 permissions:
   contents: read
@@ -20,7 +29,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ai-smoke:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'ai-smoke' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AI_KEYS: ${{ secrets.AI_KEYS }}
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Call configured AI providers safely
+        working-directory: platform-core
+        run: node scripts/smoke-ai-providers.mjs
+
   deploy:
+    if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || inputs.mode != 'ai-smoke') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -82,14 +109,25 @@ jobs:
         shell: bash
         working-directory: platform-core
         env:
+          AI_KEYS: ${{ secrets.AI_KEYS }}
           AI_KEY: ${{ secrets.AI_KEY }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
         run: |
           set -euo pipefail
+          if [[ -n "$AI_KEYS" ]]; then
+            printf '%s' "$AI_KEYS" | npx --yes wrangler@4.173.1 secret put AI_KEYS --config wrangler.production.generated.toml >/dev/null
+            echo '::notice::Existing AI_KEYS installed as a Worker secret; value hidden.'
+          fi
           if [[ -n "$AI_KEY" ]]; then
             printf '%s' "$AI_KEY" | npx --yes wrangler@4.173.1 secret put AI_KEY --config wrangler.production.generated.toml >/dev/null
-            echo '::notice::Sayyer merchant agent provider credentials installed as a Worker secret; values hidden.'
-          else
-            echo '::notice::AI_KEY is not configured; merchant workspaces stay available and the agent reports unavailable.'
+            echo '::notice::Legacy AI_KEY installed as a Worker secret; value hidden.'
+          fi
+          if [[ -n "$CF_API_TOKEN" ]]; then
+            printf '%s' "$CF_API_TOKEN" | npx --yes wrangler@4.173.1 secret put CF_API_TOKEN --config wrangler.production.generated.toml >/dev/null
+            echo '::notice::Cloudflare Workers AI token installed as a Worker secret; value hidden.'
+          fi
+          if [[ -z "$AI_KEYS$AI_KEY$CF_API_TOKEN" ]]; then
+            echo '::notice::Using the native Workers AI binding; no provider credentials were supplied.'
           fi
           if [[ -n "$PLATFORM_SESSION_SECRET" ]]; then
             printf '%s' "$PLATFORM_SESSION_SECRET" | npx --yes wrangler@4.173.1 secret put SESSION_SECRET --config wrangler.production.generated.toml >/dev/null

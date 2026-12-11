@@ -458,3 +458,82 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and cannot 
   assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM tenant_state WHERE tenant_id = ?').get(product.tenant_id).n, 1);
   db.close();
 });
+
+test('expires trial access permanently until owner confirms WhatsApp payment and grants a 30-day subscription', async () => {
+  const { db, sqlite, tenantDb } = makeDatabase();
+  const env = makeEnv(db, {
+    TENANT_DATA_DB: tenantDb,
+    FIELD_ENCRYPTION_ACTIVE_VERSION: '1',
+    FIELD_ENCRYPTION_KEY_V1: testFieldKey,
+  });
+  const signup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
+    body: { slug: 'locked-wholesale', displayName: 'مستودع تجريبي', password: 'locked-trial-password-12345' },
+  }), env);
+  assert.equal(signup.status, 201);
+  const signupBody = await signup.json();
+  const merchantCookie = signup.headers.get('Set-Cookie').split(';')[0];
+  const storeId = sqlite.prepare("SELECT store_id FROM stores WHERE slug = 'locked-wholesale'").get().store_id;
+  const expiredAt = new Date(Date.now() - 1000).toISOString();
+  sqlite.prepare("UPDATE stores SET trial_started_at = ?, trial_ends_at = ?, status = 'trial' WHERE store_id = ?")
+    .run(new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString(), expiredAt, storeId);
+
+  const session = await worker.fetch(merchantRequest('/api/merchant/session', 'GET', { cookie: merchantCookie }), env);
+  assert.equal(session.status, 200);
+  const sessionBody = await session.json();
+  assert.equal(sessionBody.access.allowed, false);
+  assert.equal(sessionBody.store.status, 'expired');
+  assert.equal(sqlite.prepare('SELECT status FROM stores WHERE store_id = ?').get(storeId).status, 'expired');
+  const blocked = await worker.fetch(merchantRequest('/api/merchant/overview', 'GET', { cookie: merchantCookie }), env);
+  assert.equal(blocked.status, 402);
+  assert.deepEqual(await blocked.json(), {
+    error: 'subscription_required', status: 'expired', endsAt: sqlite.prepare('SELECT trial_ends_at FROM stores WHERE store_id = ?').get(storeId).trial_ends_at,
+    whatsapp: '213777845635',
+  });
+
+  const paymentRequest = await worker.fetch(merchantRequest('/api/merchant/payment/whatsapp-request', 'POST', {
+    cookie: merchantCookie, csrf: signupBody.csrfToken, body: {},
+  }), env);
+  assert.equal(paymentRequest.status, 200);
+  assert.equal((await paymentRequest.json()).paymentPending, true);
+  assert.equal(sqlite.prepare('SELECT status FROM stores WHERE store_id = ?').get(storeId).status, 'payment_pending');
+  const noCsrf = await worker.fetch(merchantRequest('/api/merchant/payment/whatsapp-request', 'POST', {
+    cookie: merchantCookie, body: {},
+  }), env);
+  assert.equal(noCsrf.status, 403);
+
+  const adminLogin = await login(db, env);
+  assert.equal(adminLogin.status, 200);
+  const adminBody = await adminLogin.json();
+  const adminCookie = adminLogin.headers.get('Set-Cookie').split(';')[0];
+  const idempotencyKey = crypto.randomUUID();
+  const activateRequest = () => new Request(`${origin}/api/admin/subscriptions/activate`, {
+    method: 'POST', headers: { Origin: origin, Cookie: adminCookie, 'X-CSRF-Token': adminBody.csrfToken,
+      'Content-Type': 'application/json' },
+    body: JSON.stringify({ storeId, idempotencyKey, paymentReference: 'synthetic receipt 123' }),
+  });
+  const activated = await worker.fetch(activateRequest(), env);
+  assert.equal(activated.status, 200);
+  const activation = await activated.json();
+  assert.equal(activation.durationDays, 30);
+  assert.equal(Date.parse(activation.endsAt) - Date.parse(activation.startsAt), 30 * 24 * 60 * 60 * 1000);
+  assert.equal(sqlite.prepare('SELECT status FROM stores WHERE store_id = ?').get(storeId).status, 'active');
+  const verification = sqlite.prepare('SELECT reference_ciphertext, encryption_key_version FROM payment_verifications WHERE store_id = ?').get(storeId);
+  assert.ok(verification.reference_ciphertext);
+  assert.equal(verification.encryption_key_version, 1);
+  assert.doesNotMatch(verification.reference_ciphertext, /synthetic receipt 123/u);
+  const subscription = sqlite.prepare('SELECT status, starts_at, ends_at FROM subscriptions WHERE store_id = ?').get(storeId);
+  assert.equal(subscription.status, 'active');
+  assert.equal(Date.parse(subscription.ends_at) - Date.parse(subscription.starts_at), 30 * 24 * 60 * 60 * 1000);
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM payment_verifications WHERE store_id = ?').get(storeId).n, 1);
+  const repeated = await worker.fetch(activateRequest(), env);
+  assert.equal(repeated.status, 200);
+  const repeatedBody = await repeated.json();
+  assert.equal(repeatedBody.idempotent, true);
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM payment_verifications WHERE store_id = ?').get(storeId).n, 1);
+
+  const restored = await worker.fetch(merchantRequest('/api/merchant/session', 'GET', { cookie: merchantCookie }), env);
+  assert.equal((await restored.json()).access.allowed, true);
+  const overview = await worker.fetch(merchantRequest('/api/merchant/overview', 'GET', { cookie: merchantCookie }), env);
+  assert.equal(overview.status, 200);
+  db.close();
+});
