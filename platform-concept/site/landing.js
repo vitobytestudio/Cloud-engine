@@ -64,7 +64,7 @@ function initCommerceWorld() {
   mount.replaceChildren(renderer.domElement);
 
   const world = new THREE.Group();
-  world.position.set(-0.72, 1.02, 0);
+  world.position.set(-0.08, 0.08, 0);
   scene.add(world);
   scene.add(new THREE.HemisphereLight(0xffefe1, 0x15110f, 2.0));
   const keyLight = new THREE.PointLight(0xff641a, 42, 14, 2);
@@ -138,7 +138,7 @@ function initCommerceWorld() {
     const width = Math.max(mount.clientWidth, 1);
     const height = Math.max(mount.clientHeight, 1);
     camera.aspect = width / height;
-    camera.position.z = width < 540 ? 8.7 : 7.5;
+    camera.position.z = 10.8;
     camera.updateProjectionMatrix();
     renderer.setSize(width, height, false);
     renderer.render(scene, camera);
