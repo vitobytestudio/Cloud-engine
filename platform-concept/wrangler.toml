@@ -1,4 +1,5 @@
 name = "platform-admin-review-0c157bc6"
+main = "../platform-core/worker.js"
 compatibility_date = "2026-11-29"
 workers_dev = true
 

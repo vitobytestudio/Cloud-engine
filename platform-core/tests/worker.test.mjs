@@ -125,6 +125,26 @@ async function login(db, env) {
   return worker.fetch(loginRequest({ totp: await totpAt(now) }), env);
 }
 
+test('serves the public landing at root and never exposes the internal manager asset by filename', async () => {
+  const requestedAssets = [];
+  const assets = {
+    async fetch(request) {
+      const pathname = new URL(request.url).pathname;
+      requestedAssets.push(pathname);
+      return new Response(`asset:${pathname}`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    },
+  };
+  const { db } = makeDatabase();
+  const env = makeEnv(db, { ASSETS: assets });
+  const landing = await worker.fetch(new Request(`${origin}/`), env);
+  assert.equal(landing.status, 200);
+  assert.equal(await landing.text(), 'asset:/');
+  const directManagerFile = await worker.fetch(new Request(`${origin}/admin.html`), env);
+  assert.equal(directManagerFile.status, 404, 'the internal manager HTML asset cannot be opened by its filename');
+  assert.deepEqual(requestedAssets, ['/']);
+  db.close();
+});
+
 test('requires the admin secret and a valid TOTP, then issues a secure signed session', async () => {
   const { db } = makeDatabase();
   const env = makeEnv(db);

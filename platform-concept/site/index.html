@@ -1,100 +1,67 @@
 <!doctype html>
-<html lang="ar" dir="rtl" data-language="ar">
+<html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#f4f2ed">
-  <meta name="description" content="سير — إدارة متاجر متعددة من مساحة تشغيل واحدة.">
-  <title>سير — إدارة المنصة</title>
-  <link rel="preload" href="/assets/fonts/ibm-plex-arabic-400.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/assets/fonts/reem-kufi-arabic-600-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles.css?v=platform-live-1">
-  <script src="/app.js?v=platform-live-1" defer></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8f5">
+  <meta name="description" content="سير — منصة جزائرية لتشغيل تجارتك الإلكترونية، إدارة الطلبات والمنتجات، ومتابعة نمو متجرك.">
+  <meta name="robots" content="index,follow">
+  <title>سير — منصتك لتجارة إلكترونية أسهل</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/landing.css">
+  <script src="/landing.js" defer></script>
 </head>
 <body>
-  <main id="authScreen" class="auth-screen">
-    <section class="auth-card" aria-labelledby="authTitle">
-      <a class="brand auth-brand" href="#" aria-label="سير">
-<span class="brand-symbol"><i></i><b>س</b></span>
-<span><strong data-t="brandName">سير</strong><small data-t="brandSub">تشغيل تجارتك بذكاء</small></span>
-      </a>
-      <div class="auth-heading">
-        <span class="eyebrow" data-t="privateSpace">مساحة خاصة</span>
-        <h1 id="authTitle" data-t="signInTitle">دخول مدير المنصة</h1>
-        <p data-t="signInCopy">استخدم بيانات الدخول المحمية لإدارة متاجرك.</p>
+  <a class="skip-link" href="#main" data-i18n="skip">تجاوز إلى المحتوى</a>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="Sayyer home"><span class="brand-mark">س</span><span><strong>سير</strong><small data-i18n="brandLine">تجارتك، على طريقتك</small></span></a>
+    <nav class="desktop-nav" aria-label="التنقل الرئيسي">
+      <a href="#platform" data-i18n="navPlatform">المنصة</a><a href="#features" data-i18n="navFeatures">المزايا</a><a href="#plans" data-i18n="navPlans">الباقات</a><a href="#faq" data-i18n="navFaq">الأسئلة</a>
+    </nav>
+    <div class="header-actions"><button class="language-button" id="languageToggle" type="button" aria-label="Change language">EN</button><a class="button button-small button-dark" href="#plans" data-i18n="navCta">ابدأ مجاناً</a></div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="platform">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="live-dot"></span><span data-i18n="eyebrow">منصة التجارة الإلكترونية لأصحاب الأعمال الطموحين</span></p>
+        <h1 data-i18n="heroTitle">خلّي تجارتك تمشي.<br><em>وسير يسهّل عليك.</em></h1>
+        <p class="hero-description" data-i18n="heroCopy">منصة واحدة لترتيب متجرك، متابعة طلباتك، وفهم نموّك — من أول خطوة إلى التوسّع.</p>
+        <div class="hero-actions"><a class="button button-primary" href="#plans"><span data-i18n="heroCta">اكتشف التجربة المجانية</span><span aria-hidden="true">←</span></a><a class="text-link" href="#features" data-i18n="heroSecondary">تعرّف على سير</a></div>
+        <div class="hero-proof"><div class="proof-avatars" aria-hidden="true"><span>س</span><span>ن</span><span>م</span></div><p data-i18n="proof">مصمّمة لتناسب طريقة عملك، وتكبر مع تجارتك.</p></div>
       </div>
-      <form id="loginForm" autocomplete="on">
-        <label class="field-label" for="loginSecret" data-t="secretLabel">سر الدخول</label>
-        <input class="field-control" id="loginSecret" name="password" type="password" autocomplete="current-password" required minlength="32" data-t-placeholder="secretPlaceholder" placeholder="أدخل سر الدخول">
-        <label class="field-label" for="totpCode" data-t="mfaLabel">رمز تحقق إضافي (اختياري)</label>
-        <input class="field-control code-control" id="totpCode" name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" aria-describedby="mfaHint">
-        <small class="field-hint" id="mfaHint" data-t="mfaHint">يُطلب فقط عند تفعيل تطبيق المصادقة.</small>
-        <p class="form-error" id="loginError" role="alert" hidden></p>
-        <button class="button button-primary auth-submit" type="submit"><span data-t="signIn">دخول آمن</span><span aria-hidden="true">←</span></button>
-      </form>
-      <div class="auth-foot"><span class="lock-mark" aria-hidden="true">⌑</span><span data-t="secureNotice">جلسة مشفرة ومحمية بعوامل تحقق متعددة</span></div>
-      <div class="auth-languages" role="group" aria-label="Language">
-        <button type="button" data-language-choice="ar">العربية</button><button type="button" data-language-choice="en">English</button><button type="button" data-language-choice="fr">Français</button>
+      <div class="hero-visual" aria-label="معاينة توضيحية للوحة سير">
+        <div class="visual-glow"></div><div class="dashboard-window">
+          <div class="window-top"><div class="window-brand"><span class="mini-mark">س</span><b data-i18n="visualBrand">مساحة تجارتك</b></div><span class="window-status"><i></i><span data-i18n="visualLive">محدّث الآن</span></span></div>
+          <div class="window-body"><aside class="mock-sidebar"><div class="mock-nav active"><i>⌂</i><span data-i18n="mockOverview">نظرة عامة</span></div><div class="mock-nav"><i>▦</i><span data-i18n="mockOrders">الطلبات</span></div><div class="mock-nav"><i>◇</i><span data-i18n="mockProducts">المنتجات</span></div><div class="mock-nav"><i>◷</i><span data-i18n="mockReports">التقارير</span></div><div class="mock-sidebar-bottom"></div></aside>
+            <div class="mock-main"><div class="mock-heading"><div><small data-i18n="mockWelcome">مرحباً بعودتك</small><h2 data-i18n="mockShop">متجري</h2></div><span class="date-pill" data-i18n="mockPeriod">آخر 7 أيام</span></div>
+              <div class="mock-stats"><article><span data-i18n="mockSales">المبيعات</span><strong>124,800 <small>دج</small></strong><em>↗ 18٪</em></article><article><span data-i18n="mockOrdersStat">الطلبات</span><strong>86</strong><em>↗ 12٪</em></article><article><span data-i18n="mockAverage">متوسط السلة</span><strong>1,450 <small>دج</small></strong><em>↗ 6٪</em></article></div>
+              <div class="mock-chart-card"><div class="chart-title"><b data-i18n="mockChartTitle">أداء متجرك</b><span data-i18n="mockChartSub">نظرة مبسّطة تساعدك على القرار</span></div><div class="chart"><div class="chart-y"><i>150 ألف</i><i>100 ألف</i><i>50 ألف</i></div><svg viewBox="0 0 560 155" role="img" aria-label="Sales trend illustration" preserveAspectRatio="none"><defs><linearGradient id="area" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#54b690" stop-opacity=".28"/><stop offset="1" stop-color="#54b690" stop-opacity="0"/></linearGradient></defs><path d="M0 121 C42 111 45 97 89 105 S143 114 180 77 S241 94 272 67 S322 74 359 54 S414 71 451 42 S500 57 560 17 L560 155 L0 155Z" fill="url(#area)"/><path d="M0 121 C42 111 45 97 89 105 S143 114 180 77 S241 94 272 67 S322 74 359 54 S414 71 451 42 S500 57 560 17" fill="none" stroke="#258768" stroke-width="3" stroke-linecap="round"/></svg></div><div class="chart-x"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i></div></div>
+            </div>
+          </div>
+        </div><div class="floating-note"><span class="note-icon">↗</span><span><b data-i18n="floatTitle">خطوة بخطوة</b><small data-i18n="floatCopy">صورة أوضح لنمو تجارتك</small></span></div>
       </div>
+      <a class="scroll-cue" href="#features"><span data-i18n="scroll">اكتشف المنصة</span><i>↓</i></a>
     </section>
-    <div class="auth-aside" aria-hidden="true"><div class="aside-grid"></div><span class="aside-orbit orbit-a"></span><span class="aside-orbit orbit-b"></span><div class="aside-copy"><span data-t="asideEyebrow">منصة تشغيل موحدة</span><p data-t="asideTitle" data-t-html="true">كل متجر في مكانه.<br>كل قرار في وقته.</p><small data-t="asideCopy">إدارة هادئة، بيانات دقيقة، ونمو قابل للقياس.</small></div><span class="aside-version">SAYYER · PLATFORM OPERATIONS</span></div>
+
+    <section class="trust-strip" aria-label="قيم المنصة"><div><span>01</span><b data-i18n="trustOne">بسيطة من البداية</b></div><div><span>02</span><b data-i18n="trustTwo">مصمّمة للأعمال المحلية</b></div><div><span>03</span><b data-i18n="trustThree">تكبر معك بثقة</b></div></section>
+
+    <section class="section features-section" id="features"><div class="section-heading"><p class="eyebrow" data-i18n="featureEyebrow">كل ما تحتاجه في مكان واحد</p><h2 data-i18n="featureTitle">إدارة أهدأ.<br><em>تجارة أقوى.</em></h2><p data-i18n="featureIntro">أدوات واضحة تساعدك على التركيز على ما يهم: عملاؤك، منتجاتك، ونموّك.</p></div>
+      <div class="feature-grid"><article class="feature-card feature-large"><span class="feature-icon icon-green">▦</span><p class="card-kicker" data-i18n="f1Kicker">عمليات مرتبة</p><h3 data-i18n="f1Title">متجرك في لوحة واحدة</h3><p data-i18n="f1Copy">تابع الطلبات والمنتجات وحالة العمل من مساحة سهلة وواضحة، دون تنقّل بين أدوات متفرقة.</p><div class="mini-orders"><span><i class="order-dot"></i><b data-i18n="orderNew">طلب جديد</b><small>#1048 · منذ دقائق</small></span><strong data-i18n="orderStatus">قيد التجهيز</strong></div></article>
+      <article class="feature-card"><span class="feature-icon icon-lilac">⌁</span><p class="card-kicker" data-i18n="f2Kicker">رؤية أوضح</p><h3 data-i18n="f2Title">قرارات مبنية على الأرقام</h3><p data-i18n="f2Copy">مؤشرات سهلة القراءة تمنحك صورة أوضح عن المبيعات والطلبات وأداء متجرك.</p><div class="tiny-bars" aria-hidden="true"><i class="bar-35"></i><i class="bar-55"></i><i class="bar-43"></i><i class="bar-77"></i><i class="bar-63"></i><i class="bar-92"></i><i class="bar-72"></i><i class="bar-100"></i></div></article>
+      <article class="feature-card"><span class="feature-icon icon-sand">✳</span><p class="card-kicker" data-i18n="f3Kicker">بداية مرنة</p><h3 data-i18n="f3Title">ابدأ صغيراً، وتوسّع وقتما تريد</h3><p data-i18n="f3Copy">ابدأ بتجربة مجانية لمدة 7 أيام، وتعرّف على سير قبل اختيار الخطة المناسبة لك.</p><a class="inline-link" href="#plans"><span data-i18n="f3Link">شاهد تفاصيل التجربة</span><span>←</span></a></article>
+      <article class="feature-card feature-dark"><span class="feature-icon icon-dark">◇</span><p class="card-kicker" data-i18n="f4Kicker">خصوصية وأمان</p><h3 data-i18n="f4Title">بياناتك تستحق الحماية</h3><p data-i18n="f4Copy">نستخدم اتصالات آمنة ونشفّر البيانات الحساسة. صلاحيات كل متجر معزولة عن غيره.</p><div class="security-stamp"><span>✓</span><b data-i18n="securityLabel">حماية مدمجة في الأساس</b></div></article></div>
+    </section>
+
+    <section class="steps-section" id="how"><div class="steps-inner"><div class="section-heading"><p class="eyebrow" data-i18n="stepsEyebrow">واضحة من أول خطوة</p><h2 data-i18n="stepsTitle">من فكرة إلى متجر<br><em>على سير.</em></h2><p data-i18n="stepsCopy">مسار بسيط يعرّفك على المنصة قبل الالتزام بأي باقة مدفوعة.</p></div><div class="steps-list"><article><span>01</span><div><h3 data-i18n="step1Title">أنشئ مساحة متجرك</h3><p data-i18n="step1Copy">اختر اسم متجرك ومعرّفه، وابدأ ببياناتك الأساسية.</p></div></article><article><span>02</span><div><h3 data-i18n="step2Title">جرّب سير لمدة 7 أيام</h3><p data-i18n="step2Copy">استكشف تجربة المنصة المجانية، وتعرّف على طريقة إدارة متجرك.</p></div></article><article><span>03</span><div><h3 data-i18n="step3Title">اختر خطتك بوضوح</h3><p data-i18n="step3Copy">راجع السعر والتفاصيل قبل الاشتراك؛ لن يتم تفعيل اشتراك مدفوع دون موافقتك.</p></div></article></div></div></section>
+
+    <section class="section plans-section" id="plans"><div class="section-heading centered"><p class="eyebrow" data-i18n="planEyebrow">بداية بلا مخاطرة</p><h2 data-i18n="planTitle">جرّب سير أولاً.<br><em>واختر على راحتك.</em></h2><p data-i18n="planIntro">نوضح ما يشمله كل اختيار وسعره قبل أي تفعيل مدفوع.</p></div><div class="plan-grid"><article class="plan-card plan-trial"><span class="plan-label" data-i18n="trialLabel">التجربة المجانية</span><h3 data-i18n="trialName">ابدأ مع سير</h3><p class="plan-description" data-i18n="trialCopy">تعرّف على أدوات المنصة وقرّر إذا كانت مناسبة لطريقة عملك.</p><div class="plan-price"><strong>0</strong><span data-i18n="currency">دج</span></div><p class="price-caption" data-i18n="trialDuration">لمدة 7 أيام</p><ul><li data-i18n="trialBenefit1">مساحة متجر واحدة</li><li data-i18n="trialBenefit2">الوصول إلى لوحة المتجر</li><li data-i18n="trialBenefit3">لا يُفعّل اشتراك مدفوع تلقائياً</li></ul><a class="button button-primary plan-button" href="#start"><span data-i18n="trialCta">ابدأ تجربتك المجانية</span><span>←</span></a></article><article class="plan-card plan-custom"><span class="plan-label" data-i18n="customLabel">بعد انتهاء التجربة</span><h3 data-i18n="customName">الخطة المناسبة لنشاطك</h3><p class="plan-description" data-i18n="customCopy">نعرض الأسعار والتفاصيل بوضوح قبل الاشتراك، لتختار ما يناسب احتياجك.</p><div class="price-pending" data-i18n="pricePending">السعر يُعرض قبل التفعيل</div><ul><li data-i18n="customBenefit1">تفاصيل الباقة قبل الدفع</li><li data-i18n="customBenefit2">قرار الاشتراك لك</li><li data-i18n="customBenefit3">لا رسوم مخفية</li></ul><a class="button button-outline plan-button" href="#start" data-i18n="customCta">اسأل عن الباقات</a></article></div><p class="pricing-note" data-i18n="pricingNote">الأسعار المدفوعة النهائية ستُنشر هنا فور اعتمادها؛ لا نخمن سعراً ولا نفعّل رسوماً دون موافقتك.</p></section>
+
+    <section class="faq-section" id="faq"><div class="faq-heading"><p class="eyebrow" data-i18n="faqEyebrow">أسئلة شائعة</p><h2 data-i18n="faqTitle">قبل أن تبدأ.</h2></div><div class="faq-list"><details open><summary data-i18n="faq1q">هل أحتاج إلى بطاقة دفع للتجربة؟</summary><p data-i18n="faq1a">التجربة مجانية لمدة 7 أيام، ولا يتم تفعيل خطة مدفوعة تلقائياً. سنعرض تفاصيل أي اشتراك وسعره قبل موافقتك.</p></details><details><summary data-i18n="faq2q">هل يمكنني إدارة أكثر من متجر؟</summary><p data-i18n="faq2a">صُممت سير لمتابعة المتاجر من تجربة تشغيل موحدة. تختلف المزايا والحدود حسب الباقة التي ستُعتمد وتُعرض لك بوضوح.</p></details><details><summary data-i18n="faq3q">هل المنصة متاحة بالعربية؟</summary><p data-i18n="faq3a">نعم. صُممت التجربة لتدعم العربية واتجاه الكتابة من اليمين إلى اليسار، مع واجهات بالإنجليزية والفرنسية.</p></details></div></section>
+
+    <section class="final-cta" id="start"><div class="cta-orb"></div><p class="eyebrow" data-i18n="finalEyebrow">خطوتك التالية تبدأ هنا</p><h2 data-i18n="finalTitle">خلّ سير يرتّب لك الطريق.</h2><p data-i18n="finalCopy">التجربة مجانية 7 أيام. تفاصيل الباقات والأسعار تُعرض قبل الاشتراك.</p><a class="button button-light" href="#plans"><span data-i18n="finalCta">راجع تفاصيل التجربة</span><span>←</span></a><small data-i18n="finalNote">التسجيل الذاتي وتفعيل الداشبورد سيُتاحان عند اكتمال مسار إعداد حساب التاجر.</small></section>
   </main>
 
-  <div id="appShell" class="app-shell" hidden>
-    <aside class="sidebar" id="sidebar">
-      <a class="brand sidebar-brand" href="#overview" aria-label="سير"><span class="brand-symbol"><i></i><b>س</b></span><span><strong data-t="brandName">سير</strong><small data-t="brandSub">تشغيل تجارتك بذكاء</small></span></a>
-      <div class="workspace-card"><span class="workspace-icon">س</span><span><small data-t="workspaceLabel">مساحة العمل</small><strong data-t="workspaceName">الإدارة المركزية</strong></span><span class="workspace-chevron">⌄</span></div>
-      <span class="nav-caption" data-t="mainMenu">مساحة التشغيل</span>
-      <nav class="side-nav" aria-label="Navigation">
-        <a class="side-link selected" href="#overview"><span class="nav-glyph glyph-grid">▦</span><span data-t="overview">نظرة عامة</span></a>
-        <a class="side-link" href="#stores"><span class="nav-glyph">◇</span><span data-t="stores">المتاجر</span><span class="nav-counter" id="navStoreCount">0</span></a>
-      </nav>
-      <div class="sidebar-spacer"></div>
-      <div class="sidebar-status"><span class="online-dot"></span><span><strong data-t="privateConsole">وحدة تحكم خاصة</strong><small data-t="liveConnection">الاتصال آمن</small></span></div>
-      <button class="account-card" id="logoutButton" type="button"><span class="account-avatar">س</span><span><strong data-t="platformOwner">مدير المنصة</strong><small data-t="ownerRole">المالك</small></span><span class="logout-mark" aria-hidden="true">↗</span></button>
-    </aside>
-
-    <div class="main-column">
-      <header class="topbar">
-        <button class="menu-toggle" id="menuToggle" type="button" aria-label="القائمة" aria-expanded="false"><span></span><span></span></button>
-        <div class="breadcrumb"><span data-t="workspaceName">الإدارة المركزية</span><i>/</i><strong data-t="overview">نظرة عامة</strong></div>
-        <div class="topbar-tools"><span class="today-label" id="todayLabel"></span><span class="topbar-divider"></span><button class="language-toggle" id="languageToggle" type="button" aria-label="Change language">AR <span>⌄</span></button><button class="icon-action" id="refreshButton" type="button" aria-label="Refresh" title="Refresh">↻</button></div>
-      </header>
-
-      <main class="page-content" id="overview">
-        <section class="welcome-row"><div><span class="eyebrow"><span class="eyebrow-dot"></span><span data-t="operationsOverview">نظرة تشغيلية</span></span><h1 data-t="welcomeTitle">مساحة تشغيل المنصة</h1><p data-t="welcomeCopy">متابعة المتاجر والتجارب من لوحة واحدة واضحة.</p></div><button class="button button-primary" id="addStoreButton" type="button"><span class="plus">＋</span><span data-t="addStore">إضافة متجر</span></button></section>
-
-        <section class="metrics-grid" aria-label="Platform metrics">
-          <article class="metric-card"><div class="metric-top"><span data-t="totalStores">إجمالي المتاجر</span><span class="metric-icon icon-warm">◇</span></div><strong class="metric-value" id="metricTotal">—</strong><small data-t="allRegistered">كل المتاجر المسجلة</small></article>
-          <article class="metric-card"><div class="metric-top"><span data-t="trials">فترة تجريبية</span><span class="metric-icon icon-lilac">◷</span></div><strong class="metric-value" id="metricTrials">—</strong><small data-t="sevenDayTrial">تجربة مدتها 7 أيام</small></article>
-          <article class="metric-card"><div class="metric-top"><span data-t="activeStores">متاجر نشطة</span><span class="metric-icon icon-green">↗</span></div><strong class="metric-value" id="metricActive">—</strong><small data-t="paidAndRunning">اشتراك ساري</small></article>
-          <article class="metric-card metric-muted"><div class="metric-top"><span data-t="attentionNeeded">تحتاج متابعة</span><span class="metric-icon icon-sand">!</span></div><strong class="metric-value" id="metricAttention">—</strong><small data-t="expiredStores">منتهية أو معلقة</small></article>
-        </section>
-
-        <section class="store-panel" id="stores">
-          <div class="panel-heading"><div><span class="eyebrow" data-t="portfolio">محفظة المتاجر</span><h2 data-t="storeDirectory">دليل المتاجر</h2><p data-t="directoryCopy">بيانات مباشرة من سجل المنصة.</p></div><button class="button button-quiet" id="refreshListButton" type="button"><span aria-hidden="true">↻</span><span data-t="refresh">تحديث</span></button></div>
-          <div class="store-toolbar"><div class="filter-tabs" role="tablist"><button type="button" class="filter-tab active" data-filter="all" data-t="filterAll">الكل</button><button type="button" class="filter-tab" data-filter="trial" data-t="filterTrial">تجربة</button><button type="button" class="filter-tab" data-filter="active" data-t="filterActive">نشطة</button><button type="button" class="filter-tab" data-filter="expired" data-t="filterExpired">منتهية</button></div><label class="search-box"><span aria-hidden="true">⌕</span><input id="storeSearch" type="search" data-t-placeholder="searchPlaceholder" placeholder="ابحث بالاسم أو الرابط"></label></div>
-          <div class="table-scroll"><table class="store-table"><thead><tr><th data-t="storeColumn">المتجر</th><th data-t="statusColumn">الحالة</th><th data-t="slugColumn">الرابط التعريفي</th><th data-t="trialEndColumn">نهاية التجربة</th><th data-t="shardColumn">مجموعة البيانات</th></tr></thead><tbody id="storeRows"></tbody></table><div class="empty-state" id="emptyState" hidden><span class="empty-emblem">◇</span><strong data-t="emptyTitle">لا توجد متاجر بعد</strong><p data-t="emptyCopy">ابدأ بإضافة أول متجر إلى المنصة.</p><button class="button button-secondary" id="emptyAddButton" type="button" data-t="addFirstStore">إضافة أول متجر</button></div><div class="loading-state" id="loadingState" hidden><span class="spinner"></span><span data-t="loading">جارٍ تحميل سجل المتاجر…</span></div></div>
-          <div class="panel-footer"><span id="resultCount"></span><span class="data-source"><i></i><span data-t="liveData">مزامن مع قاعدة البيانات</span></span></div>
-        </section>
-        <footer class="page-footer"><span>© <span id="yearLabel"></span> <strong data-t="brandName">سير</strong> <span data-t="footerTagline">تشغيل تجارتك بذكاء.</span></span><span data-t="footerPrivacy">بيانات المتاجر خاصة ومحمية</span></footer>
-      </main>
-    </div>
-    <div class="mobile-scrim" id="mobileScrim" hidden></div>
-  </div>
-
-  <dialog class="store-dialog" id="createDialog" aria-labelledby="createTitle">
-    <form id="createStoreForm">
-      <div class="dialog-heading"><div><span class="eyebrow" data-t="newWorkspace">مساحة جديدة</span><h2 id="createTitle" data-t="createStoreTitle">إضافة متجر</h2></div><button class="dialog-x" type="button" id="closeCreate" aria-label="Close">×</button></div>
-      <p class="dialog-copy" data-t="createStoreCopy">سيبدأ المتجر بفترة تجريبية مدتها 7 أيام.</p>
-      <label class="field-label" for="storeName" data-t="storeNameLabel">اسم المتجر</label><input class="field-control" id="storeName" name="displayName" maxlength="100" required>
-      <label class="field-label" for="storeSlug" data-t="storeSlugLabel">المعرّف المختصر</label><div class="slug-input"><span>slug /</span><input id="storeSlug" name="slug" maxlength="63" pattern="[a-z0-9](?:[a-z0-9\x2d]{0,61}[a-z0-9])?" required autocomplete="off" dir="ltr"></div><small class="field-hint" data-t="slugHint">أحرف لاتينية صغيرة وأرقام وشرطة فقط.</small>
-      <div class="form-grid"><div><label class="field-label" for="ownerName" data-t="ownerNameLabel">اسم المالك (اختياري)</label><input class="field-control" id="ownerName" name="ownerName" maxlength="120"></div><div><label class="field-label" for="ownerContact" data-t="ownerContactLabel">وسيلة التواصل (اختياري)</label><input class="field-control" id="ownerContact" name="ownerContact" maxlength="254" autocomplete="off"></div></div>
-      <p class="privacy-note"><span>◈</span><span data-t="encryptedNote">بيانات المالك الحساسة تُشفّر قبل حفظها.</span></p>
-      <p class="form-error" id="createError" role="alert" hidden></p>
-      <div class="dialog-actions"><button class="button button-secondary" type="button" id="cancelCreate" data-t="cancel">إلغاء</button><button class="button button-primary" type="submit"><span data-t="createTrial">إنشاء الفترة التجريبية</span><span aria-hidden="true">←</span></button></div>
-    </form>
-  </dialog>
-  <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <footer class="site-footer"><a class="brand footer-brand" href="/"><span class="brand-mark">س</span><span><strong>سير</strong><small data-i18n="brandLine">تجارتك، على طريقتك</small></span></a><p data-i18n="footerCopy">مساحة أوضح لتجارة تنمو بثقة.</p><div class="footer-links"><a href="#platform" data-i18n="navPlatform">المنصة</a><a href="#features" data-i18n="navFeatures">المزايا</a><a href="#plans" data-i18n="navPlans">الباقات</a></div><small>© <span id="year"></span> Sayyer</small></footer>
 </body>
 </html>

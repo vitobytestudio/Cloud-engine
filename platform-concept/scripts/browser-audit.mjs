@@ -17,82 +17,57 @@ try {
     const page = await context.newPage();
     const errors = [];
     const badResponses = [];
-    const stores = [{ store_id: 'review-store-001', slug: 'sample-market', display_name: 'Sample Market', status: 'trial', trial_started_at: '2026-11-29T00:00:00.000Z', trial_ends_at: '2026-12-06T00:00:00.000Z', created_at: '2026-11-29T00:00:00.000Z', shard_key: 'review-shard' }];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     page.on('response', response => {
       const url = new URL(response.url());
-      if (url.origin === new URL(previewUrl).origin && response.status() >= 400 && !url.pathname.startsWith('/api/')) badResponses.push(`${url.pathname}: ${response.status()}`);
+      if (url.origin === new URL(previewUrl).origin && response.status() >= 400) badResponses.push(`${url.pathname}: ${response.status()}`);
     });
-    await page.route('**/api/admin/session', route => route.fulfill({ status: 200, json: { authenticated: false } }));
-    await page.route('**/api/admin/login', async route => {
-      await route.fulfill({ status: 200, json: { authenticated: true, role: 'owner', csrfToken: 'synthetic-csrf-token' } });
-    });
-    await page.route('**/api/admin/stores', async route => {
-      if (route.request().method() === 'POST') {
-        const input = route.request().postDataJSON();
-        stores.push({ store_id: `review-store-${stores.length + 1}`, slug: input.slug, display_name: input.displayName, status: 'trial', trial_started_at: '2026-11-29T00:00:00.000Z', trial_ends_at: '2026-12-06T00:00:00.000Z', created_at: '2026-11-29T00:00:00.000Z', shard_key: 'review-shard' });
-        await route.fulfill({ status: 201, json: { store: stores.at(-1) } });
-        return;
-      }
-      await route.fulfill({ status: 200, json: { stores } });
-    });
-    await page.route('**/api/admin/logout', route => route.fulfill({ status: 200, json: { authenticated: false } }));
 
     const response = await page.goto(previewUrl, { waitUntil: 'networkidle', timeout: 45000 });
-    assert.equal(response?.status(), 200, `${viewport.name}: app shell returns HTTP 200`);
+    assert.equal(response?.status(), 200, `${viewport.name}: public landing page returns HTTP 200`);
     await page.evaluate(() => document.fonts.ready);
-    assert.equal(await page.locator('#authScreen').isVisible(), true, `${viewport.name}: private sign-in is the initial view`);
-    await page.locator('#loginSecret').fill('synthetic-review-secret-that-is-never-used');
-    await page.locator('#totpCode').fill('123456');
-    await page.locator('#loginForm button[type="submit"]').click();
-    await page.locator('#appShell:not([hidden])').waitFor();
-    await page.locator('#storeRows tr').first().waitFor();
-
+    assert.equal(await page.locator('#plans').isVisible(), true, `${viewport.name}: pricing and trial information is public`);
+    assert.equal(await page.locator('#faq').isVisible(), true, `${viewport.name}: product details are public`);
     const layout = await page.evaluate(() => ({
       viewport: innerWidth,
       document: document.documentElement.scrollWidth,
-      headingFont: getComputedStyle(document.querySelector('h1')).fontFamily,
-      bodyFont: getComputedStyle(document.body).fontFamily,
-      kufiArabic: document.fonts.check('600 24px "Reem Kufi"', 'سير'),
-      plexArabic: document.fonts.check('400 14px "IBM Plex Arabic"', 'منصة المتاجر'),
       direction: document.documentElement.dir,
-      rowLayout: getComputedStyle(document.querySelector('#storeRows tr')).display,
-      showsLatinDigits: !/[٠-٩۰-۹]/u.test(document.body.innerText)
+      arabicFonts: document.fonts.check('600 24px ReemKufi', 'سير') && document.fonts.check('400 14px IBMPlexArabic', 'منصة المتاجر'),
+      latinDigitsOnly: !/[٠-٩۰-۹]/u.test(document.body.innerText),
     }));
     assert.ok(layout.document <= layout.viewport, `${viewport.name}: no horizontal overflow (${layout.document}px > ${layout.viewport}px)`);
-    assert.ok(layout.kufiArabic && layout.plexArabic, `${viewport.name}: local Arabic fonts load`);
-    assert.equal(layout.direction, 'rtl', `${viewport.name}: Arabic interface is RTL`);
-    assert.equal(layout.showsLatinDigits, true, `${viewport.name}: no Arabic-Indic digits are rendered`);
-    if (viewport.name !== 'desktop') assert.equal(layout.rowLayout, 'grid', `${viewport.name}: store rows become readable cards`);
+    assert.ok(layout.arabicFonts, `${viewport.name}: locally hosted Arabic fonts load`);
+    assert.equal(layout.direction, 'rtl', `${viewport.name}: Arabic landing is RTL`);
+    assert.equal(layout.latinDigitsOnly, true, `${viewport.name}: rendered text uses Latin digits only`);
 
     if (viewport.name === 'desktop') {
-      await page.locator('#addStoreButton').click();
-      await page.locator('#storeName').fill('متجر سير');
-      await page.locator('#storeSlug').fill('sayyer-demo-shop');
-      await page.locator('#ownerName').fill('مالك اختباري');
-      await page.locator('#ownerContact').fill('synthetic@example.test');
-      await page.locator('#createStoreForm button[type="submit"]').click();
-      await page.getByText('متجر سير').waitFor();
-      assert.equal(await page.locator('#metricTotal').innerText(), '2', 'store count reflects the API response');
       await page.locator('#languageToggle').click();
-      assert.equal(await page.locator('html').getAttribute('dir'), 'ltr', 'English switches to LTR');
+      assert.equal(await page.locator('html').getAttribute('lang'), 'en', 'public landing switches to English');
+      assert.equal(await page.locator('html').getAttribute('dir'), 'ltr', 'English landing is LTR');
+      assert.ok((await page.locator('#plans').innerText()).includes('DZD'), 'English pricing section has localized currency');
       await page.locator('#languageToggle').click();
-      assert.equal(await page.locator('html').getAttribute('dir'), 'ltr', 'French remains LTR');
+      assert.equal(await page.locator('html').getAttribute('lang'), 'fr', 'public landing switches to French');
+      assert.equal(await page.locator('html').getAttribute('dir'), 'ltr', 'French landing remains LTR');
       await page.locator('#languageToggle').click();
-      assert.equal(await page.locator('html').getAttribute('dir'), 'rtl', 'Arabic restores RTL');
+      assert.equal(await page.locator('html').getAttribute('lang'), 'ar', 'public landing restores Arabic');
+      await page.locator('a[href="#plans"]').first().click();
+      assert.ok(page.url().endsWith('#plans'), 'primary calls to action lead to public plan information');
     }
-    const screenshotPath = path.join(screenshotDir, `platform-ui-${viewport.name}.png`);
+    const screenshotPath = path.join(screenshotDir, `sayyer-public-${viewport.name}.png`);
     await page.screenshot({ path: screenshotPath, fullPage: true });
     screenshots.push(screenshotPath);
-    assert.deepEqual(badResponses, [], `${viewport.name}: static resources load successfully`);
+
+    const internalAsset = await page.request.get(new URL('/admin.html', previewUrl).href);
+    assert.equal(internalAsset.status(), 404, `${viewport.name}: internal manager HTML is not directly exposed`);
+    assert.deepEqual(badResponses, [], `${viewport.name}: public resources load successfully`);
     assert.deepEqual(errors, [], `${viewport.name}: no browser errors`);
     await context.close();
   }
-  console.log(JSON.stringify({ status: 'passed', previewUrl, api: 'synthetic browser mock only', viewports: ['1440x1000', '390x844', '320x740'], screenshots }, null, 2));
+  console.log(JSON.stringify({ status: 'passed', previewUrl, viewports: ['1440x1000', '390x844', '320x740'], screenshots }, null, 2));
 } catch (error) {
   const message = String(error?.message || error).replace(/[\r\n%]/g, ' ');
-  console.log(`::error title=Platform UI audit failed::${message}`);
+  console.log(`::error title=Sayyer public site audit failed::${message}`);
   console.error(error?.stack || error);
   throw error;
 } finally {

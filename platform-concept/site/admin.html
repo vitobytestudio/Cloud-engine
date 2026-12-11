@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-language="ar">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f4f2ed">
+  <meta name="description" content="سير — إدارة متاجر متعددة من مساحة تشغيل واحدة.">
+  <title>سير — إدارة المنصة</title>
+  <link rel="preload" href="/assets/fonts/ibm-plex-arabic-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/reem-kufi-arabic-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css?v=platform-live-1">
+  <script src="/app.js?v=platform-live-1" defer></script>
+</head>
+<body>
+  <main id="authScreen" class="auth-screen">
+    <section class="auth-card" aria-labelledby="authTitle">
+      <a class="brand auth-brand" href="#" aria-label="سير">
+<span class="brand-symbol"><i></i><b>س</b></span>
+<span><strong data-t="brandName">سير</strong><small data-t="brandSub">تشغيل تجارتك بذكاء</small></span>
+      </a>
+      <div class="auth-heading">
+        <span class="eyebrow" data-t="privateSpace">مساحة خاصة</span>
+        <h1 id="authTitle" data-t="signInTitle">دخول مدير المنصة</h1>
+        <p data-t="signInCopy">استخدم بيانات الدخول المحمية لإدارة متاجرك.</p>
+      </div>
+      <form id="loginForm" autocomplete="on">
+        <label class="field-label" for="loginSecret" data-t="secretLabel">سر الدخول</label>
+        <input class="field-control" id="loginSecret" name="password" type="password" autocomplete="current-password" required minlength="32" data-t-placeholder="secretPlaceholder" placeholder="أدخل سر الدخول">
+        <label class="field-label" for="totpCode" data-t="mfaLabel">رمز تحقق إضافي (اختياري)</label>
+        <input class="field-control code-control" id="totpCode" name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" aria-describedby="mfaHint">
+        <small class="field-hint" id="mfaHint" data-t="mfaHint">يُطلب فقط عند تفعيل تطبيق المصادقة.</small>
+        <p class="form-error" id="loginError" role="alert" hidden></p>
+        <button class="button button-primary auth-submit" type="submit"><span data-t="signIn">دخول آمن</span><span aria-hidden="true">←</span></button>
+      </form>
+      <div class="auth-foot"><span class="lock-mark" aria-hidden="true">⌑</span><span data-t="secureNotice">جلسة مشفرة ومحمية بعوامل تحقق متعددة</span></div>
+      <div class="auth-languages" role="group" aria-label="Language">
+        <button type="button" data-language-choice="ar">العربية</button><button type="button" data-language-choice="en">English</button><button type="button" data-language-choice="fr">Français</button>
+      </div>
+    </section>
+    <div class="auth-aside" aria-hidden="true"><div class="aside-grid"></div><span class="aside-orbit orbit-a"></span><span class="aside-orbit orbit-b"></span><div class="aside-copy"><span data-t="asideEyebrow">منصة تشغيل موحدة</span><p data-t="asideTitle" data-t-html="true">كل متجر في مكانه.<br>كل قرار في وقته.</p><small data-t="asideCopy">إدارة هادئة، بيانات دقيقة، ونمو قابل للقياس.</small></div><span class="aside-version">SAYYER · PLATFORM OPERATIONS</span></div>
+  </main>
+
+  <div id="appShell" class="app-shell" hidden>
+    <aside class="sidebar" id="sidebar">
+      <a class="brand sidebar-brand" href="#overview" aria-label="سير"><span class="brand-symbol"><i></i><b>س</b></span><span><strong data-t="brandName">سير</strong><small data-t="brandSub">تشغيل تجارتك بذكاء</small></span></a>
+      <div class="workspace-card"><span class="workspace-icon">س</span><span><small data-t="workspaceLabel">مساحة العمل</small><strong data-t="workspaceName">الإدارة المركزية</strong></span><span class="workspace-chevron">⌄</span></div>
+      <span class="nav-caption" data-t="mainMenu">مساحة التشغيل</span>
+      <nav class="side-nav" aria-label="Navigation">
+        <a class="side-link selected" href="#overview"><span class="nav-glyph glyph-grid">▦</span><span data-t="overview">نظرة عامة</span></a>
+        <a class="side-link" href="#stores"><span class="nav-glyph">◇</span><span data-t="stores">المتاجر</span><span class="nav-counter" id="navStoreCount">0</span></a>
+      </nav>
+      <div class="sidebar-spacer"></div>
+      <div class="sidebar-status"><span class="online-dot"></span><span><strong data-t="privateConsole">وحدة تحكم خاصة</strong><small data-t="liveConnection">الاتصال آمن</small></span></div>
+      <button class="account-card" id="logoutButton" type="button"><span class="account-avatar">س</span><span><strong data-t="platformOwner">مدير المنصة</strong><small data-t="ownerRole">المالك</small></span><span class="logout-mark" aria-hidden="true">↗</span></button>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <button class="menu-toggle" id="menuToggle" type="button" aria-label="القائمة" aria-expanded="false"><span></span><span></span></button>
+        <div class="breadcrumb"><span data-t="workspaceName">الإدارة المركزية</span><i>/</i><strong data-t="overview">نظرة عامة</strong></div>
+        <div class="topbar-tools"><span class="today-label" id="todayLabel"></span><span class="topbar-divider"></span><button class="language-toggle" id="languageToggle" type="button" aria-label="Change language">AR <span>⌄</span></button><button class="icon-action" id="refreshButton" type="button" aria-label="Refresh" title="Refresh">↻</button></div>
+      </header>
+
+      <main class="page-content" id="overview">
+        <section class="welcome-row"><div><span class="eyebrow"><span class="eyebrow-dot"></span><span data-t="operationsOverview">نظرة تشغيلية</span></span><h1 data-t="welcomeTitle">مساحة تشغيل المنصة</h1><p data-t="welcomeCopy">متابعة المتاجر والتجارب من لوحة واحدة واضحة.</p></div><button class="button button-primary" id="addStoreButton" type="button"><span class="plus">＋</span><span data-t="addStore">إضافة متجر</span></button></section>
+
+        <section class="metrics-grid" aria-label="Platform metrics">
+          <article class="metric-card"><div class="metric-top"><span data-t="totalStores">إجمالي المتاجر</span><span class="metric-icon icon-warm">◇</span></div><strong class="metric-value" id="metricTotal">—</strong><small data-t="allRegistered">كل المتاجر المسجلة</small></article>
+          <article class="metric-card"><div class="metric-top"><span data-t="trials">فترة تجريبية</span><span class="metric-icon icon-lilac">◷</span></div><strong class="metric-value" id="metricTrials">—</strong><small data-t="sevenDayTrial">تجربة مدتها 7 أيام</small></article>
+          <article class="metric-card"><div class="metric-top"><span data-t="activeStores">متاجر نشطة</span><span class="metric-icon icon-green">↗</span></div><strong class="metric-value" id="metricActive">—</strong><small data-t="paidAndRunning">اشتراك ساري</small></article>
+          <article class="metric-card metric-muted"><div class="metric-top"><span data-t="attentionNeeded">تحتاج متابعة</span><span class="metric-icon icon-sand">!</span></div><strong class="metric-value" id="metricAttention">—</strong><small data-t="expiredStores">منتهية أو معلقة</small></article>
+        </section>
+
+        <section class="store-panel" id="stores">
+          <div class="panel-heading"><div><span class="eyebrow" data-t="portfolio">محفظة المتاجر</span><h2 data-t="storeDirectory">دليل المتاجر</h2><p data-t="directoryCopy">بيانات مباشرة من سجل المنصة.</p></div><button class="button button-quiet" id="refreshListButton" type="button"><span aria-hidden="true">↻</span><span data-t="refresh">تحديث</span></button></div>
+          <div class="store-toolbar"><div class="filter-tabs" role="tablist"><button type="button" class="filter-tab active" data-filter="all" data-t="filterAll">الكل</button><button type="button" class="filter-tab" data-filter="trial" data-t="filterTrial">تجربة</button><button type="button" class="filter-tab" data-filter="active" data-t="filterActive">نشطة</button><button type="button" class="filter-tab" data-filter="expired" data-t="filterExpired">منتهية</button></div><label class="search-box"><span aria-hidden="true">⌕</span><input id="storeSearch" type="search" data-t-placeholder="searchPlaceholder" placeholder="ابحث بالاسم أو الرابط"></label></div>
+          <div class="table-scroll"><table class="store-table"><thead><tr><th data-t="storeColumn">المتجر</th><th data-t="statusColumn">الحالة</th><th data-t="slugColumn">الرابط التعريفي</th><th data-t="trialEndColumn">نهاية التجربة</th><th data-t="shardColumn">مجموعة البيانات</th></tr></thead><tbody id="storeRows"></tbody></table><div class="empty-state" id="emptyState" hidden><span class="empty-emblem">◇</span><strong data-t="emptyTitle">لا توجد متاجر بعد</strong><p data-t="emptyCopy">ابدأ بإضافة أول متجر إلى المنصة.</p><button class="button button-secondary" id="emptyAddButton" type="button" data-t="addFirstStore">إضافة أول متجر</button></div><div class="loading-state" id="loadingState" hidden><span class="spinner"></span><span data-t="loading">جارٍ تحميل سجل المتاجر…</span></div></div>
+          <div class="panel-footer"><span id="resultCount"></span><span class="data-source"><i></i><span data-t="liveData">مزامن مع قاعدة البيانات</span></span></div>
+        </section>
+        <footer class="page-footer"><span>© <span id="yearLabel"></span> <strong data-t="brandName">سير</strong> <span data-t="footerTagline">تشغيل تجارتك بذكاء.</span></span><span data-t="footerPrivacy">بيانات المتاجر خاصة ومحمية</span></footer>
+      </main>
+    </div>
+    <div class="mobile-scrim" id="mobileScrim" hidden></div>
+  </div>
+
+  <dialog class="store-dialog" id="createDialog" aria-labelledby="createTitle">
+    <form id="createStoreForm">
+      <div class="dialog-heading"><div><span class="eyebrow" data-t="newWorkspace">مساحة جديدة</span><h2 id="createTitle" data-t="createStoreTitle">إضافة متجر</h2></div><button class="dialog-x" type="button" id="closeCreate" aria-label="Close">×</button></div>
+      <p class="dialog-copy" data-t="createStoreCopy">سيبدأ المتجر بفترة تجريبية مدتها 7 أيام.</p>
+      <label class="field-label" for="storeName" data-t="storeNameLabel">اسم المتجر</label><input class="field-control" id="storeName" name="displayName" maxlength="100" required>
+      <label class="field-label" for="storeSlug" data-t="storeSlugLabel">المعرّف المختصر</label><div class="slug-input"><span>slug /</span><input id="storeSlug" name="slug" maxlength="63" pattern="[a-z0-9](?:[a-z0-9\x2d]{0,61}[a-z0-9])?" required autocomplete="off" dir="ltr"></div><small class="field-hint" data-t="slugHint">أحرف لاتينية صغيرة وأرقام وشرطة فقط.</small>
+      <div class="form-grid"><div><label class="field-label" for="ownerName" data-t="ownerNameLabel">اسم المالك (اختياري)</label><input class="field-control" id="ownerName" name="ownerName" maxlength="120"></div><div><label class="field-label" for="ownerContact" data-t="ownerContactLabel">وسيلة التواصل (اختياري)</label><input class="field-control" id="ownerContact" name="ownerContact" maxlength="254" autocomplete="off"></div></div>
+      <p class="privacy-note"><span>◈</span><span data-t="encryptedNote">بيانات المالك الحساسة تُشفّر قبل حفظها.</span></p>
+      <p class="form-error" id="createError" role="alert" hidden></p>
+      <div class="dialog-actions"><button class="button button-secondary" type="button" id="cancelCreate" data-t="cancel">إلغاء</button><button class="button button-primary" type="submit"><span data-t="createTrial">إنشاء الفترة التجريبية</span><span aria-hidden="true">←</span></button></div>
+    </form>
+  </dialog>
+  <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

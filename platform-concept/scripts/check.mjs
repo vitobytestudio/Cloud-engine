@@ -5,32 +5,47 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const site = path.join(root, 'site');
-const html = await readFile(path.join(site, 'index.html'), 'utf8');
-const css = await readFile(path.join(site, 'styles.css'), 'utf8');
-const js = await readFile(path.join(site, 'app.js'), 'utf8');
+const publicHtml = await readFile(path.join(site, 'index.html'), 'utf8');
+const publicCss = await readFile(path.join(site, 'landing.css'), 'utf8');
+const publicJs = await readFile(path.join(site, 'landing.js'), 'utf8');
+const adminHtml = await readFile(path.join(site, 'admin.html'), 'utf8');
+const adminCss = await readFile(path.join(site, 'styles.css'), 'utf8');
+const adminJs = await readFile(path.join(site, 'app.js'), 'utf8');
 const headers = await readFile(path.join(site, '_headers'), 'utf8');
 const wrangler = await readFile(path.join(root, 'wrangler.toml'), 'utf8');
 
-assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i, 'HTML has no inline scripts');
-assert.doesNotMatch(html, /\sstyle\s*=/i, 'HTML has no inline styles');
-assert.match(js, /request\('\/api\/admin\/session'\)/, 'the UI restores an authenticated backend session');
-assert.match(js, /\/api\/admin\/stores/, 'store records come from the protected backend API');
-assert.match(js, /ar-DZ-u-nu-latn/, 'Arabic locale formatting uses Latin digits');
-assert.doesNotMatch(`${html}\n${js}\n${css}`, /[٠-٩۰-۹]/u, 'the interface contains no Arabic-Indic or Eastern Arabic digits');
-assert.match(html, /id="loginForm"[\s\S]*id="createStoreForm"/, 'secure sign-in and store onboarding forms are present');
-assert.match(html, /name="totp"[\s\S]*pattern="\[0-9\]\{6\}"/, 'MFA input accepts six Latin digits only');
+assert.match(publicHtml, /<main[\s\S]*id="plans"[\s\S]*id="faq"/, 'public landing page includes useful sections and pricing');
+assert.match(publicHtml, /7 أيام|7 days|7 jours/u, 'public site explains the seven-day free trial');
+assert.match(publicHtml, /href="#plans"/, 'public calls to action lead to the trial and plans');
+assert.doesNotMatch(publicHtml, /admin\.html|دخول الإدارة/u, 'public navigation does not expose manager-only resources');
+assert.doesNotMatch(publicHtml, /<script(?![^>]*\bsrc=)[^>]*>/i, 'public HTML has no inline scripts');
+assert.doesNotMatch(publicHtml, /\sstyle\s*=/i, 'public HTML has no inline styles');
+assert.match(publicJs, /localStorage\.setItem\('sayyer-public-language'/, 'public landing supports persistent language selection');
+assert.match(adminJs, /request\('\/api\/admin\/session'\)/, 'admin UI restores an authenticated backend session');
+assert.match(adminJs, /\/api\/admin\/stores/, 'admin store records come from the protected backend API');
+assert.match(adminJs, /ar-DZ-u-nu-latn/, 'Arabic admin locale formatting uses Latin digits');
+assert.match(adminHtml, /id="loginForm"[\s\S]*id="createStoreForm"/, 'manager page includes secure sign-in and store onboarding forms');
+assert.match(adminHtml, /name="totp"[\s\S]*pattern="\[0-9\]\{6\}"/, 'MFA input accepts six Latin digits only');
 assert.match(headers, /Content-Security-Policy:[^\n]*script-src 'self'[^\n]*connect-src 'self'/, 'CSP restricts scripts and API connections to the same origin');
 assert.doesNotMatch(headers, /unsafe-inline|unsafe-eval/i, 'CSP does not permit inline code');
 assert.match(headers, /X-Frame-Options: DENY/, 'the interface cannot be framed');
 assert.match(wrangler, /name\s*=\s*"platform-admin-review-0c157bc6"/, 'the review site uses its isolated Worker');
 assert.match(wrangler, /directory\s*=\s*"\.\/site"/, 'only the site directory is deployed');
 
-const keys = new Set([...html.matchAll(/data-t(?:-placeholder)?="([^"]+)"/g)].map(match => match[1]));
+const allSource = `${publicHtml}\n${publicCss}\n${publicJs}\n${adminHtml}\n${adminCss}\n${adminJs}`;
+assert.doesNotMatch(allSource, /[٠-٩۰-۹]/u, 'all public and manager UI source uses Latin digits only');
+
+const adminKeys = new Set([...adminHtml.matchAll(/data-t(?:-placeholder)?="([^"]+)"/g)].map(match => match[1]));
 for (const locale of ['ar', 'en', 'fr']) {
-  const block = js.match(new RegExp(`${locale}: \\{([\\s\\S]*?)\\n    \\}`, 'm'))?.[1];
-  assert.ok(block, `translation dictionary exists for ${locale}`);
+  const block = adminJs.match(new RegExp(`${locale}: \\{([\\s\\S]*?)\\n    \\}`, 'm'))?.[1];
+  assert.ok(block, `manager translation dictionary exists for ${locale}`);
   const defined = new Set([...block.matchAll(/([A-Za-z][A-Za-z0-9]*):/g)].map(match => match[1]));
-  assert.deepEqual([...keys].filter(key => !defined.has(key)), [], `all static UI labels exist in ${locale}`);
+  assert.deepEqual([...adminKeys].filter(key => !defined.has(key)), [], `all manager labels exist in ${locale}`);
+  const landingBlock = publicJs.match(new RegExp(`^  ${locale}: \\{([\\s\\S]*?)^  \\}`, 'm'))?.[1];
+  assert.ok(landingBlock, `public translation dictionary exists for ${locale}`);
+  const publicKeys = new Set([...publicHtml.matchAll(/data-i18n="([^"]+)"/g)].map(match => match[1]));
+  const publicDefined = new Set([...landingBlock.matchAll(/([A-Za-z][A-Za-z0-9]*):/g)].map(match => match[1]));
+  assert.deepEqual([...publicKeys].filter(key => !publicDefined.has(key)), [], `all public labels exist in ${locale}`);
 }
 
 for (const font of [
@@ -40,5 +55,6 @@ for (const font of [
   'reem-kufi-latin-400-normal.woff2', 'reem-kufi-latin-600-normal.woff2',
   'reem-kufi-latin-ext-400-normal.woff2', 'reem-kufi-latin-ext-600-normal.woff2'
 ]) await access(path.join(site, 'assets/fonts', font));
+await access(path.join(site, 'favicon.svg'));
 
-console.log(`Platform UI checks passed: ${keys.size} labels in 3 locales, secure API wiring, local fonts, and Latin digits only.`);
+console.log(`Sayyer site checks passed: ${adminKeys.size} manager labels, public pages in 3 locales, secure admin wiring, local fonts, and Latin digits only.`);

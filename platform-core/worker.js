@@ -6,7 +6,16 @@ const LOGIN_WINDOW_SECONDS = 15 * 60;
 const LOGIN_BLOCK_SECONDS = 30 * 60;
 const LOGIN_MAX_ATTEMPTS = 5;
 const MAX_LOGIN_BODY_BYTES = 2048;
+const ADMIN_ROUTE_SHA256 = 'a5d2ffb6ac62eca13c5f02c9f5cfcb9790ae96b38a2de3dd79bb8698a1bac114';
+const ADMIN_ROUTE_LENGTH = 14;
 const encoder = new TextEncoder();
+
+async function isManagerRoute(pathname) {
+  if (pathname.length !== ADMIN_ROUTE_LENGTH) return false;
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(pathname)));
+  const hex = [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  return hex === ADMIN_ROUTE_SHA256;
+}
 
 function json(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
@@ -445,8 +454,21 @@ export default {
   async fetch(request, env) {
     try {
       const url = new URL(request.url);
-      if (!url.pathname.startsWith('/api/') && env.ASSETS) return await env.ASSETS.fetch(request);
-      return await route(request, env);
+      if (url.pathname.startsWith('/api/')) return await route(request, env);
+      if (!env.ASSETS) return json({ error: 'not_found' }, 404);
+      if (url.pathname === '/admin.html') return json({ error: 'not_found' }, 404);
+      if (await isManagerRoute(url.pathname)) {
+        if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'not_found' }, 404);
+        const adminUrl = new URL(request.url);
+        adminUrl.pathname = '/admin.html';
+        const asset = await env.ASSETS.fetch(new Request(adminUrl, request));
+        const headers = new Headers(asset.headers);
+        headers.set('Cache-Control', 'no-store');
+        headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+        headers.set('Referrer-Policy', 'no-referrer');
+        return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
+      }
+      return await env.ASSETS.fetch(request);
     } catch {
       return json({ error: 'service_unavailable' }, 503);
     }
