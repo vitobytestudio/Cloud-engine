@@ -108,7 +108,8 @@ if (geminiKey) {
   const catalog = await fetchJson('https://generativelanguage.googleapis.com/v1beta/models', { 'x-goog-api-key': geminiKey.key });
   const candidates = (catalog.payload?.models || [])
     .filter(model => model.supportedGenerationMethods?.includes('generateContent')
-      && /gemini.*flash/iu.test(model.name || ''))
+      && /gemini.*flash/iu.test(model.name || '')
+      && !/(image|tts|omni)/iu.test(model.name || ''))
     .map(model => String(model.name).replace(/^models\//u, ''));
   console.log(`Gemini: ${candidates.length} account-listed Flash/Flash-Lite text-generation models`);
   await scanConfiguredModels('gemini', 'Gemini', geminiKey, candidates);
