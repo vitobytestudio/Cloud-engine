@@ -109,7 +109,7 @@ if (geminiKey) {
   const candidates = (catalog.payload?.models || [])
     .filter(model => model.supportedGenerationMethods?.includes('generateContent')
       && /gemini.*flash/iu.test(model.name || '')
-      && !/(image|tts|omni)/iu.test(model.name || ''))
+      && !/(image|tts|omni|gemini-2\.5)/iu.test(model.name || ''))
     .map(model => String(model.name).replace(/^models\//u, ''));
   console.log(`Gemini: ${candidates.length} account-listed Flash/Flash-Lite text-generation models`);
   await scanConfiguredModels('gemini', 'Gemini', geminiKey, candidates);
@@ -124,7 +124,7 @@ if (groqKey) {
   const catalog = await fetchJson('https://api.groq.com/openai/v1/models', { Authorization: `Bearer ${groqKey.key}` });
   const candidates = (catalog.payload?.data || [])
     .filter(model => model.id && model.active !== false
-      && !/(whisper|speech|tts|embedding|moderation|guard)/iu.test(model.id))
+      && !/(whisper|speech|tts|embedding|moderation|guard|orpheus)/iu.test(model.id))
     .map(model => model.id);
   console.log(`Groq: ${candidates.length} active account-listed chat models`);
   await scanConfiguredModels('groq', 'Groq', groqKey, candidates);
