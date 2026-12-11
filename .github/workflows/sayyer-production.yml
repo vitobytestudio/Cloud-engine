@@ -78,6 +78,9 @@ jobs:
           set -euo pipefail
           if [[ -n "$PLATFORM_SESSION_SECRET" ]]; then
             printf '%s' "$PLATFORM_SESSION_SECRET" | npx --yes wrangler@4.173.1 secret put SESSION_SECRET --config wrangler.production.generated.toml >/dev/null
+          elif [[ -n "$PLATFORM_ADMIN_LOGIN_SECRET" ]]; then
+            node --input-type=module -e "import { createHash } from 'node:crypto'; process.stdout.write(createHash('sha256').update('cloud-engine:session-signing:v1:').update(process.env.PLATFORM_ADMIN_LOGIN_SECRET).digest('base64url'))" | npx --yes wrangler@4.173.1 secret put SESSION_SECRET --config wrangler.production.generated.toml >/dev/null
+            echo '::notice::Derived a stable, domain-separated session-signing secret from the configured high-entropy owner secret.'
           fi
           printf '%s' "$PLATFORM_FIELD_ENCRYPTION_KEY_V1" | npx --yes wrangler@4.173.1 secret put FIELD_ENCRYPTION_KEY_V1 --config wrangler.production.generated.toml >/dev/null
           if [[ -n "$PLATFORM_ADMIN_TOTP_SECRET" ]]; then
