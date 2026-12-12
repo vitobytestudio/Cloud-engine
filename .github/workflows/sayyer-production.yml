@@ -71,6 +71,7 @@ jobs:
         with:
           node-version: '22'
       - name: Resolve production D1 bindings for diagnostics
+        id: prepare
         env:
           SAYYER_WORKER_NAME: sayyer
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
@@ -124,6 +125,43 @@ jobs:
           cleanup
           trap - EXIT
           echo '::notice title=Production signup database::Synthetic probe rows were removed from both databases.'
+      - name: Exercise the public registration endpoint with synthetic data and clean it up
+        working-directory: platform-core
+        shell: bash
+        env:
+          SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
+          PROBE_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          slug="api-probe-${PROBE_ID}"
+          cleanup() {
+            set +e
+            store_id=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT store_id FROM stores WHERE slug='${slug}';" --json | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const row=JSON.parse(input)?.[0]?.results?.[0]; if(row?.store_id) process.stdout.write(row.store_id);')
+            if [[ "$store_id" =~ ^[A-Za-z0-9-]{8,64}$ ]]; then
+              npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "DELETE FROM platform_audit_events WHERE store_id='${store_id}'; DELETE FROM merchant_accounts WHERE store_id='${store_id}'; DELETE FROM store_shard_assignments WHERE store_id='${store_id}'; DELETE FROM stores WHERE store_id='${store_id}';" >/dev/null
+              npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "DELETE FROM tenant_state WHERE tenant_id='${store_id}';" >/dev/null
+              echo '::notice title=Registration probe cleanup::Synthetic signup rows removed from both production databases.'
+            else
+              echo '::notice title=Registration probe cleanup::No synthetic control-plane store row remained to remove.'
+            fi
+          }
+          trap cleanup EXIT
+          SAYYER_URL="$SAYYER_URL" PROBE_ID="$PROBE_ID" node --input-type=module <<'NODE'
+          const base = process.env.SAYYER_URL;
+          const id = process.env.PROBE_ID;
+          const origin = new URL(base).origin;
+          const response = await fetch(`${base}/api/merchant/register`, {
+            method: 'POST',
+            headers: { Origin: origin, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slug: `api-probe-${id}`, displayName: 'Synthetic registration probe', password: `Probe-Only-${id}-Synthetic` }),
+          });
+          const result = await response.json().catch(() => ({}));
+          if (response.status === 201) console.log('::notice title=Public signup API::Synthetic registration succeeded.');
+          else console.log(`::error title=Public signup API::Synthetic registration returned HTTP ${response.status}; code=${String(result.error || 'unknown').replace(/[^a-z0-9_-]/giu, '').slice(0, 48)}.`);
+          if (response.status !== 201) process.exitCode = 1;
+          NODE
+          cleanup
+          trap - EXIT
 
   deploy:
     if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health')) }}
