@@ -5,35 +5,38 @@ if (!accountId || !/^[0-9a-f]{32}$/iu.test(accountId) || !apiToken) {
 }
 
 const apiRoot = `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts`;
-async function requestWorker(name, method = 'GET') {
-  const response = await fetch(`${apiRoot}/${encodeURIComponent(name)}`, {
+async function api(path = '', method = 'GET') {
+  const response = await fetch(`${apiRoot}${path}`, {
     method,
-    headers: { Authorization: `Bearer ${apiToken}` },
+    headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
   });
   let body;
   try { body = await response.json(); } catch { body = null; }
-  return { response, body };
+  if (!response.ok || body?.success !== true) {
+    throw new Error(`Cloudflare Worker API request failed (HTTP ${response.status}).`);
+  }
+  return body.result;
 }
 
-const canonical = await requestWorker('sayyer');
-if (!canonical.response.ok || canonical.body?.success !== true) {
-  throw new Error(`Canonical Sayyer Worker could not be verified (HTTP ${canonical.response.status}).`);
+async function workerNames() {
+  const names = new Set();
+  for (let page = 1; page <= 20; page += 1) {
+    const result = await api(`?page=${page}&per_page=100`);
+    if (!Array.isArray(result)) throw new Error('Cloudflare Worker inventory response was unexpected.');
+    for (const worker of result) if (typeof worker?.id === 'string') names.add(worker.id);
+    if (result.length < 100) break;
+  }
+  return names;
 }
 
-const legacy = await requestWorker('sayyer-platform');
-if (legacy.response.status === 404) {
+const current = await workerNames();
+if (!current.has('sayyer')) throw new Error('Canonical Sayyer Worker was not found; legacy Worker was left untouched.');
+if (!current.has('sayyer-platform')) {
   console.log('::notice title=Legacy Worker::sayyer-platform was already absent; canonical sayyer remains deployed.');
 } else {
-  if (!legacy.response.ok || legacy.body?.success !== true) {
-    throw new Error(`Legacy Sayyer Worker could not be checked (HTTP ${legacy.response.status}).`);
-  }
-  const deleted = await requestWorker('sayyer-platform', 'DELETE');
-  if (!deleted.response.ok || deleted.body?.success !== true) {
-    throw new Error(`Legacy Sayyer Worker deletion failed (HTTP ${deleted.response.status}); no other Worker was targeted.`);
-  }
-  const verify = await requestWorker('sayyer-platform');
-  if (verify.response.status !== 404) {
-    throw new Error(`Legacy Sayyer Worker deletion could not be verified (HTTP ${verify.response.status}).`);
-  }
+  await api('/sayyer-platform', 'DELETE');
+  const remaining = await workerNames();
+  if (remaining.has('sayyer-platform')) throw new Error('Legacy Sayyer Worker deletion could not be verified.');
+  if (!remaining.has('sayyer')) throw new Error('Canonical Sayyer Worker is missing after legacy retirement.');
   console.log('::notice title=Legacy Worker::sayyer-platform was deleted; canonical sayyer remains deployed.');
 }
