@@ -185,7 +185,7 @@ jobs:
           });
           const result = await response.json().catch(() => ({}));
           if (response.status === 201) console.log('::notice title=Public signup API::Synthetic registration succeeded.');
-          else console.log(`::error title=Public signup API::Synthetic registration returned HTTP ${response.status}; code=${String(result.error || 'unknown').replace(/[^a-z0-9_-]/giu, '').slice(0, 48)}.`);
+          else console.log(`::error title=Public signup API::Synthetic registration returned HTTP ${response.status}; code=${String(result.error || 'unknown').replace(/[^a-z0-9_-]/giu, '').slice(0, 48)}; stage=${String(result.diagnosticStage || 'unreported').replace(/[^a-z0-9_-]/giu, '').slice(0, 48)}.`);
           if (!validationOk || response.status !== 201) process.exitCode = 1;
           NODE
           cleanup
