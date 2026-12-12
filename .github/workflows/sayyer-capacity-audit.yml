@@ -89,6 +89,8 @@ jobs:
             (SELECT COUNT(*) FROM merchant_ai_daily_usage) AS ai_usage_rows`);
           const sizes = databases.map(database => Number(database.file_size) || 0);
           const totalAccountBytes = sizes.reduce((sum, size) => sum + size, 0);
+          const freeAccountDatabaseLimit = 10;
+          const freeAccountDatabaseSlots = Math.max(0, freeAccountDatabaseLimit - databases.length);
           const targetStores = 500;
           const invoicesPerStorePerDay = 1_000;
           const targetInvoicesPerDay = targetStores * invoicesPerStorePerDay;
@@ -114,7 +116,7 @@ jobs:
             : `Extrapolation from current 30-day activity to 500 similarly active merchants: ${fmt(observedProjection30d)} transaction-related writes per 30 days.`;
           const summary = [
             '# Sayyer shared D1 capacity (read-only)', '',
-            `- D1 databases in account: **${databases.length}**; listed aggregate file size: **${mib(totalAccountBytes)}** (metadata-reported).`,
+            `- D1 databases in account: **${databases.length}**; at the Free account limit of ${freeAccountDatabaseLimit}, **${freeAccountDatabaseSlots} slots remain**; listed aggregate file size: **${mib(totalAccountBytes)}** (metadata-reported).`,
             `- Sayyer tenant shard: **${mib(shard.file_size)} / 500 MiB Free limit** or **${mib(shard.file_size)} / 10 GiB Paid limit**.`,
             `- Tenant rows: **${fmt(tenant.tenants)}** in shared shard; control-plane stores: **${fmt(controlCounts.stores)}**. Design target: **${targetStores} merchants × ${fmt(invoicesPerStorePerDay)} sale/purchase invoices per merchant per day = ${fmt(targetInvoicesPerDay)} invoices/day**.`,
             `- Current shard rows: active products ${fmt(tenant.active_products)}; sales ${fmt(tenant.sales)} (${fmt(tenant.sale_lines)} lines); purchases ${fmt(tenant.purchases)} (${fmt(tenant.purchase_lines)} lines); inventory movements ${fmt(tenant.inventory_movements)}.`,
@@ -128,5 +130,6 @@ jobs:
             'Limits reference: [D1 limits](https://github.com/cloudflare/cloudflare-docs/blob/production/src/content/docs/d1/platform/limits.mdx) · [D1 pricing](https://github.com/cloudflare/cloudflare-docs/blob/production/src/content/partials/workers/d1-pricing.mdx)',
           ].join('\n');
           await (await import('node:fs/promises')).writeFile(process.env.GITHUB_STEP_SUMMARY, summary);
+          console.log(`::notice title=Live D1 account inventory::${databases.length} D1 databases found; ${freeAccountDatabaseSlots} of ${freeAccountDatabaseLimit} Free-plan database slots remain.`);
           console.log(`Capacity audit complete: databases=${databases.length}, shardBytes=${Number(shard.file_size)||0}, tenants=${Number(tenant.tenants)||0}, targetInvoicesPerDay=${targetInvoicesPerDay}, averageWritesPerDay=${targetAverageWritesPerDay}, worstCaseWritesPerDay=${targetWorstWritesPerDay}. No database rows were changed.`);
           NODE
