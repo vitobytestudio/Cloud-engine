@@ -174,29 +174,6 @@ async function geminiChat(credential, model, messages) {
   return text.trim();
 }
 
-async function geminiAudioAgent(credential, model, system, history, bytes, mimeType) {
-  const contents = history.map(message => ({
-    role: message.role === 'assistant' ? 'model' : 'user', parts: [{ text: message.content }],
-  }));
-  contents.push({ role: 'user', parts: [
-    { text: 'Listen to the attached voice message. Understand the request, provide the complete helpful answer in the speaker’s language, and follow the system rules. Return the exact spoken words in the JSON field transcript. Do not mention transcription or internal processing in message.' },
-    { inlineData: { mimeType, data: base64(bytes) } },
-  ] });
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': credential.key },
-    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents,
-      generationConfig: { temperature: 0.2, maxOutputTokens: 800, responseMimeType: 'application/json',
-        ...( /^gemini-3(?:[.-])/u.test(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) } }),
-    signal: timeoutSignal(),
-  });
-  if (!response.ok) throw Object.assign(new Error('provider_unavailable'), { status: response.status });
-  const payload = await response.json();
-  const text = payload?.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('');
-  if (typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('empty_response'), { status: 503 });
-  return text.trim();
-}
-
 async function workerAiChat(env, credential, model, messages) {
   if (env.AI?.run) {
     const payload = await env.AI.run(model, { messages });
@@ -314,7 +291,7 @@ async function transcribeWorkersAi(env, credential, bytes, mimeType) {
 }
 
 async function requestTranscription(env, fleet, bytes, mimeType) {
-  const audioProviders = ['gemini', 'groq', 'huggingface', 'workers_ai'];
+  const audioProviders = ['groq', 'workers_ai', 'gemini', 'huggingface'];
   for (const provider of audioProviders) {
     const credentials = fleet[provider].length ? fleet[provider]
       : provider === 'workers_ai' && env.AI?.run ? [{ name: 'workers-ai-binding', key: 'workers-ai-binding' }] : [];
@@ -358,13 +335,13 @@ export function hasConfiguredAiProvider(env) {
   return PROVIDER_ORDER.some(provider => fleet[provider].length) || Boolean(env.AI?.run);
 }
 
-function agentSystemPrompt(context, audio = false) {
+function agentSystemPrompt(context) {
   const products = context.products.map(product => ({
     id: product.product_id, name: product.name, sku: product.sku || '', stock: product.stock_on_hand,
     price: product.retail_price_minor, wholesalePrice: product.wholesale_price_minor,
   }));
   const system = `You are Sayyer's operations agent for the merchant ${context.store.display_name}. Understand Arabic (including Algerian Darija), English and French. Answer in the user's language with enough detail to fully answer the request; do not make answers shorter just to appear faster. You may help with inventory, products, wholesale orders, purchases, sales, and dashboard analysis. Settings are outside your access: never request, inspect, infer, reveal, or change settings, credentials, keys, security configuration, or account settings. Use only the supplied business facts; do not invent prices, stock, sales, or records. When the user asks for a supported write, propose an action but do not claim it has happened. The dashboard requires the merchant to approve every proposed change. Supported actions only: create_product with {name,sku,stock,retailPriceMinor,wholesalePriceMinor}; adjust_stock with {productId,delta,note}; update_product with {productId,name,sku,retailPriceMinor,wholesalePriceMinor}; archive_product with {productId}; record_sale with {items:[{productId,quantity,unitPriceMinor}],occurredAt,note}; record_purchase with those fields plus supplierName (use the explicit neutral label \"مورد غير محدد\" if the merchant did not provide a supplier). For sales and purchases, use only products matched unambiguously from supplied product facts and include every quantity and price that the merchant explicitly provided; never infer values or operation type. If product, operation type, or price details are ambiguous, ask a clarifying question and propose no action. Currency is DZD and all prices in action JSON are integer minor units (centimes), converting an explicitly stated whole-DZD amount to centimes. If a total is stated but item unit prices are omitted, only derive unit prices when the total divides exactly by total quantity; otherwise ask for clarification. For times, interpret clock times in Africa/Algiers; when no calendar date is stated use today's date only if context clearly implies today, otherwise ask. Put ISO-8601 timestamps with an explicit +01:00 offset. If no action is requested, return {"type":"text","message":"..."}. If a supported change is requested, return exactly one JSON object: {"type":"action","message":"...","action":{"type":"create_product"|"adjust_stock"|"update_product"|"archive_product"|"record_sale"|"record_purchase",...}}. Never emit settings actions.\nBusiness facts: ${JSON.stringify(context.summary)}\nProducts: ${JSON.stringify(products)}`;
-  return audio ? `${system}\nFor this voice input, include the exact transcript in an additional \"transcript\" JSON field. Keep transcription and processing details out of the customer-facing message.` : system;
+  return system;
 }
 
 export async function merchantAgentReply(env, context, question, history = []) {
@@ -380,25 +357,11 @@ export async function merchantAgentAudioReply(env, context, bytes, mimeType, his
   const fleet = credentialsFromEnv(env);
   if (!PROVIDER_ORDER.some(provider => fleet[provider].length) && !env.AI?.run) return { error: 'agent_unavailable' };
 
-  const primaryGemini = fleet.gemini[0];
-  const primaryGeminiModel = MODELS.gemini[0];
-  if (primaryGemini && !await isCooling(env, 'gemini', primaryGemini, primaryGeminiModel)) {
-    try {
-      const completion = await geminiAudioAgent(primaryGemini, primaryGeminiModel,
-        agentSystemPrompt(context, true), history, bytes, mimeType);
-      const result = parseActionEnvelope(completion);
-      if (result.transcript) return result;
-    } catch (error) {
-      const status = Number(error?.status) || 599;
-      if (status === 401 || status === 402 || status === 403 || status === 404 || status === 429 || status >= 500)
-        await coolTarget(env, 'gemini', primaryGemini, primaryGeminiModel, status);
-    }
-  }
-
+  // Use the dedicated fast Whisper lane for audio, then give plain text to the normal, quota-aware chat chain.
   const transcript = await requestTranscription(env, fleet, bytes, mimeType);
   if (!transcript) return { error: 'transcription_unavailable' };
   const result = await merchantAgentReply(env, context, transcript, history);
-  return result.error ? { ...result, transcript } : { ...result, transcript };
+  return { ...result, transcript };
 }
 
 export async function transcribeMerchantAudio(env, bytes, mimeType) {

@@ -113,26 +113,30 @@ test('keeps recent merchant and agent turns in the same conversation context', a
   ]);
 });
 
-test('handles voice understanding and reply in one Gemini request when available', async () => {
-  let calls = 0;
-  let sentBody;
-  globalThis.fetch = async (_url, init) => {
-    calls++;
-    sentBody = JSON.parse(init.body);
-    return providerResponse(JSON.stringify({ type: 'text', message: 'بقي لديك 12 قميصاً.', transcript: 'كم بقي من القمصان؟' }));
+test('transcribes voice with fast Whisper first, then passes text and history to the regular provider chain', async () => {
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes('/audio/transcriptions'))
+      return new Response(JSON.stringify({ text: 'كم بقي من القمصان؟' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    return providerResponse(JSON.stringify({ type: 'text', message: 'بقي لديك 12 قميصاً.' }));
   };
   try {
     const context = { store: { display_name: 'متجر تجريبي' }, summary: {}, stats: {}, products: [] };
     const history = [{ role: 'user', content: 'عندي قمصان' }, { role: 'assistant', content: 'ما الذي تريد معرفته؟' }];
-    const result = await merchantAgentAudioReply({ AI_KEYS: JSON.stringify({ gemini: 'gemini-test-secret' }) },
-      context, new Uint8Array([1, 2, 3]), 'audio/webm', history);
+    const result = await merchantAgentAudioReply({ AI_KEYS: JSON.stringify({
+      gemini: 'gemini-test-secret', groq: 'groq-test-secret',
+    }) }, context, new Uint8Array([1, 2, 3]), 'audio/webm', history);
     assert.deepEqual(result, { message: 'بقي لديك 12 قميصاً.', transcript: 'كم بقي من القمصان؟' });
-    assert.equal(calls, 1, 'voice comprehension and response should use one provider round trip');
-    assert.equal(sentBody.generationConfig.responseMimeType, 'application/json');
-    assert.equal(sentBody.generationConfig.thinkingConfig.thinkingLevel, 'low');
-    assert.equal(sentBody.contents[0].role, 'user');
-    assert.equal(sentBody.contents[1].role, 'model');
-    assert.deepEqual(sentBody.contents.at(-1).parts.at(-1).inlineData, { mimeType: 'audio/webm', data: 'AQID' });
+    assert.equal(calls.length, 2, 'one ASR request and one text response request');
+    assert.match(calls[0].url, /api\.groq\.com\/openai\/v1\/audio\/transcriptions/u);
+    assert.equal(calls[0].init.body.get('model'), 'whisper-large-v3-turbo');
+    assert.match(calls[1].url, /generativelanguage\.googleapis\.com/u, 'the normal provider priority handles the transcript');
+    const chatBody = JSON.parse(calls[1].init.body);
+    assert.deepEqual(chatBody.contents.map(message => ({ role: message.role, content: message.parts[0].text })), [
+      { role: 'user', content: 'عندي قمصان' }, { role: 'model', content: 'ما الذي تريد معرفته؟' },
+      { role: 'user', content: 'كم بقي من القمصان؟' },
+    ]);
   } finally { globalThis.fetch = originalFetch; }
 });
 
