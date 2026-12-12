@@ -604,7 +604,7 @@ export default {
       if (await isManagerRoute(url.pathname)) {
         if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'not_found' }, 404);
         const adminUrl = new URL(request.url);
-        adminUrl.pathname = '/admin.html';
+        adminUrl.pathname = '/admin';
         const asset = await env.ASSETS.fetch(new Request(adminUrl, request));
         const headers = new Headers(asset.headers);
         headers.set('Cache-Control', 'no-store');

@@ -158,7 +158,7 @@ test('serves the manager page only through the configured concealed path', { ski
   const env = makeEnv(db, { ASSETS: assets });
   const manager = await worker.fetch(new Request(`${origin}${path}`), env);
   assert.equal(manager.status, 200);
-  assert.equal(await manager.text(), 'asset:/admin.html');
+  assert.equal(await manager.text(), 'asset:/admin');
   assert.equal(manager.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
   assert.equal(manager.headers.get('Cache-Control'), 'no-store');
   db.close();
