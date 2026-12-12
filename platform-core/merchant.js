@@ -101,8 +101,10 @@ async function readJson(request, maxBytes = MAX_JSON_BYTES) {
     return JSON.parse(decoder.decode(bytes));
   } catch { return null; }
 }
-async function derivePassword(password, salt, iterations = PASSWORD_ITERATIONS) {
+async function derivePassword(password, salt, iterations = PASSWORD_ITERATIONS, setStage = () => {}) {
+  setStage('pbkdf2_import_key');
   const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  setStage('pbkdf2_derive_bits');
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256));
 }
 function passwordValid(password) {
@@ -238,7 +240,7 @@ async function registerUnchecked(request, env, setStage) {
   const merchantId = crypto.randomUUID();
   const salt = crypto.getRandomValues(new Uint8Array(16));
   setStage('password_derivation');
-  const hash = await derivePassword(body.password, salt);
+  const hash = await derivePassword(body.password, salt, PASSWORD_ITERATIONS, setStage);
   let ownerNameCiphertext = null;
   let ownerContactCiphertext = null;
   let keyVersion = null;
