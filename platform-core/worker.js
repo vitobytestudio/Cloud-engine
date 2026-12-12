@@ -7,7 +7,7 @@ const LOGIN_WINDOW_SECONDS = 15 * 60;
 const LOGIN_BLOCK_SECONDS = 30 * 60;
 const LOGIN_MAX_ATTEMPTS = 5;
 const MAX_LOGIN_BODY_BYTES = 2048;
-const ADMIN_ROUTE_SHA256 = 'a5d2ffb6ac62eca13c5f02c9f5cfcb9790ae96b38a2de3dd79bb8698a1bac114';
+const ADMIN_ROUTE_SHA256 = 'f69bc843206dcd52b31e345604ea7f3a24a8f27ea04a43e1cb3a36c72b5e03a2';
 const ADMIN_ROUTE_LENGTH = 14;
 const encoder = new TextEncoder();
 
