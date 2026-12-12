@@ -285,6 +285,7 @@ async function startVoice() {
   if (mediaRecorder?.state === 'recording') { mediaRecorder.stop(); return; }
   if (!window.isSecureContext) return toast('يلزم اتصال HTTPS لتفعيل طلب إذن الميكروفون من المتصفح.', true);
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('التسجيل الصوتي غير مدعوم في هذا المتصفح.', true);
+  $('#voiceStatus').textContent = 'جارٍ طلب إذن الميكروفون من نافذة المتصفح…';
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
