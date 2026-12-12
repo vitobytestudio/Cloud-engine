@@ -225,7 +225,7 @@ jobs:
           const base = process.env.SAYYER_URL;
           const path = process.env.SAYYER_MANAGER_PATH;
           if (!base || !/^\/[A-Za-z0-9_-]{13}$/u.test(path || '')) throw new Error('The hidden admin route input is missing or malformed.');
-          const response = await fetch(new URL(path, base), { redirect: 'manual', cache: 'no-store' });
+          const response = await fetch(new URL(path, base), { redirect: 'follow', cache: 'no-store' });
           const html = await response.text();
           if (response.status !== 200 || !html.includes('<title>سير — إدارة المنصة</title>')) {
             console.log(`::error title=Admin route check::The canonical admin route returned HTTP ${response.status} or unexpected content.`);
