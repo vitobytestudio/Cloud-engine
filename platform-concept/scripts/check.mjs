@@ -48,6 +48,8 @@ assert.match(merchantJs, /showActionDialog|openActionDialog/, 'agent mutations r
 assert.match(merchantCss, /--merchant-orange|#ff681d/, 'merchant dashboard shares the Sayyer orange palette');
 assert.match(merchantHtml, /merchant-template\.css/, 'merchant dashboard loads the shared multi-page template styles');
 assert.match(merchantTemplateCss, /--ink:#172a27[\s\S]*\.sidebar\{position:fixed/, 'merchant dashboard inherits the reference template palette and shell');
+assert.match(merchantTemplateCss, /\.panel\.agent-teaser\{background:#151311/, 'the merchant dashboard keeps the agent entry card dark');
+assert.match(merchantTemplateCss, /\.operation-line-head[\s\S]*\.operation-line-fields/, 'operation items use grouped and responsive form cards');
 assert.doesNotMatch(merchantTemplateCss, /https?:\/\//, 'template dashboard styles use only local assets');
 for (const [stylesheet, css] of [['merchant.css', merchantCss], ['merchant-template.css', merchantTemplateCss]]) {
   for (const [, asset] of css.matchAll(/url\(['"]?(\/assets\/[^'")]+)['"]?\)/g)) {
@@ -58,7 +60,9 @@ for (const view of ['overview', 'sale', 'history', 'analytics', 'products', 'pur
   assert.match(merchantHtml, new RegExp(`data-view="${view}"`), `merchant navigation includes the ${view} page`);
 }
 assert.match(merchantHtml, /id="operationForm"[\s\S]*id="operationLines"[\s\S]*id="operationTotal"/, 'merchant dashboard supports multi-item sales and purchase entry');
+assert.match(merchantHtml, /id="operationEmpty"[\s\S]*id="analyticsChartEmpty"[\s\S]*id="purchaseStockEmpty"/, 'empty operation, analytics, and stock views offer clear guidance');
 assert.match(merchantHtml, /id="merchantSalesChart"[\s\S]*id="purchaseRows"/, 'merchant dashboard includes analytics and purchase history pages');
+assert.match(merchantHtml, /data-view="sale" data-operation-type="record_purchase"/, 'purchase shortcut opens the form in purchase mode');
 assert.match(merchantJs, /void_sale[\s\S]*void_purchase/, 'merchant records can be cancelled through the explicit confirmation flow');
 
 assert.doesNotMatch(publicHtml, /admin\.html|دخول الإدارة/u, 'public navigation does not expose manager-only resources');

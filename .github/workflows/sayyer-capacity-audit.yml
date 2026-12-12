@@ -1,0 +1,132 @@
+name: Sayyer shared D1 capacity audit
+
+on:
+  push:
+    branches: [arena/0c157bc6-cloud-engine]
+    paths:
+      - '.github/workflows/sayyer-capacity-audit.yml'
+      - 'platform-core/database/**'
+      - 'platform-core/scripts/prepare-cloudflare-production.mjs'
+      - 'platform-core/merchant.js'
+  schedule:
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sayyer-d1-capacity-audit
+  cancel-in-progress: false
+
+jobs:
+  read-only-capacity-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read shared D1 size and tenant-scoped row counts
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+          if (!token || !account) throw new Error('Cloudflare read credentials are not configured.');
+          const root = `https://api.cloudflare.com/client/v4/accounts/${account}`;
+          async function api(path, options = {}) {
+            const response = await fetch(root + path, { ...options, headers: {
+              Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(options.headers || {}),
+            } });
+            const payload = await response.json().catch(() => null);
+            if (!response.ok || payload?.success !== true) throw new Error(`Cloudflare read request failed (${response.status}).`);
+            return payload.result;
+          }
+          const databases = [];
+          for (let page = 1; page <= 20; page += 1) {
+            const result = await api(`/d1/database?page=${page}&per_page=100`);
+            if (!Array.isArray(result)) throw new Error('Unexpected D1 inventory response.');
+            databases.push(...result);
+            if (result.length < 100) break;
+          }
+          const control = databases.find(database => database.name === 'sayyer-control-plane');
+          const shard = databases.find(database => database.name === 'sayyer-tenant-shard-primary');
+          if (!control || !shard) throw new Error('Sayyer production D1 database inventory is incomplete.');
+          async function query(database, sql) {
+            const result = await api(`/d1/database/${database.uuid}/query`, {
+              method: 'POST', body: JSON.stringify({ sql, params: [] }),
+            });
+            const row = result?.[0]?.results?.[0];
+            if (!row) throw new Error('D1 capacity query returned no rows.');
+            return row;
+          }
+          const tenant = await query(shard, `SELECT
+            (SELECT COUNT(*) FROM tenant_state) AS tenants,
+            (SELECT COUNT(*) FROM products WHERE active = 1) AS active_products,
+            (SELECT COUNT(*) FROM sales) AS sales,
+            (SELECT COUNT(*) FROM purchases) AS purchases,
+            (SELECT COUNT(*) FROM sale_items) AS sale_lines,
+            (SELECT COUNT(*) FROM purchase_items) AS purchase_lines,
+            (SELECT COUNT(*) FROM inventory_movements) AS inventory_movements,
+            (SELECT COUNT(*) FROM sales WHERE created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')) AS sales_30d,
+            (SELECT COUNT(*) FROM purchases WHERE created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')) AS purchases_30d,
+            (SELECT COALESCE(ROUND(AVG(lines), 2), 0) FROM (
+              SELECT COUNT(*) AS lines FROM sale_items i JOIN sales s
+                ON s.tenant_id=i.tenant_id AND s.sale_id=i.sale_id
+                WHERE s.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')
+              UNION ALL
+              SELECT COUNT(*) AS lines FROM purchase_items i JOIN purchases p
+                ON p.tenant_id=i.tenant_id AND p.purchase_id=i.purchase_id
+                WHERE p.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')
+            )) AS avg_lines_30d`);
+          const controlCounts = await query(control, `SELECT
+            (SELECT COUNT(*) FROM stores) AS stores,
+            (SELECT COUNT(*) FROM merchant_ai_daily_usage) AS ai_usage_rows`);
+          const sizes = databases.map(database => Number(database.file_size) || 0);
+          const totalAccountBytes = sizes.reduce((sum, size) => sum + size, 0);
+          const targetStores = 500;
+          const invoicesPerStorePerDay = 1_000;
+          const targetInvoicesPerDay = targetStores * invoicesPerStorePerDay;
+          const averageLines = Math.max(1, Number(tenant.avg_lines_30d) || 3);
+          // A normal invoice mutates 3 rows per line (detail, stock balance, inventory ledger), plus header, tenant revision, and audit row.
+          const estimatedWriteRowsPerInvoice = lineCount => 3 * lineCount + 3;
+          const averageWriteRowsPerInvoice = estimatedWriteRowsPerInvoice(averageLines);
+          const worstCaseWriteRowsPerInvoice = estimatedWriteRowsPerInvoice(40);
+          const observedOperations30d = Number(tenant.sales_30d) + Number(tenant.purchases_30d);
+          const observedProjection30d = Number(tenant.tenants) > 0
+            ? Math.ceil(observedOperations30d * targetStores / Number(tenant.tenants) * averageWriteRowsPerInvoice)
+            : null;
+          const targetAverageWritesPerDay = targetInvoicesPerDay * averageWriteRowsPerInvoice;
+          const targetWorstWritesPerDay = targetInvoicesPerDay * worstCaseWriteRowsPerInvoice;
+          const targetAverageWritesPer30d = targetAverageWritesPerDay * 30;
+          const targetWorstWritesPer30d = targetWorstWritesPerDay * 30;
+          const freeDailyWriteQuota = 100_000;
+          const paidMonthlyWriteQuota = 50_000_000;
+          const fmt = value => Number(value || 0).toLocaleString('en-US');
+          const mib = value => `${(Number(value || 0) / 1_048_576).toFixed(2)} MiB`;
+          const observedLine = observedProjection30d === null
+            ? 'Current-activity projection unavailable (no tenant rows yet).'
+            : `Extrapolation from current 30-day activity to 500 similarly active merchants: ${fmt(observedProjection30d)} transaction-related writes per 30 days.`;
+          const summary = [
+            '# Sayyer shared D1 capacity (read-only)', '',
+            `- D1 databases in account: **${databases.length}**; listed aggregate file size: **${mib(totalAccountBytes)}** (metadata-reported).`,
+            `- Sayyer tenant shard: **${mib(shard.file_size)} / 500 MiB Free limit** or **${mib(shard.file_size)} / 10 GiB Paid limit**.`,
+            `- Tenant rows: **${fmt(tenant.tenants)}** in shared shard; control-plane stores: **${fmt(controlCounts.stores)}**. Design target: **${targetStores} merchants × ${fmt(invoicesPerStorePerDay)} sale/purchase invoices per merchant per day = ${fmt(targetInvoicesPerDay)} invoices/day**.`,
+            `- Current shard rows: active products ${fmt(tenant.active_products)}; sales ${fmt(tenant.sales)} (${fmt(tenant.sale_lines)} lines); purchases ${fmt(tenant.purchases)} (${fmt(tenant.purchase_lines)} lines); inventory movements ${fmt(tenant.inventory_movements)}.`,
+            `- Last 30 days: ${fmt(tenant.sales_30d)} sales + ${fmt(tenant.purchases_30d)} purchases; average transaction lines: ${averageLines}.`,
+            `- Estimated changed rows per invoice: **${averageWriteRowsPerInvoice}** at observed average; **${worstCaseWriteRowsPerInvoice}** at the current API validation maximum of 40 lines.`,
+            `- At the design target, average-line scenario: **${fmt(targetAverageWritesPerDay)} writes/day; ${fmt(targetAverageWritesPer30d)} per 30 days** (${(targetAverageWritesPerDay / freeDailyWriteQuota * 100).toFixed(0)}× Free daily allowance; ${(targetAverageWritesPer30d / paidMonthlyWriteQuota * 100).toFixed(0)}% of Paid monthly included writes).`,
+            `- At 40 lines on every invoice: **${fmt(targetWorstWritesPerDay)} writes/day; ${fmt(targetWorstWritesPer30d)} per 30 days** (${(targetWorstWritesPer30d / paidMonthlyWriteQuota * 100).toFixed(0)}× Paid monthly included writes). ${observedLine}`,
+            '- These are schema-based planning estimates, not per-merchant limits or a promise that D1 can sustain the load. They exclude other writes, retries, account workloads and billing details; verify actual usage against D1 Row Metrics. The scenarios also assume evenly sustained daily volume and do not size burst peaks.',
+            '',
+            'Read-only audit: no rows were inserted, updated, or deleted.',
+            'Limits reference: [D1 limits](https://github.com/cloudflare/cloudflare-docs/blob/production/src/content/docs/d1/platform/limits.mdx) · [D1 pricing](https://github.com/cloudflare/cloudflare-docs/blob/production/src/content/partials/workers/d1-pricing.mdx)',
+          ].join('\n');
+          await (await import('node:fs/promises')).writeFile(process.env.GITHUB_STEP_SUMMARY, summary);
+          console.log(`Capacity audit complete: databases=${databases.length}, shardBytes=${Number(shard.file_size)||0}, tenants=${Number(tenant.tenants)||0}, targetInvoicesPerDay=${targetInvoicesPerDay}, averageWritesPerDay=${targetAverageWritesPerDay}, worstCaseWritesPerDay=${targetWorstWritesPerDay}. No database rows were changed.`);
+          NODE

@@ -136,7 +136,11 @@ function money(minor, currency = 'DZD') {
 }
 function drawMerchantChart(sales) {
   const canvas = $('#merchantSalesChart');
+  const hasCompletedSales = (sales || []).some(sale => sale.status === 'completed');
+  if ($('#analyticsChartEmpty')) $('#analyticsChartEmpty').hidden = hasCompletedSales;
   if (!canvas) return;
+  canvas.hidden = !hasCompletedSales;
+  if (!hasCompletedSales) return;
   const bounds = canvas.getBoundingClientRect();
   if (!bounds.width || !bounds.height) return;
   const ratio = window.devicePixelRatio || 1;
@@ -167,20 +171,30 @@ function fillOperationProductSelect(product) {
   if (workspaceProducts.some(item => item.product_id === selected)) product.value = selected;
 }
 function addOperationLine() {
+  if (!workspaceProducts.length) return;
   const wrapper = document.createElement('div'); wrapper.className = 'operation-line'; wrapper.dataset.operationLine = '1';
+  const heading = document.createElement('div'); heading.className = 'operation-line-head';
+  const title = document.createElement('strong'); title.className = 'operation-line-title';
+  const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'operation-remove'; remove.textContent = 'حذف الصنف';
+  remove.addEventListener('click', () => {
+    if ($('#operationLines').children.length > 1) wrapper.remove();
+    [...document.querySelectorAll('.operation-line-title')].forEach((node, index) => { node.textContent = `الصنف ${index + 1}`; });
+    updateOperationTotal();
+  });
+  heading.append(title, remove);
+  const controls = document.createElement('div'); controls.className = 'operation-line-fields';
   const productLabel = document.createElement('label'); productLabel.className = 'dialog-field'; productLabel.textContent = 'المنتج';
   const product = document.createElement('select'); product.required = true; product.className = 'operation-product';
-  fillOperationProductSelect(product);
-  productLabel.append(product);
+  fillOperationProductSelect(product); productLabel.append(product);
   const quantityLabel = document.createElement('label'); quantityLabel.className = 'dialog-field'; quantityLabel.textContent = 'الكمية';
   const quantity = document.createElement('input'); quantity.type = 'number'; quantity.className = 'operation-quantity'; quantity.min = '1'; quantity.max = '100000'; quantity.step = '1'; quantity.value = '1'; quantity.required = true; quantityLabel.append(quantity);
   const priceLabel = document.createElement('label'); priceLabel.className = 'dialog-field'; priceLabel.textContent = 'سعر الوحدة بالدينار';
   const price = document.createElement('input'); price.type = 'number'; price.className = 'operation-price'; price.min = '0'; price.max = '1000000000'; price.step = '0.01'; price.required = true; priceLabel.append(price);
-  const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'row-action operation-remove'; remove.textContent = 'حذف الصنف';
-  remove.addEventListener('click', () => { if ($('#operationLines').children.length > 1) wrapper.remove(); updateOperationTotal(); });
-  wrapper.append(productLabel, quantityLabel, priceLabel, remove);
+  controls.append(productLabel, quantityLabel, priceLabel); wrapper.append(heading, controls);
   wrapper.querySelectorAll('input,select').forEach(input => input.addEventListener('input', updateOperationTotal));
-  $('#operationLines').append(wrapper); updateOperationTotal();
+  $('#operationLines').append(wrapper);
+  title.textContent = `الصنف ${$('#operationLines').children.length}`;
+  updateOperationTotal(); setOperationType();
 }
 function updateOperationTotal() {
   const total = [...document.querySelectorAll('[data-operation-line]')].reduce((sum, line) =>
@@ -189,6 +203,7 @@ function updateOperationTotal() {
 }
 function setOperationType() {
   const purchase = $('#operationType').value === 'record_purchase';
+  $('#operationFields').classList.toggle('purchase-mode', purchase);
   $('#supplierField').hidden = !purchase;
   $('#supplierField input').required = purchase;
   document.querySelectorAll('.operation-price').forEach(input => {
@@ -230,6 +245,10 @@ async function loadOverview() {
     $('#metricSales').textContent = String(data.summary.completed_sales || 0);
     const products = data.products || [];
     workspaceProducts = products;
+    const hasProducts = products.length > 0;
+    $('#operationEditor').hidden = !hasProducts;
+    $('#operationEmpty').hidden = hasProducts;
+    $('#purchaseStockEmpty').hidden = hasProducts;
     document.querySelectorAll('.operation-product').forEach(fillOperationProductSelect);
     $('#productList').replaceChildren();
     $('#inventoryRows').replaceChildren();
@@ -597,6 +616,10 @@ $('#logoutButton').addEventListener('click', async () => {
   csrfToken = ''; location.reload();
 });
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => selectView(button.dataset.view)));
+document.querySelectorAll('[data-operation-type]').forEach(button => button.addEventListener('click', () => {
+  $('#operationType').value = button.dataset.operationType;
+  setOperationType();
+}));
 $('#newProductButton').addEventListener('click', () => openActionDialog({ type: 'create_product', name: '', sku: '', stock: 0, retailPriceMinor: 0, wholesalePriceMinor: null }));
 $('#inventoryAddButton').addEventListener('click', () => openActionDialog({ type: 'create_product', name: '', sku: '', stock: 0, retailPriceMinor: 0, wholesalePriceMinor: null }));
 $('#merchantSettingsButton').addEventListener('click', () => openActionDialog({ type: 'update_store_settings',
