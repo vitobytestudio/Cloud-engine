@@ -225,9 +225,16 @@ jobs:
           const base = process.env.SAYYER_URL;
           const path = process.env.SAYYER_MANAGER_PATH;
           if (!base || !/^\/[A-Za-z0-9_-]{13}$/u.test(path || '')) throw new Error('The hidden admin route input is missing or malformed.');
-          const response = await fetch(new URL(path, base), { redirect: 'follow', cache: 'no-store' });
+          const requested = new URL(path, base);
+          const response = await fetch(requested, { redirect: 'manual', cache: 'no-store' });
           const html = await response.text();
           const hasAdminTitle = html.includes('<title>سير — إدارة المنصة</title>');
+          const location = response.headers.get('location');
+          if (location) {
+            const target = new URL(location, requested);
+            const pathHash = async value => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+            console.log(`::notice title=Admin route redirect::HTTP ${response.status}; targetHost=${target.host}; targetPathLength=${target.pathname.length}; targetPathHash=${await pathHash(target.pathname)}.`);
+          }
           if (response.status !== 200 || !hasAdminTitle) {
             const finalHost = new URL(response.url).host;
             const contentType = response.headers.get('content-type') || 'unknown';
