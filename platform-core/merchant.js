@@ -203,7 +203,7 @@ async function register(request, env) {
   catch (error) {
     const errorName = /^[A-Za-z]+$/u.test(error?.name || '') ? error.name : 'Error';
     console.error(`merchant_registration_unhandled stage=${stage} name=${errorName}`);
-    return json({ error: 'service_unavailable', diagnosticStage: stage }, 503);
+    return json({ error: 'service_unavailable', diagnosticStage: stage, diagnosticCode: errorName }, 503);
   }
 }
 
