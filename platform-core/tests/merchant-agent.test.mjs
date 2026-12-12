@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AI_MODELS, merchantAgentReply, parseAiKey } from '../merchant-agent.js';
+import { AI_MODELS, merchantAgentAudioReply, merchantAgentReply, parseAiKey } from '../merchant-agent.js';
 
 const originalFetch = globalThis.fetch;
 
@@ -111,6 +111,29 @@ test('keeps recent merchant and agent turns in the same conversation context', a
     ...history,
     { role: 'user', content: 'وما سعره؟' },
   ]);
+});
+
+test('handles voice understanding and reply in one Gemini request when available', async () => {
+  let calls = 0;
+  let sentBody;
+  globalThis.fetch = async (_url, init) => {
+    calls++;
+    sentBody = JSON.parse(init.body);
+    return providerResponse(JSON.stringify({ type: 'text', message: 'بقي لديك 12 قميصاً.', transcript: 'كم بقي من القمصان؟' }));
+  };
+  try {
+    const context = { store: { display_name: 'متجر تجريبي' }, summary: {}, stats: {}, products: [] };
+    const history = [{ role: 'user', content: 'عندي قمصان' }, { role: 'assistant', content: 'ما الذي تريد معرفته؟' }];
+    const result = await merchantAgentAudioReply({ AI_KEYS: JSON.stringify({ gemini: 'gemini-test-secret' }) },
+      context, new Uint8Array([1, 2, 3]), 'audio/webm', history);
+    assert.deepEqual(result, { message: 'بقي لديك 12 قميصاً.', transcript: 'كم بقي من القمصان؟' });
+    assert.equal(calls, 1, 'voice comprehension and response should use one provider round trip');
+    assert.equal(sentBody.generationConfig.responseMimeType, 'application/json');
+    assert.equal(sentBody.generationConfig.thinkingConfig.thinkingLevel, 'low');
+    assert.equal(sentBody.contents[0].role, 'user');
+    assert.equal(sentBody.contents[1].role, 'model');
+    assert.deepEqual(sentBody.contents.at(-1).parts.at(-1).inlineData, { mimeType: 'audio/webm', data: 'AQID' });
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test('uses CF_API_TOKEN for the Workers AI provider API fallback', async () => {

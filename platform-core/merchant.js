@@ -1,5 +1,5 @@
 import { encryptField, fieldKeyringFromEnv } from './field-crypto.js';
-import { hasConfiguredAiProvider, merchantAgentReply, transcribeMerchantAudio } from './merchant-agent.js';
+import { hasConfiguredAiProvider, merchantAgentAudioReply, merchantAgentReply } from './merchant-agent.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -662,14 +662,12 @@ async function api(request, env, pathname) {
     if (!hasConfiguredAiProvider(env)) return json({ error: 'transcription_unavailable' }, 503);
     const reservation = await reserveDailyAiMessage(env, session.store);
     if (!reservation.allowed) return dailyLimitResponse(reservation.usage);
-    const transcript = await transcribeMerchantAudio(env, bytes, mimeType);
-    if (!transcript) return json({ error: 'transcription_unavailable', aiUsage: reservation.usage }, 503);
     const history = agentHistoryFromHeader(request);
     const workspace = await loadWorkspace(env, session);
-    const result = await merchantAgentReply(env, { store: session.storeInfo, summary: workspace.summary,
-      stats: workspace.stats, products: workspace.products }, transcript, history);
-    return result.error ? json({ ...result, transcript, aiUsage: reservation.usage }, 503)
-      : json({ ...result, transcript, aiUsage: reservation.usage });
+    const result = await merchantAgentAudioReply(env, { store: session.storeInfo, summary: workspace.summary,
+      stats: workspace.stats, products: workspace.products }, bytes, mimeType, history);
+    return result.error ? json({ ...result, aiUsage: reservation.usage }, 503)
+      : json({ ...result, aiUsage: reservation.usage });
   }
   if (pathname === '/api/merchant/agent/action' && request.method === 'POST') return applyAgentAction(request, env, session);
   if (pathname.startsWith('/api/merchant/settings')) return json({ error: 'not_found' }, 404);
