@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Run a live AI provider check without deploying, or deploy the platform
+        description: Run a live AI provider check, a controlled quota probe, or deploy the platform
         type: choice
         required: true
         default: deploy
@@ -21,6 +21,7 @@ on:
           - deploy
           - ai-smoke
           - free-model-scan
+          - capacity-probe
 
 permissions:
   contents: read
@@ -31,7 +32,7 @@ concurrency:
 
 jobs:
   ai-smoke:
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'ai-smoke' || inputs.mode == 'free-model-scan') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'ai-smoke' || inputs.mode == 'free-model-scan' || inputs.mode == 'capacity-probe') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -51,9 +52,13 @@ jobs:
         if: ${{ inputs.mode == 'free-model-scan' }}
         working-directory: platform-core
         run: node scripts/scan-free-ai-models.mjs
+      - name: Probe one free model per provider for rate-limit headers
+        if: ${{ inputs.mode == 'capacity-probe' }}
+        working-directory: platform-core
+        run: node scripts/probe-ai-capacity.mjs
 
   deploy:
-    if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan')) }}
+    if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
