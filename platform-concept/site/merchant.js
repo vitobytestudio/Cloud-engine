@@ -10,6 +10,7 @@ let currentView = 'overview';
 let workspaceProducts = [];
 let recordingStartedAt = 0;
 let recordingClock = 0;
+const voiceObjectUrls = new Set();
 
 async function request(path, { method = 'GET', body, headers = {} } = {}) {
   const requestHeaders = new Headers(headers);
@@ -163,6 +164,33 @@ function addChatMessage(text, who = 'assistant') {
   $('#agentConversation').append(wrapper); wrapper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   return wrapper;
 }
+function addThinkingMessage() {
+  const wrapper = document.createElement('div'); wrapper.className = 'agent-message agent-assistant agent-pending';
+  const avatar = document.createElement('span'); avatar.className = 'agent-avatar'; avatar.textContent = '✳';
+  const bubble = document.createElement('p'); bubble.className = 'agent-thinking'; bubble.setAttribute('aria-label', 'وكيل سير يُعِدّ الرد');
+  bubble.innerHTML = '<span class="thinking-dot"></span><span class="thinking-dot"></span><span class="thinking-dot"></span><span class="visually-hidden">وكيل سير يُعِدّ الرد</span>';
+  wrapper.append(avatar, bubble); $('#agentConversation').append(wrapper);
+  wrapper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  return wrapper;
+}
+function addAudioMessage(blob) {
+  const wrapper = document.createElement('div'); wrapper.className = 'agent-message agent-user agent-audio-message';
+  const bubble = document.createElement('div'); bubble.className = 'voice-message-bubble';
+  const title = document.createElement('span'); title.className = 'voice-message-title'; title.textContent = 'رسالتك الصوتية';
+  const audio = document.createElement('audio'); audio.controls = true; audio.preload = 'metadata'; audio.playsInline = true;
+  audio.setAttribute('aria-label', 'استمع إلى رسالتك الصوتية');
+  const url = URL.createObjectURL(blob); voiceObjectUrls.add(url); audio.src = url;
+  bubble.append(title, audio); wrapper.append(bubble); $('#agentConversation').append(wrapper);
+  wrapper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  return wrapper;
+}
+function addAudioTranscript(messageNode, transcript) {
+  if (!transcript) return;
+  const details = document.createElement('details'); details.className = 'voice-transcript';
+  const summary = document.createElement('summary'); summary.textContent = 'عرض النص الذي التقطه الوكيل';
+  const text = document.createElement('p'); text.textContent = transcript;
+  details.append(summary, text); messageNode.querySelector('.voice-message-bubble')?.append(details);
+}
 function actionProductName(productId) { return workspaceProducts.find(product => product.product_id === productId)?.name || 'منتج'; }
 function actionLabel(action) {
   const labels = { create_product: `إضافة المنتج «${action.name || ''}»`, adjust_stock: `تعديل مخزون «${actionProductName(action.productId)}»`,
@@ -181,7 +209,7 @@ function actionDetails(action) {
 }
 async function askAgent(message) {
   addChatMessage(message, 'user');
-  const pending = addChatMessage('لحظة، أراجع بيانات نشاطك…', 'assistant'); pending.classList.add('agent-pending');
+  const pending = addThinkingMessage();
   try {
     const response = await request('/api/merchant/agent', { method: 'POST', body: { message } });
     const result = await response.json();
@@ -297,7 +325,7 @@ async function startVoice() {
       stream.getTracks().forEach(track => track.stop());
       clearInterval(recordingClock); $('#voiceButton').classList.remove('recording');
       $('#voiceButton').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"></path></svg>';
-      $('#voiceButton').setAttribute('aria-label', 'تسجيل رسالة صوتية'); $('#voiceStatus').textContent = 'جارٍ تفريغ الصوت وإرساله للوكيل…';
+      $('#voiceButton').setAttribute('aria-label', 'تسجيل رسالة صوتية'); $('#voiceStatus').textContent = 'وصلت رسالتك الصوتية.';
       const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' }); audioChunks = [];
       if (!blob.size || blob.size > 8 * 1024 * 1024) { $('#voiceStatus').textContent = 'الرسالة الصوتية فارغة أو أكبر من الحد المسموح.'; return; }
       await sendAudio(blob);
@@ -318,18 +346,18 @@ async function startVoice() {
   }
 }
 async function sendAudio(blob) {
-  addChatMessage('رسالة صوتية', 'user');
-  const pending = addChatMessage('أحوّل صوتك إلى نص ثم أراجع سؤالك…', 'assistant'); pending.classList.add('agent-pending');
+  const audioMessage = addAudioMessage(blob);
+  const pending = addThinkingMessage();
   try {
     const response = await request('/api/merchant/agent/audio', { method: 'POST', body: blob, headers: { 'Content-Type': blob.type.split(';')[0] || 'audio/webm' } });
     const result = await response.json(); pending.remove();
     setAgentUsage(result.aiUsage);
     if (response.status === 429 && result.error === 'daily_message_limit_reached') return addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant');
     if (!response.ok) return addChatMessage(result.error === 'transcription_unavailable' ? 'تعذّر تفريغ الصوت حالياً. جرّب الكتابة أو أعد المحاولة لاحقاً.' : 'تعذّر معالجة الرسالة الصوتية.', 'assistant');
-    addChatMessage(`سمعتك تقول: «${result.transcript}»`, 'user');
+    addAudioTranscript(audioMessage, result.transcript);
     const responseNode = addChatMessage(result.message || 'تمت مراجعة سؤالك.', 'assistant');
     if (result.proposedAction) showActionCard(responseNode, result.proposedAction);
-    $('#voiceStatus').textContent = 'تمت معالجة الرسالة. لا نخزّن الملف الصوتي.';
+    $('#voiceStatus').textContent = 'انتهت معالجة الرسالة.';
   } catch { pending.remove(); addChatMessage('تعذّر الاتصال بخدمة الصوت.', 'assistant'); }
 }
 
@@ -360,6 +388,7 @@ $('#merchantLoginForm').addEventListener('submit', async event => {
 });
 $('#agentForm').addEventListener('submit', async event => { event.preventDefault(); const message = $('#agentMessage').value.trim(); if (!message) return; $('#agentMessage').value = ''; await askAgent(message); });
 $('#voiceButton').addEventListener('click', startVoice);
+window.addEventListener('pagehide', () => { for (const url of voiceObjectUrls) URL.revokeObjectURL(url); voiceObjectUrls.clear(); });
 $('#productForm').addEventListener('submit', applyAction);
 $('#dialogClose').addEventListener('click', () => $('#productDialog').close());
 $('#actionCancel').addEventListener('click', () => $('#productDialog').close());
