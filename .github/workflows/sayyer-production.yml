@@ -76,16 +76,30 @@ jobs:
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
       - name: Check production control-plane schema and initial shard
         working-directory: platform-core
-        run: >-
-          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote
-          --config wrangler.production.generated.toml
-          --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('control-plane-0001','control-plane-0002','control-plane-0003','control-plane-0004','control-plane-0005')) AS expected_migrations, (SELECT state FROM data_shards WHERE shard_key='sayyer-primary') AS initial_shard_state, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('stores','store_shard_assignments','data_shards','merchant_accounts','merchant_ai_daily_usage')) AS required_tables;"
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('control-plane-0001','control-plane-0002','control-plane-0003','control-plane-0004','control-plane-0005')) AS expected_migrations, (SELECT state FROM data_shards WHERE shard_key='sayyer-primary') AS initial_shard_state, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('stores','store_shard_assignments','data_shards','merchant_accounts','merchant_ai_daily_usage')) AS required_tables;" --json)
+          printf '%s' "$result" | node --input-type=module -e '
+            let input = ""; for await (const chunk of process.stdin) input += chunk;
+            const row = JSON.parse(input)?.[0]?.results?.[0];
+            if (!row) throw new Error("Control-plane diagnostic returned no row.");
+            console.log(`::notice title=Production control plane::${JSON.stringify(row)}`);
+            if (row.expected_migrations !== 5 || row.initial_shard_state !== "ready" || row.required_tables !== 5) process.exit(1);
+          '
       - name: Check production tenant-shard schema
         working-directory: platform-core
-        run: >-
-          npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote
-          --config wrangler.production.generated.toml
-          --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version='tenant-shard-0001') AS expected_migration, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','offline_sync_receipts','tenant_audit_events')) AS required_tables;"
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version='tenant-shard-0001') AS expected_migration, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','offline_sync_receipts','tenant_audit_events')) AS required_tables;" --json)
+          printf '%s' "$result" | node --input-type=module -e '
+            let input = ""; for await (const chunk of process.stdin) input += chunk;
+            const row = JSON.parse(input)?.[0]?.results?.[0];
+            if (!row) throw new Error("Tenant-shard diagnostic returned no row.");
+            console.log(`::notice title=Production tenant shard::${JSON.stringify(row)}`);
+            if (row.expected_migration !== 1 || row.required_tables !== 9) process.exit(1);
+          '
 
   deploy:
     if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health')) }}
