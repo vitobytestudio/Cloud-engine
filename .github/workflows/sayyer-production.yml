@@ -211,23 +211,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
       SAYYER_MANAGER_PATH: ${{ inputs.manager_path }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Resolve canonical Sayyer production URL
-        id: prepare
-        working-directory: platform-core
-        env:
-          SAYYER_WORKER_NAME: sayyer
-        run: node scripts/prepare-cloudflare-production.mjs
       - name: Check the concealed admin route without printing it
         env:
-          SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
+          SAYYER_URL: https://sayyer.vitobytestudio.workers.dev
         run: |
           node --input-type=module <<'NODE'
           const base = process.env.SAYYER_URL;
