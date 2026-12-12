@@ -80,13 +80,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('control-plane-0001','control-plane-0002','control-plane-0003','control-plane-0004','control-plane-0005')) AS expected_migrations, (SELECT state FROM data_shards WHERE shard_key='sayyer-primary') AS initial_shard_state, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('stores','store_shard_assignments','data_shards','merchant_accounts','merchant_ai_daily_usage')) AS required_tables;" --json)
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('control-plane-0001','control-plane-0002','control-plane-0003','control-plane-0004','control-plane-0005')) AS expected_migrations, (SELECT state FROM data_shards WHERE shard_key='sayyer-primary') AS initial_shard_state, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('stores','store_shard_assignments','data_shards','merchant_accounts','merchant_ai_daily_usage','merchant_login_attempts','platform_audit_events','admin_accounts')) AS required_tables;" --json)
           printf '%s' "$result" | node --input-type=module -e '
             let input = ""; for await (const chunk of process.stdin) input += chunk;
             const row = JSON.parse(input)?.[0]?.results?.[0];
             if (!row) throw new Error("Control-plane diagnostic returned no row.");
             console.log(`::notice title=Production control plane::${JSON.stringify(row)}`);
-            if (row.expected_migrations !== 5 || row.initial_shard_state !== "ready" || row.required_tables !== 5) process.exit(1);
+            if (row.expected_migrations !== 5 || row.initial_shard_state !== "ready" || row.required_tables !== 8) process.exit(1);
           '
       - name: Check production tenant-shard schema
         working-directory: platform-core
@@ -101,6 +101,28 @@ jobs:
             console.log(`::notice title=Production tenant shard::${JSON.stringify(row)}`);
             if (row.expected_migration !== 1 || row.required_tables !== 9) process.exit(1);
           '
+      - name: Check production signup throttling table
+        working-directory: platform-core
+        shell: bash
+        env:
+          PROBE_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          attempt_key="db-health-registration-attempt-${PROBE_ID}"
+          now=$(date +%s)
+          cleanup_attempt() {
+            npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "DELETE FROM merchant_login_attempts WHERE attempt_key='${attempt_key}';" >/dev/null || true
+          }
+          trap cleanup_attempt EXIT
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT INTO merchant_login_attempts (attempt_key, window_started_at, attempts, blocked_until) VALUES ('${attempt_key}', ${now}, 1, NULL) ON CONFLICT(attempt_key) DO UPDATE SET attempts=CASE WHEN merchant_login_attempts.window_started_at <= ${now}-900 THEN 1 ELSE merchant_login_attempts.attempts+1 END, window_started_at=CASE WHEN merchant_login_attempts.window_started_at <= ${now}-900 THEN ${now} ELSE merchant_login_attempts.window_started_at END, blocked_until=NULL RETURNING attempts;" --json)
+          printf '%s' "$result" | node --input-type=module -e '
+            let input = ""; for await (const chunk of process.stdin) input += chunk;
+            const row = JSON.parse(input)?.[0]?.results?.[0];
+            if (!row || row.attempts !== 1) throw new Error("Registration throttling probe returned an unexpected result.");
+            console.log("::notice title=Production signup throttle::Synthetic rate-limit write succeeded.");
+          '
+          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "DELETE FROM merchant_login_attempts WHERE attempt_key='${attempt_key}';" >/dev/null
+          trap - EXIT
       - name: Exercise synthetic signup writes and remove the probe rows
         working-directory: platform-core
         shell: bash
