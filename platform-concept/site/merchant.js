@@ -281,25 +281,12 @@ function selectView(view) {
   $('#merchantSidebar').classList.remove('open'); $('#mobileBackdrop').hidden = true;
   if (view === 'agent') $('#agentMessage').focus();
 }
-function showVoicePermissionNotice(message) {
-  $('#voicePermissionMessage').textContent = message;
-  $('#voicePermissionNotice').hidden = false;
-  $('#voiceStatus').textContent = 'يلزم السماح للمتصفح باستخدام الميكروفون لإرسال الصوت.';
-}
-function microphoneSettingsHint() {
-  const agent = navigator.userAgent || '';
-  if (/iPhone|iPad|iPod/iu.test(agent)) return 'افتح aA بجانب عنوان الموقع ثم إعدادات الموقع، واجعل الميكروفون «سماح». ويمكنك تغيير الإذن من إعدادات iPhone > Safari > الميكروفون.';
-  if (/Android/iu.test(agent)) return 'افتح إعدادات الموقع من رمز القفل بجانب العنوان، ثم الأذونات > الميكروفون > سماح، وبعدها أعد المحاولة.';
-  return 'افتح إعدادات الموقع من رمز القفل أو رمز الإعدادات بجانب عنوان الصفحة، واجعل الميكروفون «سماح»، ثم أعد المحاولة.';
-}
 async function startVoice() {
   if (mediaRecorder?.state === 'recording') { mediaRecorder.stop(); return; }
-  if (!window.isSecureContext) return showVoicePermissionNotice('يلزم فتح مساحة النشاط عبر اتصال آمن HTTPS حتى يسمح المتصفح بالميكروفون.');
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return showVoicePermissionNotice('التسجيل الصوتي غير مدعوم في هذا المتصفح. افتح الصفحة في أحدث إصدار من Chrome أو Safari.');
+  if (!window.isSecureContext) return toast('يلزم اتصال HTTPS لتفعيل طلب إذن الميكروفون من المتصفح.', true);
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('التسجيل الصوتي غير مدعوم في هذا المتصفح.', true);
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    $('#voicePermissionNotice').hidden = true;
-    $('#voiceStatus').textContent = 'تم السماح بالميكروفون. اضغط على الزر لإيقاف التسجيل والإرسال.';
     const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
     const mimeType = candidates.find(type => MediaRecorder.isTypeSupported(type));
     mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
@@ -322,11 +309,11 @@ async function startVoice() {
   } catch (error) {
     const name = error?.name;
     const message = name === 'NotAllowedError' || name === 'SecurityError'
-      ? `لم يسمح المتصفح بالميكروفون. ${microphoneSettingsHint()}`
-      : name === 'NotFoundError' ? 'لم نعثر على ميكروفون متاح. وصّل ميكروفوناً وتحقق من إعدادات الجهاز.'
-        : name === 'NotReadableError' ? 'الميكروفون مشغول أو يتعذر تشغيله. أغلق التطبيقات الأخرى التي تستخدمه ثم أعد المحاولة.'
-          : 'تعذّر تشغيل الميكروفون. تحقق من إذن المتصفح واتصال الميكروفون ثم أعد المحاولة.';
-    showVoicePermissionNotice(message);
+      ? 'لم يمنح المتصفح إذن الميكروفون. اضغط «سماح» في نافذة الإذن التي تظهر من المتصفح.'
+      : name === 'NotFoundError' ? 'لم يتم العثور على ميكروفون متاح.'
+        : name === 'NotReadableError' ? 'الميكروفون مشغول أو يتعذر تشغيله الآن.'
+          : 'تعذّر تشغيل الميكروفون.';
+    toast(message, true);
   }
 }
 async function sendAudio(blob) {
@@ -372,7 +359,6 @@ $('#merchantLoginForm').addEventListener('submit', async event => {
 });
 $('#agentForm').addEventListener('submit', async event => { event.preventDefault(); const message = $('#agentMessage').value.trim(); if (!message) return; $('#agentMessage').value = ''; await askAgent(message); });
 $('#voiceButton').addEventListener('click', startVoice);
-$('#voiceRetryButton').addEventListener('click', () => { $('#voicePermissionNotice').hidden = true; void startVoice(); });
 $('#productForm').addEventListener('submit', applyAction);
 $('#dialogClose').addEventListener('click', () => $('#productDialog').close());
 $('#actionCancel').addEventListener('click', () => $('#productDialog').close());
