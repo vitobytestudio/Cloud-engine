@@ -174,7 +174,7 @@ jobs:
           const origin = new URL(base).origin;
           const response = await fetch(`${base}/api/merchant/register`, {
             method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ slug: `api-probe-${id}`, displayName: 'Synthetic registration probe', password: `Probe-Only-${id}-Synthetic` }),
+            body: JSON.stringify({ slug: `api-probe-${id}`, displayName: 'Synthetic registration probe', ownerName: 'Synthetic owner probe', ownerContact: `signup-probe-${id}@example.test`, password: `Probe-Only-${id}-Synthetic` }),
           });
           const result = await response.json().catch(() => ({}));
           if (response.status === 201) console.log('::notice title=Public signup API::Synthetic registration succeeded.');
