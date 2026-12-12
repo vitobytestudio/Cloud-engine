@@ -24,6 +24,11 @@ on:
           - capacity-probe
           - database-health
           - retire-legacy-worker
+          - admin-route-check
+      manager_path:
+        description: Hidden admin route to check (only used by admin-route-check)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -201,8 +206,45 @@ jobs:
         working-directory: platform-core
         run: node scripts/retire-legacy-sayyer-worker.mjs
 
+  admin-route-check:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'admin-route-check' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      SAYYER_MANAGER_PATH: ${{ inputs.manager_path }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve canonical Sayyer production URL
+        id: prepare
+        working-directory: platform-core
+        env:
+          SAYYER_WORKER_NAME: sayyer
+        run: node scripts/prepare-cloudflare-production.mjs
+      - name: Check the concealed admin route without printing it
+        env:
+          SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
+        run: |
+          node --input-type=module <<'NODE'
+          const base = process.env.SAYYER_URL;
+          const path = process.env.SAYYER_MANAGER_PATH;
+          if (!base || !/^\/[A-Za-z0-9_-]{13}$/u.test(path || '')) throw new Error('The hidden admin route input is missing or malformed.');
+          const response = await fetch(new URL(path, base), { redirect: 'manual', cache: 'no-store' });
+          const html = await response.text();
+          if (response.status !== 200 || !html.includes('<title>سير — إدارة المنصة</title>')) {
+            console.log(`::error title=Admin route check::The canonical admin route returned HTTP ${response.status} or unexpected content.`);
+            process.exitCode = 1;
+          } else {
+            console.log('::notice title=Admin route check::Canonical concealed admin route returned the expected management page (HTTP 200).');
+          }
+          NODE
+
   deploy:
-    if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health' && inputs.mode != 'retire-legacy-worker')) }}
+    if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health' && inputs.mode != 'retire-legacy-worker' && inputs.mode != 'admin-route-check')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
