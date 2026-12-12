@@ -100,6 +100,30 @@ jobs:
             console.log(`::notice title=Production tenant shard::${JSON.stringify(row)}`);
             if (row.expected_migration !== 1 || row.required_tables !== 9) process.exit(1);
           '
+      - name: Exercise synthetic signup writes and remove the probe rows
+        working-directory: platform-core
+        shell: bash
+        env:
+          PROBE_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          store_id="dbprobe-${PROBE_ID}"
+          slug="dbprobe-${PROBE_ID}"
+          merchant_id="merchant-probe-${PROBE_ID}"
+          assignment_id="assignment-probe-${PROBE_ID}"
+          event_id="event-probe-${PROBE_ID}"
+          request_id="signup-probe-${PROBE_ID}"
+          cleanup() {
+            npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "DELETE FROM platform_audit_events WHERE event_id='${event_id}'; DELETE FROM merchant_accounts WHERE merchant_id='${merchant_id}'; DELETE FROM store_shard_assignments WHERE assignment_id='${assignment_id}'; DELETE FROM stores WHERE store_id='${store_id}';" >/dev/null
+            npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "DELETE FROM tenant_state WHERE tenant_id='${store_id}';" >/dev/null
+          }
+          trap cleanup EXIT
+          npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "INSERT INTO tenant_state (tenant_id) VALUES ('${store_id}');" >/dev/null
+          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT INTO stores (store_id, slug, display_name, status, trial_started_at, trial_ends_at, created_by_admin_id) VALUES ('${store_id}', '${slug}', 'Synthetic database probe', 'trial', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now','+7 days'), 'platform-owner'); INSERT INTO store_shard_assignments (assignment_id, store_id, shard_key) VALUES ('${assignment_id}', '${store_id}', 'sayyer-primary'); INSERT INTO merchant_accounts (merchant_id, store_id, password_salt, password_hash, password_iterations) VALUES ('${merchant_id}', '${store_id}', 'synthetic-salt-012345', 'synthetic-hash-012345678901234567890123456789', 100000); INSERT INTO platform_audit_events (event_id, actor_admin_id, store_id, action, request_id, metadata_json) VALUES ('${event_id}', 'platform-owner', '${store_id}', 'store.created', '${request_id}', '{\"source\":\"db-health-probe\",\"status\":\"trial\"}');" >/dev/null
+          echo '::notice title=Production signup database::Synthetic tenant seed and control-plane signup writes succeeded.'
+          cleanup
+          trap - EXIT
+          echo '::notice title=Production signup database::Synthetic probe rows were removed from both databases.'
 
   deploy:
     if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health')) }}
