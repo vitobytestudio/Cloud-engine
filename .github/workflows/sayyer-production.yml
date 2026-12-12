@@ -73,7 +73,7 @@ jobs:
       - name: Resolve production D1 bindings for diagnostics
         id: prepare
         env:
-          SAYYER_WORKER_NAME: sayyer
+          SAYYER_WORKER_NAME: sayyer-platform
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
       - name: Check production control-plane schema and initial shard
         working-directory: platform-core
@@ -231,7 +231,7 @@ jobs:
       - name: Prepare dedicated D1 databases and production Worker bindings
         id: prepare
         env:
-          SAYYER_WORKER_NAME: sayyer
+          SAYYER_WORKER_NAME: sayyer-platform
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
       - name: Apply control-plane and tenant-shard migrations to the new production databases
         working-directory: platform-core
