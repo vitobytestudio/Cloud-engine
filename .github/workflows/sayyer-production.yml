@@ -92,7 +92,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version='tenant-shard-0001') AS expected_migration, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','offline_sync_receipts','tenant_audit_events')) AS required_tables;" --json)
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version='tenant-shard-0001') AS expected_migration, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','sync_receipts','tenant_audit_events')) AS required_tables;" --json)
           printf '%s' "$result" | node --input-type=module -e '
             let input = ""; for await (const chunk of process.stdin) input += chunk;
             const row = JSON.parse(input)?.[0]?.results?.[0];
