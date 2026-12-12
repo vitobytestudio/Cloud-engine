@@ -11,6 +11,19 @@ on:
   schedule:
     - cron: '23 7 * * 1'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Run a read-only capacity audit or clear the explicitly named preview database
+        required: true
+        type: choice
+        default: audit
+        options:
+          - audit
+          - clear-water-shop-preview
+      confirm_database:
+        description: For the preview clear only, type water-shop-template-preview-0c157bc6 exactly
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -21,6 +34,7 @@ concurrency:
 
 jobs:
   read-only-capacity-audit:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode == 'audit' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -155,3 +169,26 @@ jobs:
           }
           console.log(`Capacity audit complete: databases=${databases.length}, shardBytes=${Number(shard.file_size)||0}, tenants=${Number(tenant.tenants)||0}, targetInvoicesPerDay=${targetInvoicesPerDay}, averageWritesPerDay=${targetAverageWritesPerDay}, worstCaseWritesPerDay=${targetWorstWritesPerDay}. No database rows were changed.`);
           NODE
+
+  clear-water-shop-preview:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'clear-water-shop-preview' && inputs.confirm_database == 'water-shop-template-preview-0c157bc6' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      CONFIRM_DATABASE: ${{ inputs.confirm_database }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Clear only the confirmed preview database data
+        run: node .github/scripts/clear-water-shop-preview.mjs
+
+  reject-incorrect-clear-confirmation:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'clear-water-shop-preview' && inputs.confirm_database != 'water-shop-template-preview-0c157bc6' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject unsafe target
+        run: echo '::error::Confirmation must exactly match water-shop-template-preview-0c157bc6; no database was changed.' && exit 1
