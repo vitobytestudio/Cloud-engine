@@ -7,6 +7,9 @@ let pendingAction = null;
 let mediaRecorder = null;
 let audioChunks = [];
 let currentView = 'overview';
+let workspaceProducts = [];
+let recordingStartedAt = 0;
+let recordingClock = 0;
 
 async function request(path, { method = 'GET', body, headers = {} } = {}) {
   const requestHeaders = new Headers(headers);
@@ -125,6 +128,7 @@ async function loadOverview() {
     $('#metricLowStock').textContent = String(data.stats.low_stock_count || 0);
     $('#metricSales').textContent = String(data.summary.completed_sales || 0);
     const products = data.products || [];
+    workspaceProducts = products;
     $('#productList').replaceChildren();
     $('#inventoryRows').replaceChildren();
     if (!products.length) {
@@ -159,7 +163,22 @@ function addChatMessage(text, who = 'assistant') {
   $('#agentConversation').append(wrapper); wrapper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   return wrapper;
 }
-function actionLabel(action) { return action.type === 'create_product' ? `إضافة المنتج «${action.name || ''}»` : `تعديل مخزون المنتج ${action.productId || ''}`; }
+function actionProductName(productId) { return workspaceProducts.find(product => product.product_id === productId)?.name || 'منتج'; }
+function actionLabel(action) {
+  const labels = { create_product: `إضافة المنتج «${action.name || ''}»`, adjust_stock: `تعديل مخزون «${actionProductName(action.productId)}»`,
+    update_product: `تعديل بيانات «${actionProductName(action.productId)}»`, archive_product: `أرشفة «${actionProductName(action.productId)}»`,
+    record_sale: 'تسجيل عملية بيع', record_purchase: 'تسجيل عملية شراء' };
+  return labels[action.type] || 'إجراء على لوحة النشاط';
+}
+function actionDetails(action) {
+  if (action.type === 'create_product') return `${action.stock || 0} وحدة · سعر البيع ${money(action.retailPriceMinor)} · لن يضاف حتى توافق.`;
+  if (action.type === 'adjust_stock') return `${Number(action.delta) > 0 ? '+' : ''}${action.delta} وحدة · لن يتغير المخزون حتى توافق.`;
+  if (action.type === 'update_product') return 'تحديث الحقول المحددة فقط. لن يتغير شيء حتى توافق.';
+  if (action.type === 'archive_product') return 'سيختفي المنتج من قائمة المنتجات النشطة، مع الاحتفاظ بسجلاته السابقة.';
+  const quantity = action.items?.reduce((sum, item) => sum + Number(item.quantity || 0), 0) || 0;
+  const total = action.items?.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPriceMinor || 0), 0) || 0;
+  return `${action.type === 'record_sale' ? 'بيع' : 'شراء'} · ${quantity} وحدة · الإجمالي ${money(total)} · تغييرات المخزون ستظهر أدناه.`;
+}
 async function askAgent(message) {
   addChatMessage(message, 'user');
   const pending = addChatMessage('لحظة، أراجع بيانات نشاطك…', 'assistant'); pending.classList.add('agent-pending');
@@ -177,32 +196,49 @@ async function askAgent(message) {
 function showActionCard(messageNode, action) {
   const card = document.createElement('div'); card.className = 'action-card';
   const title = document.createElement('b'); title.textContent = actionLabel(action);
-  const description = document.createElement('p'); description.textContent = action.type === 'create_product'
-    ? `${action.stock || 0} وحدة · ${money(action.retailPriceMinor)} للسعر · لن يضاف حتى توافق.`
-    : `${Number(action.delta) > 0 ? '+' : ''}${action.delta} وحدة · لن يتغير المخزون حتى توافق.`;
-  const button = document.createElement('button'); button.type = 'button'; button.textContent = 'مراجعة وموافقة';
+  const description = document.createElement('p'); description.textContent = actionDetails(action);
+  const button = document.createElement('button'); button.type = 'button'; button.textContent = 'مراجعة التفاصيل والموافقة';
   button.addEventListener('click', () => openActionDialog(action));
   card.append(title, description, button); messageNode.append(card);
 }
 function openActionDialog(action) {
   pendingAction = action;
   const fields = $('#actionFields'); fields.replaceChildren();
-  $('#actionSummary').textContent = action.type === 'create_product' ? 'راجع بيانات المنتج قبل إضافته إلى مخزونك.' : 'راجع كمية التعديل قبل تطبيقها على المخزون.';
-  const addField = (key, label, value, type = 'text') => {
+  $('#actionSummary').textContent = `${actionLabel(action)} — ${actionDetails(action)}`;
+  const addField = (key, label, value, type = 'text', required = false) => {
     const wrapper = document.createElement('label'); wrapper.className = 'dialog-field'; wrapper.textContent = label;
-    const input = document.createElement('input'); input.name = key; input.type = type; input.value = value ?? ''; input.required = key === 'name' || key === 'delta';
-    if (type === 'number') { input.step = 'any'; input.min = key === 'delta' ? '-100000' : '0'; }
+    const input = document.createElement('input'); input.name = key; input.type = type; input.value = value ?? ''; input.required = required;
+    if (type === 'number') { input.step = key.startsWith('quantity_') || key === 'stock' || key === 'delta' ? '1' : '0.01'; input.min = key === 'delta' ? '-100000' : '0'; }
     wrapper.append(input); fields.append(wrapper);
   };
   if (action.type === 'create_product') {
-    addField('name', 'اسم المنتج', action.name);
+    addField('name', 'اسم المنتج', action.name, 'text', true);
     addField('sku', 'المعرّف (اختياري)', action.sku || '');
     addField('stock', 'الكمية الأولية', Number(action.stock || 0), 'number');
-    addField('retailPrice', 'سعر البيع بالدينار', (Number(action.retailPriceMinor || 0) / 100).toFixed(2), 'number');
+    addField('retailPrice', 'سعر البيع بالدينار', (Number(action.retailPriceMinor || 0) / 100).toFixed(2), 'number', true);
     addField('wholesalePrice', 'سعر الجملة بالدينار (اختياري)', action.wholesalePriceMinor == null ? '' : (Number(action.wholesalePriceMinor) / 100).toFixed(2), 'number');
-  } else {
-    addField('delta', 'تغيير الكمية (+ زيادة، − نقصان)', Number(action.delta || 0), 'number');
+  } else if (action.type === 'adjust_stock') {
+    addField('delta', 'تغيير الكمية (+ زيادة، − نقصان)', Number(action.delta || 0), 'number', true);
     addField('note', 'ملاحظة (اختياري)', action.note || '');
+  } else if (action.type === 'update_product') {
+    const product = workspaceProducts.find(item => item.product_id === action.productId) || {};
+    if (action.name !== undefined) addField('name', 'اسم المنتج', action.name, 'text', true);
+    if (action.sku !== undefined) addField('sku', 'المعرّف (اتركه فارغاً لإزالته)', action.sku || '');
+    if (action.retailPriceMinor !== undefined) addField('retailPrice', 'سعر البيع بالدينار', (Number(action.retailPriceMinor) / 100).toFixed(2), 'number', true);
+    if (action.wholesalePriceMinor !== undefined) addField('wholesalePrice', 'سعر الجملة بالدينار', action.wholesalePriceMinor == null ? '' : (Number(action.wholesalePriceMinor) / 100).toFixed(2), 'number');
+    if (!Object.keys(action).some(key => ['name', 'sku', 'retailPriceMinor', 'wholesalePriceMinor'].includes(key))) addField('name', 'اسم المنتج', product.name || '', 'text', true);
+  } else if (action.type === 'record_sale' || action.type === 'record_purchase') {
+    if (action.type === 'record_purchase') addField('supplierName', 'اسم المورّد', action.supplierName || 'مورد غير محدد', 'text', true);
+    const date = new Date(action.occurredAt || Date.now());
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+    const part = type => parts.find(value => value.type === type)?.value || '00';
+    addField('occurredAt', 'تاريخ ووقت العملية (توقيت الجزائر)', `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`, 'datetime-local', true);
+    (action.items || []).forEach((item, index) => {
+      const productName = actionProductName(item.productId);
+      const heading = document.createElement('strong'); heading.className = 'action-line-heading'; heading.textContent = `${productName} · المنتج ${index + 1}`; fields.append(heading);
+      addField(`quantity_${index}`, 'الكمية', item.quantity, 'number', true);
+      addField(`unitPrice_${index}`, action.type === 'record_purchase' ? 'تكلفة الوحدة بالدينار' : 'سعر الوحدة بالدينار', (Number(item.unitPriceMinor) / 100).toFixed(2), 'number', true);
+    });
   }
   $('#actionError').hidden = true;
   $('#productDialog').showModal();
@@ -216,11 +252,23 @@ async function applyAction(event) {
     const wholesale = values.wholesalePrice === '' ? null : Math.round(Number(values.wholesalePrice) * 100);
     action = { type: 'create_product', name: values.name, sku: values.sku, stock: Number(values.stock),
       retailPriceMinor: Math.round(Number(values.retailPrice) * 100), wholesalePriceMinor: wholesale };
-  } else action = { ...pendingAction, delta: Number(values.delta), note: values.note };
+  } else if (pendingAction.type === 'adjust_stock') action = { ...pendingAction, delta: Number(values.delta), note: values.note };
+  else if (pendingAction.type === 'update_product') {
+    action = { type: pendingAction.type, productId: pendingAction.productId };
+    if (pendingAction.name !== undefined) action.name = values.name;
+    if (pendingAction.sku !== undefined) action.sku = values.sku;
+    if (pendingAction.retailPriceMinor !== undefined) action.retailPriceMinor = Math.round(Number(values.retailPrice) * 100);
+    if (pendingAction.wholesalePriceMinor !== undefined) action.wholesalePriceMinor = values.wholesalePrice === '' ? null : Math.round(Number(values.wholesalePrice) * 100);
+  } else if (pendingAction.type === 'record_sale' || pendingAction.type === 'record_purchase') {
+    action = { type: pendingAction.type, occurredAt: new Date(`${values.occurredAt}:00+01:00`).toISOString(), items: pendingAction.items.map((item, index) => ({
+      productId: item.productId, quantity: Number(values[`quantity_${index}`]), unitPriceMinor: Math.round(Number(values[`unitPrice_${index}`]) * 100),
+    })) };
+    if (pendingAction.type === 'record_purchase') action.supplierName = values.supplierName;
+  } else action = { type: pendingAction.type, productId: pendingAction.productId };
   try {
     const response = await request('/api/merchant/agent/action', { method: 'POST', body: { action } });
     const result = await response.json();
-    if (!response.ok) { $('#actionError').hidden = false; $('#actionError').textContent = result.error === 'stock_conflict' ? 'تغيّر المخزون قبل تنفيذ الطلب. حدّث الصفحة وراجع الكمية.' : 'لم يتم تنفيذ التغيير. راجع المدخلات وحاول مجدداً.'; return; }
+    if (!response.ok) { $('#actionError').hidden = false; $('#actionError').textContent = result.error === 'stock_conflict' ? 'تغيّر المخزون قبل تنفيذ الطلب أو أن الكمية المتاحة غير كافية. حدّث البيانات وراجع الإجراء.' : 'لم يتم تنفيذ التغيير. راجع المدخلات وحاول مجدداً.'; return; }
     $('#productDialog').close(); pendingAction = null; toast('تم تنفيذ التغيير بعد موافقتك.'); await loadOverview();
   } catch { $('#actionError').hidden = false; $('#actionError').textContent = 'تعذّر الاتصال. لم يتم تأكيد تنفيذ التغيير.'; }
 }
@@ -245,12 +293,18 @@ async function startVoice() {
     mediaRecorder.ondataavailable = event => { if (event.data.size) audioChunks.push(event.data); };
     mediaRecorder.onstop = async () => {
       stream.getTracks().forEach(track => track.stop());
-      $('#voiceButton').classList.remove('recording'); $('#voiceButton').textContent = '🎙'; $('#voiceStatus').textContent = 'جارٍ تفريغ الصوت وإرساله للوكيل…';
+      clearInterval(recordingClock); $('#voiceButton').classList.remove('recording');
+      $('#voiceButton').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"></path></svg>';
+      $('#voiceButton').setAttribute('aria-label', 'تسجيل رسالة صوتية'); $('#voiceStatus').textContent = 'جارٍ تفريغ الصوت وإرساله للوكيل…';
       const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' }); audioChunks = [];
       if (!blob.size || blob.size > 8 * 1024 * 1024) { $('#voiceStatus').textContent = 'الرسالة الصوتية فارغة أو أكبر من الحد المسموح.'; return; }
       await sendAudio(blob);
     };
-    mediaRecorder.start(); $('#voiceButton').classList.add('recording'); $('#voiceButton').textContent = '■'; $('#voiceStatus').textContent = 'يسجل الآن — اضغط لإيقاف التسجيل.';
+    mediaRecorder.start(); recordingStartedAt = Date.now(); $('#voiceButton').classList.add('recording');
+    $('#voiceButton').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg>';
+    $('#voiceButton').setAttribute('aria-label', 'إيقاف وإرسال التسجيل');
+    $('#voiceStatus').textContent = 'يسجل الآن · ٠:٠٠ — اضغط لإيقاف التسجيل والإرسال.';
+    recordingClock = setInterval(() => { const seconds = Math.floor((Date.now() - recordingStartedAt) / 1000); $('#voiceStatus').textContent = `يسجل الآن · ${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')} — اضغط للإيقاف والإرسال.`; }, 1000);
   } catch { toast('اسمح باستخدام الميكروفون لإرسال رسالة صوتية.', true); }
 }
 async function sendAudio(blob) {

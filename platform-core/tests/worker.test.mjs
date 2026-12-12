@@ -527,6 +527,47 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and cannot 
   assert.equal(tenantSqlite.prepare("SELECT count(*) AS n FROM tenant_audit_events WHERE tenant_id = ? AND action = 'inventory.adjusted'")
     .get(product.tenant_id).n, 1);
   assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM tenant_state WHERE tenant_id = ?').get(product.tenant_id).n, 1);
+
+  const purchase = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'record_purchase', supplierName: 'مورد الأقمشة', occurredAt: new Date().toISOString(),
+      items: [{ productId: created.productId, quantity: 10, unitPriceMinor: 7000 }] } },
+  }), env);
+  assert.equal(purchase.status, 200, await purchase.clone().text());
+  const purchaseResult = await purchase.json();
+  assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM purchases WHERE tenant_id = ?').get(product.tenant_id).n, 1);
+  assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(product.tenant_id, created.productId).stock_on_hand, 18);
+  assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM inventory_movements WHERE tenant_id = ? AND source_id = ? AND reason = \'purchase\'')
+    .get(product.tenant_id, purchaseResult.recordId).n, 1);
+
+  const sale = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'record_sale', occurredAt: new Date().toISOString(),
+      items: [{ productId: created.productId, quantity: 2, unitPriceMinor: 12500 }] } },
+  }), env);
+  assert.equal(sale.status, 200, await sale.clone().text());
+  const saleResult = await sale.json();
+  assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(product.tenant_id, created.productId).stock_on_hand, 16);
+  assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM sale_items WHERE tenant_id = ? AND sale_id = ?')
+    .get(product.tenant_id, saleResult.recordId).n, 1);
+  const oversell = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'record_sale', items: [{ productId: created.productId, quantity: 999, unitPriceMinor: 100 }] } },
+  }), env);
+  assert.equal(oversell.status, 409);
+  assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM sales WHERE tenant_id = ?').get(product.tenant_id).n, 1);
+
+  const update = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'update_product', productId: created.productId, name: 'صندوق معدل', retailPriceMinor: 13000 } },
+  }), env);
+  assert.equal(update.status, 200, await update.clone().text());
+  assert.equal(tenantSqlite.prepare('SELECT name, retail_price_minor FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(product.tenant_id, created.productId).name, 'صندوق معدل');
+  const archive = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'archive_product', productId: created.productId } },
+  }), env);
+  assert.equal(archive.status, 200, await archive.clone().text());
+  assert.equal(tenantSqlite.prepare('SELECT active FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(product.tenant_id, created.productId).active, 0);
   db.close();
 });
 

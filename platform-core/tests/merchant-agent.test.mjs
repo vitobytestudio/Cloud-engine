@@ -72,6 +72,24 @@ test('uses the native Cloudflare Workers AI binding when provider API keys are a
   assert.equal(bindingCalled, true);
 });
 
+test('returns structured, confirmable purchase proposals while keeping ambiguity as plain text', async () => {
+  const responses = [
+    '{"type":"action","message":"سجّلت اقتراح شراء 500 قطعة بقيمة 150000 دج، راجع التفاصيل قبل التأكيد.","action":{"type":"record_purchase","supplierName":"مورد غير محدد","occurredAt":"2026-11-29T15:00:00+01:00","items":[{"productId":"product-1","quantity":500,"unitPriceMinor":30000}]}}',
+    '{"type":"text","message":"هل تقصد شراء المخزون أم تسجيل إيراد بيع؟ أحتاج توضيح نوع العملية."}',
+  ];
+  const env = { AI: { run: async () => ({ response: responses.shift() }) } };
+  const context = { store: { display_name: 'متجر تجريبي' }, summary: {}, stats: {},
+    products: [{ product_id: 'product-1', name: 'قميص', sku: 'SHIRT-1', stock_on_hand: 0, retail_price_minor: 50000 }] };
+  assert.deepEqual(await merchantAgentReply(env, context, 'اشترينا 500 قميص بمبلغ 150000 دج الساعة 3'), {
+    message: 'سجّلت اقتراح شراء 500 قطعة بقيمة 150000 دج، راجع التفاصيل قبل التأكيد.',
+    proposedAction: { type: 'record_purchase', supplierName: 'مورد غير محدد', occurredAt: '2026-11-29T15:00:00+01:00',
+      items: [{ productId: 'product-1', quantity: 500, unitPriceMinor: 30000 }] },
+  });
+  assert.deepEqual(await merchantAgentReply(env, context, 'وصلني 150000 دج واشتريت بضاعة'), {
+    message: 'هل تقصد شراء المخزون أم تسجيل إيراد بيع؟ أحتاج توضيح نوع العملية.',
+  });
+});
+
 test('uses CF_API_TOKEN for the Workers AI provider API fallback', async () => {
   let captured;
   globalThis.fetch = async (url, init) => {

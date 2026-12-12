@@ -345,6 +345,47 @@ function safeAction(action) {
       || (action.note !== undefined && note === null)) return null;
     return { type: action.type, productId, delta, note: note || '' };
   }
+  if (['update_product', 'archive_product'].includes(action.type)) {
+    const productId = cleanText(action.productId, 1, 64);
+    if (!productId) return null;
+    if (action.type === 'archive_product') return { type: action.type, productId };
+    const name = action.name === undefined ? undefined : cleanText(action.name, 1, 120);
+    const sku = action.sku === undefined ? undefined : (action.sku === '' || action.sku === null ? null : cleanText(action.sku, 1, 64));
+    const price = action.retailPriceMinor === undefined ? undefined : Number(action.retailPriceMinor);
+    const wholesale = action.wholesalePriceMinor === undefined ? undefined
+      : (action.wholesalePriceMinor === null ? null : Number(action.wholesalePriceMinor));
+    if (name === null || (action.sku !== undefined && action.sku !== '' && action.sku !== null && sku === null)
+      || (price !== undefined && (!Number.isSafeInteger(price) || price < 0 || price > 100_000_000_000))
+      || (wholesale !== undefined && wholesale !== null && (!Number.isSafeInteger(wholesale) || wholesale < 0 || wholesale > 100_000_000_000))
+      || (name === undefined && sku === undefined && price === undefined && wholesale === undefined)) return null;
+    return { type: action.type, productId, name, sku, price, wholesale };
+  }
+  if (action.type === 'record_sale' || action.type === 'record_purchase') {
+    if (!Array.isArray(action.items) || action.items.length < 1 || action.items.length > 40) return null;
+    const seen = new Set();
+    const items = [];
+    let totalMinor = 0;
+    for (const item of action.items) {
+      const productId = cleanText(item?.productId, 1, 64);
+      const quantity = Number(item?.quantity);
+      const unitPrice = Number(item?.unitPriceMinor);
+      if (!productId || seen.has(productId) || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100_000
+        || !Number.isSafeInteger(unitPrice) || unitPrice < 0 || unitPrice > 100_000_000_000) return null;
+      seen.add(productId);
+      totalMinor += quantity * unitPrice;
+      if (!Number.isSafeInteger(totalMinor)) return null;
+      items.push({ productId, quantity, unitPrice });
+    }
+    const occurredAt = action.occurredAt === undefined ? new Date().toISOString() : cleanText(action.occurredAt, 20, 40);
+    if (!occurredAt || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/u.test(occurredAt)
+      || !Number.isFinite(Date.parse(occurredAt))) return null;
+    const note = action.note === undefined ? '' : cleanText(action.note, 0, 240);
+    if (action.note !== undefined && note === null) return null;
+    const supplierName = action.type === 'record_purchase'
+      ? (action.supplierName === undefined ? 'مورد غير محدد' : cleanText(action.supplierName, 1, 160)) : null;
+    if (action.type === 'record_purchase' && !supplierName) return null;
+    return { type: action.type, items, occurredAt, note: note || '', supplierName };
+  }
   return null;
 }
 
@@ -391,6 +432,87 @@ async function applyAgentAction(request, env, session) {
       ]);
     } catch { return json({ error: 'action_failed' }, 409); }
     return json({ ok: true, action: 'product.created', productId }, 201);
+  }
+  if (action.type === 'update_product') {
+    const prior = await db.prepare('SELECT product_id FROM products WHERE tenant_id = ?1 AND product_id = ?2 AND active = 1')
+      .bind(tenantId, action.productId).first();
+    if (!prior) return json({ error: 'product_not_found' }, 404);
+    const updates = [];
+    const values = [];
+    if (action.name !== undefined) { updates.push('name = ?' + (values.length + 1)); values.push(action.name); }
+    if (action.sku !== undefined) { updates.push('sku = ?' + (values.length + 1)); values.push(action.sku); }
+    if (action.price !== undefined) { updates.push('retail_price_minor = ?' + (values.length + 1)); values.push(action.price); }
+    if (action.wholesale !== undefined) { updates.push('wholesale_price_minor = ?' + (values.length + 1)); values.push(action.wholesale); }
+    values.push(tenantId, action.productId);
+    try {
+      await db.batch([
+        db.prepare(`UPDATE products SET ${updates.join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE tenant_id = ?${values.length - 1} AND product_id = ?${values.length} AND active = 1`).bind(...values),
+        db.prepare("UPDATE tenant_state SET revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE tenant_id = ?1").bind(tenantId),
+        db.prepare("INSERT INTO tenant_audit_events (tenant_id, event_id, actor_id, action, request_id) VALUES (?1, ?2, ?3, 'product.updated', ?4)").bind(tenantId, auditId, session.sub, requestId),
+      ]);
+    } catch { return json({ error: 'action_failed' }, 409); }
+    return json({ ok: true, action: 'product.updated' });
+  }
+  if (action.type === 'archive_product') {
+    const archived = await db.prepare(`UPDATE products SET active = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE tenant_id = ?1 AND product_id = ?2 AND active = 1`).bind(tenantId, action.productId).run();
+    if (!(archived?.meta?.changes > 0 || archived?.changes > 0)) return json({ error: 'product_not_found' }, 404);
+    await db.batch([
+      db.prepare("UPDATE tenant_state SET revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE tenant_id = ?1").bind(tenantId),
+      db.prepare("INSERT INTO tenant_audit_events (tenant_id, event_id, actor_id, action, request_id) VALUES (?1, ?2, ?3, 'product.archived', ?4)").bind(tenantId, auditId, session.sub, requestId),
+    ]);
+    return json({ ok: true, action: 'product.archived' });
+  }
+  if (action.type === 'record_sale' || action.type === 'record_purchase') {
+    const isSale = action.type === 'record_sale';
+    const ids = action.items.map(item => item.productId);
+    const placeholders = ids.map((_, index) => `?${index + 2}`).join(',');
+    const found = await db.prepare(`SELECT product_id, name, stock_on_hand, cost_price_minor FROM products
+      WHERE tenant_id = ?1 AND active = 1 AND product_id IN (${placeholders})`).bind(tenantId, ...ids).all();
+    const byId = new Map((found.results || []).map(product => [product.product_id, product]));
+    if (byId.size !== action.items.length) return json({ error: 'product_not_found' }, 409);
+    if (isSale && action.items.some(item => byId.get(item.productId).stock_on_hand < item.quantity))
+      return json({ error: 'stock_conflict' }, 409);
+    const recordId = crypto.randomUUID();
+    const key = crypto.randomUUID();
+    const table = isSale ? 'sales' : 'purchases';
+    const itemTable = isSale ? 'sale_items' : 'purchase_items';
+    const priceColumn = isSale ? 'unit_price_minor' : 'unit_cost_minor';
+    const header = isSale
+      ? db.prepare(`INSERT INTO sales (tenant_id, sale_id, customer_type, occurred_at, created_by, idempotency_key)
+          SELECT ?1, ?2, 'retail', ?3, ?4, ?5 WHERE NOT EXISTS (
+            SELECT 1 FROM products WHERE tenant_id = ?1 AND active = 0 AND product_id IN (${ids.map((_, i) => `?${i + 6}`).join(',')})
+          ) ${action.items.map((_, index) => `AND (SELECT stock_on_hand FROM products WHERE tenant_id = ?1 AND product_id = ?${index + 6} AND active = 1) >= ?${index + 6 + ids.length}`).join(' ')}`)
+        .bind(tenantId, recordId, action.occurredAt, session.sub, key, ...ids, ...action.items.map(item => item.quantity))
+      : db.prepare(`INSERT INTO purchases (tenant_id, purchase_id, supplier_name, occurred_at, created_by, idempotency_key)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6)`).bind(tenantId, recordId, action.supplierName, action.occurredAt, session.sub, key);
+    const statements = [header];
+    for (let index = 0; index < action.items.length; index += 1) {
+      const item = action.items[index];
+      const product = byId.get(item.productId);
+      statements.push(db.prepare(`INSERT INTO ${itemTable} (tenant_id, ${isSale ? 'sale_id' : 'purchase_id'}, line_number, product_id, product_name_snapshot, quantity, ${priceColumn})
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM ${table} WHERE tenant_id = ?1 AND ${isSale ? 'sale_id' : 'purchase_id'} = ?2)`)
+        .bind(tenantId, recordId, index, item.productId, product.name, item.quantity, item.unitPrice));
+      statements.push(db.prepare(`UPDATE products SET stock_on_hand = stock_on_hand ${isSale ? '-' : '+'} ?1,
+        ${!isSale ? 'cost_price_minor = ?2,' : ''} updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE tenant_id = ?${!isSale ? '3' : '2'} AND product_id = ?${!isSale ? '4' : '3'} AND active = 1
+          AND EXISTS (SELECT 1 FROM ${table} WHERE tenant_id = ?${!isSale ? '3' : '2'} AND ${isSale ? 'sale_id' : 'purchase_id'} = ?${!isSale ? '5' : '4'})
+          ${isSale ? 'AND stock_on_hand >= ?1' : ''}`)
+        .bind(...(!isSale ? [item.quantity, item.unitPrice, tenantId, item.productId, recordId]
+          : [item.quantity, tenantId, item.productId, recordId])));
+      statements.push(db.prepare(`INSERT INTO inventory_movements
+        (tenant_id, movement_id, product_id, quantity_delta, reason, source_id, actor_id, occurred_at)
+        SELECT ?1, ?2, ?3, ?4, '${isSale ? 'sale' : 'purchase'}', ?5, ?6, ?7 WHERE changes() = 1`)
+        .bind(tenantId, crypto.randomUUID(), item.productId, isSale ? -item.quantity : item.quantity, recordId, session.sub, action.occurredAt));
+    }
+    statements.push(db.prepare("UPDATE tenant_state SET revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE tenant_id = ?1 AND EXISTS (SELECT 1 FROM " + table + " WHERE tenant_id = ?1 AND " + (isSale ? 'sale_id' : 'purchase_id') + " = ?2)").bind(tenantId, recordId));
+    statements.push(db.prepare(`INSERT INTO tenant_audit_events (tenant_id, event_id, actor_id, action, request_id)
+      SELECT ?1, ?2, ?3, '${isSale ? 'sale.created' : 'purchase.created'}', ?4 WHERE changes() = 1`).bind(tenantId, auditId, session.sub, requestId));
+    try {
+      const result = await db.batch(statements);
+      if (!(result[0]?.meta?.changes > 0 || result[0]?.changes > 0)) return json({ error: 'stock_conflict' }, 409);
+    } catch { return json({ error: 'action_failed' }, 409); }
+    return json({ ok: true, action: isSale ? 'sale.created' : 'purchase.created', recordId });
   }
   const prior = await db.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ?1 AND product_id = ?2 AND active = 1')
     .bind(tenantId, action.productId).first();
