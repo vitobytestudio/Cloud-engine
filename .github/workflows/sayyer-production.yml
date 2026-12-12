@@ -227,8 +227,11 @@ jobs:
           if (!base || !/^\/[A-Za-z0-9_-]{13}$/u.test(path || '')) throw new Error('The hidden admin route input is missing or malformed.');
           const response = await fetch(new URL(path, base), { redirect: 'follow', cache: 'no-store' });
           const html = await response.text();
-          if (response.status !== 200 || !html.includes('<title>سير — إدارة المنصة</title>')) {
-            console.log(`::error title=Admin route check::The canonical admin route returned HTTP ${response.status} or unexpected content.`);
+          const hasAdminTitle = html.includes('<title>سير — إدارة المنصة</title>');
+          if (response.status !== 200 || !hasAdminTitle) {
+            const finalHost = new URL(response.url).host;
+            const contentType = response.headers.get('content-type') || 'unknown';
+            console.log(`::error title=Admin route check::HTTP ${response.status}; redirected=${response.redirected}; finalHost=${finalHost}; hasAdminTitle=${hasAdminTitle}; contentType=${contentType}.`);
             process.exitCode = 1;
           } else {
             console.log('::notice title=Admin route check::Canonical concealed admin route returned the expected management page (HTTP 200).');
