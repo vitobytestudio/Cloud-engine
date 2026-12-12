@@ -51,7 +51,11 @@ test('tries every Gemini model before moving to Groq and keeps credentials out o
       ...AI_MODELS.gemini.map(() => 'generativelanguage.googleapis.com'), 'api.groq.com',
     ]);
     assert.equal(requests[0].headers['x-goog-api-key'], 'gemini-secret-value');
+    assert.equal(requests[0].body.generationConfig.thinkingConfig.thinkingLevel, 'low');
     assert.match(requests.at(-1).headers.Authorization, /^Bearer groq-secret-value$/u);
+    assert.equal(requests.at(-1).body.model, 'openai/gpt-oss-20b');
+    assert.equal(requests.at(-1).body.reasoning_effort, 'low');
+    assert.equal(requests.at(-1).body.reasoning_format, 'hidden');
     assert.equal(JSON.stringify(result).includes('secret-value'), false);
     assert.match(requests[0].body.systemInstruction.parts[0].text, /Settings are outside your access/u);
   } finally { globalThis.fetch = originalFetch; }

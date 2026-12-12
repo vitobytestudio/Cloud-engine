@@ -1,7 +1,7 @@
 const PROVIDER_ORDER = ['gemini', 'groq', 'openrouter', 'huggingface', 'workers_ai'];
 export const AI_MODELS = {
   gemini: ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite-preview', 'gemini-3-flash-preview', 'gemini-flash-lite-latest'],
-  groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'allam-2-7b'],
+  groq: ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'allam-2-7b'],
   openrouter: ['openrouter/free', 'meta-llama/llama-3.3-70b-instruct:free', 'google/gemma-3-27b-it:free', 'qwen/qwen3-235b-a22b:free'],
   huggingface: ['Qwen/Qwen2.5-72B-Instruct', 'meta-llama/Llama-3.3-70B-Instruct', 'Qwen/Qwen2.5-7B-Instruct'],
   workers_ai: ['@cf/meta/llama-3.1-8b-instruct'],
@@ -143,7 +143,8 @@ async function openAiChat(provider, credential, model, messages) {
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credential.key}` },
-    body: JSON.stringify({ model, messages, temperature: 0.35, max_tokens: 650 }),
+    body: JSON.stringify({ model, messages, temperature: 0.35, max_tokens: 650,
+      ...(provider === 'groq' && model.startsWith('openai/gpt-oss-') ? { reasoning_effort: 'low', reasoning_format: 'hidden' } : {}) }),
     signal: timeoutSignal(),
   });
   if (!response.ok) throw Object.assign(new Error('provider_unavailable'), { status: response.status });
@@ -162,7 +163,8 @@ async function geminiChat(credential, model, messages) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': credential.key },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents,
-      generationConfig: { temperature: 0.35, maxOutputTokens: 650 } }),
+      generationConfig: { temperature: 0.35, maxOutputTokens: 650,
+        ...( /^gemini-3(?:[.-])/u.test(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) } }),
     signal: timeoutSignal(),
   });
   if (!response.ok) throw Object.assign(new Error('provider_unavailable'), { status: response.status });
@@ -233,7 +235,8 @@ async function transcribeGemini(credential, model, bytes, mimeType) {
     body: JSON.stringify({ contents: [{ parts: [
       { text: 'Transcribe the spoken audio accurately in its original language and dialect. Return only the transcription; do not answer the speaker.' },
       { inlineData: { mimeType, data } },
-    ] }], generationConfig: { temperature: 0, maxOutputTokens: 700 } }), signal: timeoutSignal(),
+    ] }], generationConfig: { temperature: 0, maxOutputTokens: 700,
+      ...( /^gemini-3(?:[.-])/u.test(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) } }), signal: timeoutSignal(),
   });
   if (!response.ok) throw Object.assign(new Error('provider_unavailable'), { status: response.status });
   const payload = await response.json();
@@ -337,7 +340,7 @@ export async function merchantAgentReply(env, context, question) {
     id: product.product_id, name: product.name, sku: product.sku || '', stock: product.stock_on_hand,
     price: product.retail_price_minor, wholesalePrice: product.wholesale_price_minor,
   }));
-  const system = `You are Sayyer's operations agent for the merchant ${context.store.display_name}. Understand Arabic (including Algerian Darija), English and French. Answer in the user's language, naturally and concisely: default to one to three short sentences, avoid filler and repeated explanations, and expand only when the merchant asks for detail. You may help with inventory, products, wholesale orders, purchases, sales, and dashboard analysis. Settings are outside your access: never request, inspect, infer, reveal, or change settings, credentials, keys, security configuration, or account settings. Use only the supplied business facts; do not invent prices, stock, sales, or records. When the user asks for a supported write, propose an action but do not claim it has happened. The dashboard requires the merchant to approve every proposed change. Supported actions only: create_product with {name,sku,stock,retailPriceMinor,wholesalePriceMinor}; adjust_stock with {productId,delta,note}; update_product with {productId,name,sku,retailPriceMinor,wholesalePriceMinor}; archive_product with {productId}; record_sale with {items:[{productId,quantity,unitPriceMinor}],occurredAt,note}; record_purchase with those fields plus supplierName (use the explicit neutral label \"مورد غير محدد\" if the merchant did not provide a supplier). For sales and purchases, use only products matched unambiguously from supplied product facts and include every quantity and price that the merchant explicitly provided; never infer values or operation type. If product, operation type, or price details are ambiguous, ask a clarifying question and propose no action. Currency is DZD and all prices in action JSON are integer minor units (centimes), converting an explicitly stated whole-DZD amount to centimes. If a total is stated but item unit prices are omitted, only derive unit prices when the total divides exactly by total quantity; otherwise ask for clarification. For times, interpret clock times in Africa/Algiers; when no calendar date is stated use today's date only if context clearly implies today, otherwise ask. Put ISO-8601 timestamps with an explicit +01:00 offset. If no action is requested, return {"type":"text","message":"..."}. If a supported change is requested, return exactly one JSON object: {"type":"action","message":"...","action":{"type":"create_product"|"adjust_stock"|"update_product"|"archive_product"|"record_sale"|"record_purchase",...}}. Never emit settings actions.\nBusiness facts: ${JSON.stringify(context.summary)}\nProducts: ${JSON.stringify(products)}`;
+  const system = `You are Sayyer's operations agent for the merchant ${context.store.display_name}. Understand Arabic (including Algerian Darija), English and French. Answer in the user's language with enough detail to fully answer the request; do not make answers shorter just to appear faster. You may help with inventory, products, wholesale orders, purchases, sales, and dashboard analysis. Settings are outside your access: never request, inspect, infer, reveal, or change settings, credentials, keys, security configuration, or account settings. Use only the supplied business facts; do not invent prices, stock, sales, or records. When the user asks for a supported write, propose an action but do not claim it has happened. The dashboard requires the merchant to approve every proposed change. Supported actions only: create_product with {name,sku,stock,retailPriceMinor,wholesalePriceMinor}; adjust_stock with {productId,delta,note}; update_product with {productId,name,sku,retailPriceMinor,wholesalePriceMinor}; archive_product with {productId}; record_sale with {items:[{productId,quantity,unitPriceMinor}],occurredAt,note}; record_purchase with those fields plus supplierName (use the explicit neutral label \"مورد غير محدد\" if the merchant did not provide a supplier). For sales and purchases, use only products matched unambiguously from supplied product facts and include every quantity and price that the merchant explicitly provided; never infer values or operation type. If product, operation type, or price details are ambiguous, ask a clarifying question and propose no action. Currency is DZD and all prices in action JSON are integer minor units (centimes), converting an explicitly stated whole-DZD amount to centimes. If a total is stated but item unit prices are omitted, only derive unit prices when the total divides exactly by total quantity; otherwise ask for clarification. For times, interpret clock times in Africa/Algiers; when no calendar date is stated use today's date only if context clearly implies today, otherwise ask. Put ISO-8601 timestamps with an explicit +01:00 offset. If no action is requested, return {"type":"text","message":"..."}. If a supported change is requested, return exactly one JSON object: {"type":"action","message":"...","action":{"type":"create_product"|"adjust_stock"|"update_product"|"archive_product"|"record_sale"|"record_purchase",...}}. Never emit settings actions.\nBusiness facts: ${JSON.stringify(context.summary)}\nProducts: ${JSON.stringify(products)}`;
   const messages = [{ role: 'system', content: system }, { role: 'user', content: question }];
   const completion = await requestCompletion(env, fleet, messages);
   return completion ? parseActionEnvelope(completion) : { error: 'agent_temporarily_unavailable' };
