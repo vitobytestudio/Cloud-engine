@@ -233,10 +233,11 @@ async function registerUnchecked(request, env, setStage) {
   const shard = await env.CONTROL_PLANE_DB.prepare("SELECT shard_key FROM data_shards WHERE shard_key = ?1 AND state = 'ready'")
     .bind(env.INITIAL_TENANT_SHARD_KEY).first();
   if (!shard) return json({ error: 'registration_unavailable' }, 503);
-  setStage('password_hash');
+  setStage('password_material');
   const storeId = crypto.randomUUID();
   const merchantId = crypto.randomUUID();
   const salt = crypto.getRandomValues(new Uint8Array(16));
+  setStage('password_derivation');
   const hash = await derivePassword(body.password, salt);
   let ownerNameCiphertext = null;
   let ownerContactCiphertext = null;
