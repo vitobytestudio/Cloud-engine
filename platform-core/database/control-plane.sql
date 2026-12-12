@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS stores (
   store_id TEXT PRIMARY KEY,
   slug TEXT NOT NULL UNIQUE CHECK (length(slug) BETWEEN 2 AND 63 AND slug NOT GLOB '*[^a-z0-9-]*' AND substr(slug, 1, 1) <> '-' AND substr(slug, -1, 1) <> '-'),
   display_name TEXT NOT NULL CHECK (length(trim(display_name)) BETWEEN 1 AND 100),
+  theme TEXT NOT NULL DEFAULT 'orange' CHECK (theme IN ('orange', 'green')),
   owner_name_ciphertext TEXT,
   owner_contact_ciphertext TEXT,
   encryption_key_version INTEGER CHECK (encryption_key_version IS NULL OR encryption_key_version > 0),

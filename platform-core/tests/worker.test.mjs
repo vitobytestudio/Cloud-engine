@@ -515,7 +515,7 @@ test('serves merchant workspaces only through their private slug route and hides
   db.close();
 });
 
-test('agent actions are tenant-bound, require confirmation and CSRF, and cannot address settings', async () => {
+test('agent actions are tenant-bound, require confirmation and CSRF, and only expose whitelisted basic store settings', async () => {
   const { db, sqlite, tenantDb, tenantSqlite } = makeDatabase();
   const env = makeEnv(db, { TENANT_DATA_DB: tenantDb });
   const signup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
@@ -525,18 +525,33 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and cannot 
   const signupBody = await signup.json();
   const cookie = signup.headers.get('Set-Cookie').split(';')[0];
   const csrf = signupBody.csrfToken;
+  const profileUpdate = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'update_store_settings', displayName: 'مستودع التاجر', theme: 'green' } },
+  }), env);
+  assert.equal(profileUpdate.status, 200, await profileUpdate.clone().text());
+  const updatedSession = await worker.fetch(merchantRequest('/api/merchant/session', 'GET', { cookie }), env);
+  const updatedSessionBody = await updatedSession.json();
+  assert.equal(updatedSessionBody.store.displayName, 'مستودع التاجر');
+  assert.equal(updatedSessionBody.store.theme, 'green');
+  const forbiddenSecurityChange = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'change_password', password: 'unsafe' } },
+  }), env);
+  assert.equal(forbiddenSecurityChange.status, 400);
   const create = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
-    cookie, csrf, body: { action: { type: 'create_product', name: 'صندوق تجريبي', sku: 'BOX-1', stock: 5,
-      retailPriceMinor: 12500, wholesalePriceMinor: 10000 } },
+    cookie, csrf, body: { action: { type: 'create_product', name: 'صندوق تجريبي', description: 'وصف المنتج', sku: 'BOX-1',
+      unitCode: 'قطعة', stock: 5, retailPriceMinor: 12500, wholesalePriceMinor: 10000, costPriceMinor: 7000 } },
   }), env);
   assert.equal(create.status, 201);
   const created = await create.json();
   assert.equal((await (await worker.fetch(merchantRequest('/api/merchant/session', 'GET', { cookie }), env)).json()).store.slug,
     'stockroom-one');
   const tenantId = sqlite.prepare("SELECT store_id FROM stores WHERE slug = 'stockroom-one'").get()?.store_id;
-  const product = tenantSqlite.prepare('SELECT tenant_id, stock_on_hand FROM products WHERE product_id = ?').get(created.productId);
+  const product = tenantSqlite.prepare('SELECT tenant_id, stock_on_hand, description, unit_code, cost_price_minor FROM products WHERE product_id = ?').get(created.productId);
   assert.equal(product.tenant_id, tenantId);
   assert.equal(product.stock_on_hand, 5);
+  assert.equal(product.description, 'وصف المنتج');
+  assert.equal(product.unit_code, 'قطعة');
+  assert.equal(product.cost_price_minor, 7000);
   const noCsrf = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
     cookie, body: { action: { type: 'adjust_stock', productId: created.productId, delta: 2 } },
   }), env);
@@ -563,6 +578,12 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and cannot 
     .get(product.tenant_id, created.productId).stock_on_hand, 18);
   assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM inventory_movements WHERE tenant_id = ? AND source_id = ? AND reason = \'purchase\'')
     .get(product.tenant_id, purchaseResult.recordId).n, 1);
+  const overview = await worker.fetch(merchantRequest('/api/merchant/overview', 'GET', { cookie }), env);
+  assert.equal(overview.status, 200, await overview.clone().text());
+  const overviewBody = await overview.json();
+  assert.equal(overviewBody.purchases[0].purchase_id, purchaseResult.recordId);
+  assert.equal(overviewBody.summary.completed_purchases, 1);
+  assert.equal(overviewBody.summary.purchase_total_minor, 70000);
 
   const sale = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
     cookie, csrf, body: { action: { type: 'record_sale', occurredAt: new Date().toISOString(),
@@ -579,13 +600,51 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and cannot 
   }), env);
   assert.equal(oversell.status, 409);
   assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM sales WHERE tenant_id = ?').get(product.tenant_id).n, 1);
+  const voidSale = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'void_sale', recordId: saleResult.recordId } },
+  }), env);
+  assert.equal(voidSale.status, 200, await voidSale.clone().text());
+  assert.equal(tenantSqlite.prepare('SELECT status FROM sales WHERE tenant_id = ? AND sale_id = ?')
+    .get(product.tenant_id, saleResult.recordId).status, 'voided');
+  assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(product.tenant_id, created.productId).stock_on_hand, 18);
+  const reduceBeforePurchaseVoid = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'adjust_stock', productId: created.productId, delta: -14 } },
+  }), env);
+  assert.equal(reduceBeforePurchaseVoid.status, 200);
+  const unsafeVoidPurchase = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'void_purchase', recordId: purchaseResult.recordId } },
+  }), env);
+  assert.equal(unsafeVoidPurchase.status, 409);
+  assert.equal(tenantSqlite.prepare('SELECT status FROM purchases WHERE tenant_id = ? AND purchase_id = ?')
+    .get(product.tenant_id, purchaseResult.recordId).status, 'received');
+  assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(product.tenant_id, created.productId).stock_on_hand, 4);
+  const restoreBeforePurchaseVoid = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'adjust_stock', productId: created.productId, delta: 14 } },
+  }), env);
+  assert.equal(restoreBeforePurchaseVoid.status, 200);
+  const voidPurchase = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'void_purchase', recordId: purchaseResult.recordId } },
+  }), env);
+  assert.equal(voidPurchase.status, 200, await voidPurchase.clone().text());
+  assert.equal(tenantSqlite.prepare('SELECT status FROM purchases WHERE tenant_id = ? AND purchase_id = ?')
+    .get(product.tenant_id, purchaseResult.recordId).status, 'voided');
+  assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(product.tenant_id, created.productId).stock_on_hand, 8);
 
   const update = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
-    cookie, csrf, body: { action: { type: 'update_product', productId: created.productId, name: 'صندوق معدل', retailPriceMinor: 13000 } },
+    cookie, csrf, body: { action: { type: 'update_product', productId: created.productId, name: 'صندوق معدل', description: 'تحديث الوصف',
+      unitCode: 'حزمة', retailPriceMinor: 13000, costPriceMinor: null } },
   }), env);
   assert.equal(update.status, 200, await update.clone().text());
-  assert.equal(tenantSqlite.prepare('SELECT name, retail_price_minor FROM products WHERE tenant_id = ? AND product_id = ?')
-    .get(product.tenant_id, created.productId).name, 'صندوق معدل');
+  const editedProduct = tenantSqlite.prepare('SELECT name, description, unit_code, retail_price_minor, cost_price_minor FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(product.tenant_id, created.productId);
+  assert.equal(editedProduct.name, 'صندوق معدل');
+  assert.equal(editedProduct.description, 'تحديث الوصف');
+  assert.equal(editedProduct.unit_code, 'حزمة');
+  assert.equal(editedProduct.retail_price_minor, 13000);
+  assert.equal(editedProduct.cost_price_minor, null);
   const archive = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
     cookie, csrf, body: { action: { type: 'archive_product', productId: created.productId } },
   }), env);

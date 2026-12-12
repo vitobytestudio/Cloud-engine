@@ -16,6 +16,7 @@ const signupJs = await readFile(path.join(site, 'signup.js'), 'utf8');
 const merchantHtml = await readFile(path.join(site, 'merchant.html'), 'utf8');
 const merchantJs = await readFile(path.join(site, 'merchant.js'), 'utf8');
 const merchantCss = await readFile(path.join(site, 'merchant.css'), 'utf8');
+const merchantTemplateCss = await readFile(path.join(site, 'merchant-template.css'), 'utf8');
 const headers = await readFile(path.join(site, '_headers'), 'utf8');
 const wrangler = await readFile(path.join(root, 'wrangler.toml'), 'utf8');
 
@@ -45,6 +46,20 @@ assert.match(merchantJs, /X-CSRF-Token/, 'merchant mutations carry CSRF protecti
 assert.match(merchantJs, /getUserMedia\(\{ audio: true \}\)[\s\S]*\/api\/merchant\/agent\/audio/, 'merchant agent supports private voice recordings');
 assert.match(merchantJs, /showActionDialog|openActionDialog/, 'agent mutations require explicit merchant review');
 assert.match(merchantCss, /--merchant-orange|#ff681d/, 'merchant dashboard shares the Sayyer orange palette');
+assert.match(merchantHtml, /merchant-template\.css/, 'merchant dashboard loads the shared multi-page template styles');
+assert.match(merchantTemplateCss, /--ink:#172a27[\s\S]*\.sidebar\{position:fixed/, 'merchant dashboard inherits the reference template palette and shell');
+assert.doesNotMatch(merchantTemplateCss, /https?:\/\//, 'template dashboard styles use only local assets');
+for (const [stylesheet, css] of [['merchant.css', merchantCss], ['merchant-template.css', merchantTemplateCss]]) {
+  for (const [, asset] of css.matchAll(/url\(['"]?(\/assets\/[^'")]+)['"]?\)/g)) {
+    await access(path.join(site, asset.slice(1))).catch(() => assert.fail(`${stylesheet} references missing asset ${asset}`));
+  }
+}
+for (const view of ['overview', 'sale', 'history', 'analytics', 'products', 'purchases', 'agent']) {
+  assert.match(merchantHtml, new RegExp(`data-view="${view}"`), `merchant navigation includes the ${view} page`);
+}
+assert.match(merchantHtml, /id="operationForm"[\s\S]*id="operationLines"[\s\S]*id="operationTotal"/, 'merchant dashboard supports multi-item sales and purchase entry');
+assert.match(merchantHtml, /id="merchantSalesChart"[\s\S]*id="purchaseRows"/, 'merchant dashboard includes analytics and purchase history pages');
+assert.match(merchantJs, /void_sale[\s\S]*void_purchase/, 'merchant records can be cancelled through the explicit confirmation flow');
 
 assert.doesNotMatch(publicHtml, /admin\.html|دخول الإدارة/u, 'public navigation does not expose manager-only resources');
 assert.doesNotMatch(publicHtml, /<script(?![^>]*\bsrc=)[^>]*>/i, 'public HTML has no inline scripts');

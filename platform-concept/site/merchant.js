@@ -19,6 +19,7 @@ async function request(path, { method = 'GET', body, headers = {} } = {}) {
   if (csrfToken && method !== 'GET') requestHeaders.set('X-CSRF-Token', csrfToken);
   return fetch(path, { method, headers: requestHeaders, body: body instanceof Blob ? body : body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin', cache: 'no-store' });
 }
+function algiersDateTimeToIso(value) { return new Date(`${value}:00+01:00`).toISOString(); }
 function toast(message, error = false) {
   const node = $('#toast');
   node.textContent = message;
@@ -36,6 +37,7 @@ function showLogin(message = '') {
 }
 function setStore(data) {
   storeInfo = data;
+  document.documentElement.dataset.theme = data.theme === 'green' ? 'green' : 'orange';
   const first = [...(data.displayName || 'س')][0];
   $('#storeName').textContent = data.displayName;
   $('#storeAvatar').textContent = first;
@@ -132,12 +134,95 @@ function productRow(product) {
 function money(minor, currency = 'DZD') {
   return new Intl.NumberFormat('ar-DZ-u-nu-latn', { style: 'currency', currency, maximumFractionDigits: 2 }).format((Number(minor) || 0) / 100);
 }
+function drawMerchantChart(sales) {
+  const canvas = $('#merchantSalesChart');
+  if (!canvas) return;
+  const bounds = canvas.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, bounds.width * ratio); canvas.height = Math.max(1, bounds.height * ratio);
+  const context = canvas.getContext('2d'); context.scale(ratio, ratio);
+  const dateKey = date => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(); day.setDate(day.getDate() - (6 - index));
+    return dateKey(day);
+  });
+  const values = days.map(day => sales.filter(sale => sale.status === 'completed' && dateKey(new Date(sale.occurred_at)) === day)
+    .reduce((total, sale) => total + Number(sale.total_minor || 0), 0));
+  const width = bounds.width, height = bounds.height, pad = 22, max = Math.max(1, ...values);
+  context.clearRect(0, 0, width, height); context.strokeStyle = '#e9eeea'; context.lineWidth = 1;
+  for (let i = 0; i < 4; i++) { const y = pad + ((height - 2 * pad) * i / 3); context.beginPath(); context.moveTo(4, y); context.lineTo(width - 4, y); context.stroke(); }
+  context.beginPath(); values.forEach((value, index) => {
+    const x = pad + ((width - 2 * pad) * index / Math.max(1, values.length - 1));
+    const y = height - pad - ((height - 2 * pad) * value / max);
+    if (!index) context.moveTo(x, y); else context.lineTo(x, y);
+  });
+  context.strokeStyle = '#166b59'; context.lineWidth = 3; context.lineJoin = 'round'; context.stroke();
+}
+function fillOperationProductSelect(product) {
+  const selected = product.value;
+  product.replaceChildren();
+  for (const item of workspaceProducts) { const option = document.createElement('option'); option.value = item.product_id; option.textContent = item.name; product.append(option); }
+  if (!workspaceProducts.length) { const option = document.createElement('option'); option.value = ''; option.textContent = 'أضف منتجاً أولاً'; product.append(option); }
+  if (workspaceProducts.some(item => item.product_id === selected)) product.value = selected;
+}
+function addOperationLine() {
+  const wrapper = document.createElement('div'); wrapper.className = 'operation-line'; wrapper.dataset.operationLine = '1';
+  const productLabel = document.createElement('label'); productLabel.className = 'dialog-field'; productLabel.textContent = 'المنتج';
+  const product = document.createElement('select'); product.required = true; product.className = 'operation-product';
+  fillOperationProductSelect(product);
+  productLabel.append(product);
+  const quantityLabel = document.createElement('label'); quantityLabel.className = 'dialog-field'; quantityLabel.textContent = 'الكمية';
+  const quantity = document.createElement('input'); quantity.type = 'number'; quantity.className = 'operation-quantity'; quantity.min = '1'; quantity.max = '100000'; quantity.step = '1'; quantity.value = '1'; quantity.required = true; quantityLabel.append(quantity);
+  const priceLabel = document.createElement('label'); priceLabel.className = 'dialog-field'; priceLabel.textContent = 'سعر الوحدة بالدينار';
+  const price = document.createElement('input'); price.type = 'number'; price.className = 'operation-price'; price.min = '0'; price.max = '1000000000'; price.step = '0.01'; price.required = true; priceLabel.append(price);
+  const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'row-action operation-remove'; remove.textContent = 'حذف الصنف';
+  remove.addEventListener('click', () => { if ($('#operationLines').children.length > 1) wrapper.remove(); updateOperationTotal(); });
+  wrapper.append(productLabel, quantityLabel, priceLabel, remove);
+  wrapper.querySelectorAll('input,select').forEach(input => input.addEventListener('input', updateOperationTotal));
+  $('#operationLines').append(wrapper); updateOperationTotal();
+}
+function updateOperationTotal() {
+  const total = [...document.querySelectorAll('[data-operation-line]')].reduce((sum, line) =>
+    sum + Number(line.querySelector('.operation-quantity').value || 0) * Number(line.querySelector('.operation-price').value || 0), 0);
+  $('#operationTotal').textContent = money(Math.round(total * 100));
+}
+function setOperationType() {
+  const purchase = $('#operationType').value === 'record_purchase';
+  $('#supplierField').hidden = !purchase;
+  $('#supplierField input').required = purchase;
+  document.querySelectorAll('.operation-price').forEach(input => {
+    input.closest('label').firstChild.textContent = purchase ? 'تكلفة الوحدة بالدينار' : 'سعر الوحدة بالدينار';
+  });
+}
+function selectView(view) {
+  currentView = view;
+  const sectionView = view === 'products' ? 'inventory' : view;
+  for (const section of document.querySelectorAll('.view-section')) section.hidden = section.id !== `${sectionView}View`;
+  for (const button of document.querySelectorAll('.nav-item')) button.classList.toggle('active', button.dataset.view === view);
+  const labels = { overview: 'نظرة عامة', sale: 'تسجيل عملية', history: 'سجل العمليات', analytics: 'التقارير والتحليلات', products: 'المنتجات والأسعار', purchases: 'المشتريات والمخزون', agent: 'وكيل سير' };
+  $('#crumbView').textContent = labels[view] || labels.overview;
+  $('#merchantSidebar').classList.remove('open'); $('#mobileBackdrop').hidden = true;
+  if (view === 'agent') $('#agentMessage').focus();
+  if (view === 'sale' && !$('#operationLines').children.length) addOperationLine();
+  if (view === 'sale') {
+    setOperationType();
+    if (!$('#operationDate').value) {
+      const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+      const part = key => parts.find(value => value.type === key)?.value || '00';
+      $('#operationDate').value = `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
+    }
+  }
+  if (view === 'analytics') drawMerchantChart(workspaceSales);
+}
+let workspaceSales = [];
 async function loadOverview() {
   try {
     const response = await request('/api/merchant/overview');
     if (response.status === 401) return showLogin('انتهت الجلسة. سجّل الدخول مجدداً.');
     if (!response.ok) throw new Error('overview');
     const data = await response.json();
+    workspaceSales = data.sales || [];
     setStore(data.store);
     $('#metricProducts').textContent = String(data.stats.product_count || 0);
     $('#metricStock').textContent = new Intl.NumberFormat('en-US').format(data.stats.total_stock || 0);
@@ -145,6 +230,7 @@ async function loadOverview() {
     $('#metricSales').textContent = String(data.summary.completed_sales || 0);
     const products = data.products || [];
     workspaceProducts = products;
+    document.querySelectorAll('.operation-product').forEach(fillOperationProductSelect);
     $('#productList').replaceChildren();
     $('#inventoryRows').replaceChildren();
     if (!products.length) {
@@ -155,21 +241,74 @@ async function loadOverview() {
       for (const product of products.slice(0, 6)) $('#productList').append(productRow(product));
       for (const product of products) {
         const row = document.createElement('tr');
-        for (const value of [product.name, product.sku || '—', `${product.stock_on_hand} ${product.unit_code || 'وحدة'}`, money(product.wholesale_price_minor ?? product.retail_price_minor, product.currency)]) {
+        for (const value of [product.name, product.description || '—', product.sku || '—', product.unit_code || 'وحدة',
+          `${product.stock_on_hand} ${product.unit_code || 'وحدة'}`, money(product.retail_price_minor, product.currency),
+          money(product.wholesale_price_minor, product.currency), product.cost_price_minor == null ? '—' : money(product.cost_price_minor, product.currency)]) {
           const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
         }
         const status = document.createElement('td'); status.innerHTML = '<span class="status-dot">نشط</span>'; row.append(status);
+        const actions = document.createElement('td');
+        const edit = document.createElement('button'); edit.className = 'row-action'; edit.type = 'button'; edit.textContent = 'تعديل';
+        edit.addEventListener('click', () => openActionDialog({ type: 'update_product', productId: product.product_id,
+          name: product.name, description: product.description || '', sku: product.sku || '', unitCode: product.unit_code || 'unit',
+          retailPriceMinor: product.retail_price_minor, wholesalePriceMinor: product.wholesale_price_minor,
+          costPriceMinor: product.cost_price_minor }));
+        const adjust = document.createElement('button'); adjust.className = 'row-action'; adjust.type = 'button'; adjust.textContent = 'تعديل المخزون';
+        adjust.addEventListener('click', () => openActionDialog({ type: 'adjust_stock', productId: product.product_id, delta: 0, note: '' }));
+        const archive = document.createElement('button'); archive.className = 'row-action'; archive.type = 'button'; archive.textContent = 'أرشفة';
+        archive.addEventListener('click', () => openActionDialog({ type: 'archive_product', productId: product.product_id }));
+        actions.append(edit, adjust, archive); row.append(actions);
         $('#inventoryRows').append(row);
       }
     }
     $('#salesRows').replaceChildren();
-    $('#salesEmpty').hidden = data.sales?.length > 0;
-    for (const sale of data.sales || []) {
+    const transactions = [...(data.sales || []).map(item => ({ ...item, kind: 'sale', id: item.sale_id })),
+      ...(data.purchases || []).map(item => ({ ...item, kind: 'purchase', id: item.purchase_id }))]
+      .sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
+    $('#salesEmpty').hidden = transactions.length > 0;
+    for (const record of transactions) {
       const row = document.createElement('tr');
-      const values = [sale.sale_id.slice(0, 8), sale.customer_type === 'wholesale' ? 'جملة' : 'بيع', sale.status === 'completed' ? 'مكتملة' : 'ملغاة', money(sale.total_minor, sale.currency), new Intl.DateTimeFormat('ar-DZ-u-nu-latn').format(new Date(sale.occurred_at))];
+      const values = [record.id.slice(0, 8), record.kind === 'sale' ? 'بيع' : `شراء · ${record.supplier_name || 'مورد'}`,
+        record.status === 'completed' || record.status === 'received' ? 'مكتملة' : 'ملغاة', money(record.total_minor, record.currency),
+        new Intl.DateTimeFormat('ar-DZ-u-nu-latn').format(new Date(record.occurred_at))];
       for (const value of values) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
-      $('#salesRows').append(row);
+      const actionCell = document.createElement('td');
+      if ((record.kind === 'sale' && record.status === 'completed') || (record.kind === 'purchase' && record.status === 'received')) {
+        const cancel = document.createElement('button'); cancel.className = 'row-action'; cancel.type = 'button'; cancel.textContent = 'إلغاء';
+        cancel.addEventListener('click', () => openActionDialog({ type: record.kind === 'sale' ? 'void_sale' : 'void_purchase', recordId: record.id }));
+        actionCell.append(cancel);
+      } else actionCell.textContent = '—';
+      row.append(actionCell); $('#salesRows').append(row);
     }
+    $('#purchaseRows').replaceChildren();
+    $('#purchaseEmpty').hidden = (data.purchases || []).length > 0;
+    for (const purchase of data.purchases || []) {
+      const row = document.createElement('tr');
+      for (const value of [purchase.purchase_id.slice(0, 8), purchase.supplier_name || '—', purchase.status === 'received' ? 'مستلمة' : 'ملغاة',
+        money(purchase.total_minor, purchase.currency), new Intl.DateTimeFormat('ar-DZ-u-nu-latn').format(new Date(purchase.occurred_at))]) {
+        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+      }
+      const action = document.createElement('td');
+      if (purchase.status === 'received') { const cancel = document.createElement('button'); cancel.className = 'row-action'; cancel.type = 'button'; cancel.textContent = 'إلغاء';
+        cancel.addEventListener('click', () => openActionDialog({ type: 'void_purchase', recordId: purchase.purchase_id })); action.append(cancel); }
+      else action.textContent = '—';
+      row.append(action); $('#purchaseRows').append(row);
+    }
+    $('#purchaseStockRows').replaceChildren();
+    for (const product of products) {
+      const row = document.createElement('tr');
+      for (const value of [product.name, `${product.stock_on_hand} ${product.unit_code || 'وحدة'}`,
+        money(product.cost_price_minor ?? 0, product.currency), product.stock_on_hand <= 5 ? 'منخفض' : 'متوفر']) {
+        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+      }
+      $('#purchaseStockRows').append(row);
+    }
+    const summary = data.summary || {};
+    $('#analyticsRevenue').textContent = money(summary.sales_total_minor || 0);
+    $('#analyticsPurchases').textContent = money(summary.purchase_total_minor || 0);
+    $('#analyticsAverage').textContent = money(summary.completed_sales ? Math.round((summary.sales_total_minor || 0) / summary.completed_sales) : 0);
+    $('#analyticsProducts').textContent = String(data.stats.product_count || 0);
+    drawMerchantChart(data.sales || []);
   } catch { toast('تعذّر تحميل لوحة النشاط.', true); }
 }
 function addChatMessage(text, who = 'assistant') {
@@ -211,7 +350,9 @@ function actionProductName(productId) { return workspaceProducts.find(product =>
 function actionLabel(action) {
   const labels = { create_product: `إضافة المنتج «${action.name || ''}»`, adjust_stock: `تعديل مخزون «${actionProductName(action.productId)}»`,
     update_product: `تعديل بيانات «${actionProductName(action.productId)}»`, archive_product: `أرشفة «${actionProductName(action.productId)}»`,
-    record_sale: 'تسجيل عملية بيع', record_purchase: 'تسجيل عملية شراء' };
+    record_sale: 'تسجيل عملية بيع', record_purchase: 'تسجيل عملية شراء', update_store_settings: 'تعديل بيانات النشاط ومظهر اللوحة',
+    void_sale: `إلغاء عملية البيع ${String(action.recordId || '').slice(0, 8)}`,
+    void_purchase: `إلغاء فاتورة الشراء ${String(action.recordId || '').slice(0, 8)}` };
   return labels[action.type] || 'إجراء على لوحة النشاط';
 }
 function actionDetails(action) {
@@ -219,6 +360,8 @@ function actionDetails(action) {
   if (action.type === 'adjust_stock') return `${Number(action.delta) > 0 ? '+' : ''}${action.delta} وحدة · لن يتغير المخزون حتى توافق.`;
   if (action.type === 'update_product') return 'تحديث الحقول المحددة فقط. لن يتغير شيء حتى توافق.';
   if (action.type === 'archive_product') return 'سيختفي المنتج من قائمة المنتجات النشطة، مع الاحتفاظ بسجلاته السابقة.';
+  if (action.type === 'update_store_settings') return 'سيتم تحديث اسم النشاط أو لون اللوحة فقط. إعدادات كلمة المرور والأمان غير متاحة للوكيل.';
+  if (action.type === 'void_sale' || action.type === 'void_purchase') return 'سيُلغى السجل دون حذفه من سجل التدقيق، وسيُعكس أثره على المخزون عند الإمكان.';
   const quantity = action.items?.reduce((sum, item) => sum + Number(item.quantity || 0), 0) || 0;
   const total = action.items?.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPriceMinor || 0), 0) || 0;
   return `${action.type === 'record_sale' ? 'بيع' : 'شراء'} · ${quantity} وحدة · الإجمالي ${money(total)} · تغييرات المخزون ستظهر أدناه.`;
@@ -244,11 +387,13 @@ function showActionCard(messageNode, action) {
   const title = document.createElement('b'); title.textContent = actionLabel(action);
   const description = document.createElement('p'); description.textContent = actionDetails(action);
   const button = document.createElement('button'); button.type = 'button'; button.textContent = 'مراجعة التفاصيل والموافقة';
-  button.addEventListener('click', () => openActionDialog(action));
+  button.addEventListener('click', () => openActionDialog({ ...action, source: 'agent' }));
   card.append(title, description, button); messageNode.append(card);
 }
 function openActionDialog(action) {
   pendingAction = action;
+  $('#actionSourceLabel').textContent = action.source === 'agent' ? 'اقتراح من وكيل سير'
+    : action.type === 'update_store_settings' ? 'إعدادات النشاط الأساسية' : 'إدارة النشاط';
   const fields = $('#actionFields'); fields.replaceChildren();
   $('#actionSummary').textContent = `${actionLabel(action)} — ${actionDetails(action)}`;
   const addField = (key, label, value, type = 'text', required = false) => {
@@ -259,17 +404,33 @@ function openActionDialog(action) {
   };
   if (action.type === 'create_product') {
     addField('name', 'اسم المنتج', action.name, 'text', true);
+    addField('description', 'الوصف (اختياري)', action.description || '');
     addField('sku', 'المعرّف (اختياري)', action.sku || '');
+    addField('unitCode', 'الوحدة (مثال: وحدة، كغ، لتر)', action.unitCode || 'وحدة');
     addField('stock', 'الكمية الأولية', Number(action.stock || 0), 'number');
     addField('retailPrice', 'سعر البيع بالدينار', (Number(action.retailPriceMinor || 0) / 100).toFixed(2), 'number', true);
     addField('wholesalePrice', 'سعر الجملة بالدينار (اختياري)', action.wholesalePriceMinor == null ? '' : (Number(action.wholesalePriceMinor) / 100).toFixed(2), 'number');
+    addField('costPrice', 'تكلفة الشراء بالدينار (اختياري)', action.costPriceMinor == null ? '' : (Number(action.costPriceMinor) / 100).toFixed(2), 'number');
+  } else if (action.type === 'update_store_settings') {
+    if (action.displayName !== undefined) addField('displayName', 'اسم النشاط', action.displayName, 'text', true);
+    if (action.theme !== undefined) {
+      const wrapper = document.createElement('label'); wrapper.className = 'dialog-field'; wrapper.textContent = 'لون لوحة النشاط';
+      const select = document.createElement('select'); select.name = 'theme'; select.className = 'select-input';
+      for (const [value, label] of [['orange', 'أسود وبرتقالي'], ['green', 'أخضر وأبيض']]) {
+        const option = document.createElement('option'); option.value = value; option.textContent = label; option.selected = (action.theme || 'orange') === value; select.append(option);
+      }
+      wrapper.append(select); fields.append(wrapper);
+    }
   } else if (action.type === 'adjust_stock') {
     addField('delta', 'تغيير الكمية (+ زيادة، − نقصان)', Number(action.delta || 0), 'number', true);
     addField('note', 'ملاحظة (اختياري)', action.note || '');
   } else if (action.type === 'update_product') {
     const product = workspaceProducts.find(item => item.product_id === action.productId) || {};
     if (action.name !== undefined) addField('name', 'اسم المنتج', action.name, 'text', true);
+    if (action.description !== undefined) addField('description', 'الوصف', action.description || '');
     if (action.sku !== undefined) addField('sku', 'المعرّف (اتركه فارغاً لإزالته)', action.sku || '');
+    if (action.unitCode !== undefined) addField('unitCode', 'الوحدة', action.unitCode || 'unit');
+    if (action.costPriceMinor !== undefined) addField('costPrice', 'تكلفة الشراء بالدينار', action.costPriceMinor == null ? '' : (Number(action.costPriceMinor) / 100).toFixed(2), 'number');
     if (action.retailPriceMinor !== undefined) addField('retailPrice', 'سعر البيع بالدينار', (Number(action.retailPriceMinor) / 100).toFixed(2), 'number', true);
     if (action.wholesalePriceMinor !== undefined) addField('wholesalePrice', 'سعر الجملة بالدينار', action.wholesalePriceMinor == null ? '' : (Number(action.wholesalePriceMinor) / 100).toFixed(2), 'number');
     if (!Object.keys(action).some(key => ['name', 'sku', 'retailPriceMinor', 'wholesalePriceMinor'].includes(key))) addField('name', 'اسم المنتج', product.name || '', 'text', true);
@@ -294,22 +455,32 @@ async function applyAction(event) {
   if (!pendingAction) return;
   const values = Object.fromEntries(new FormData(event.currentTarget));
   let action;
-  if (pendingAction.type === 'create_product') {
+  if (pendingAction.type === 'update_store_settings') {
+    action = { type: pendingAction.type };
+    if (pendingAction.displayName !== undefined) action.displayName = values.displayName;
+    if (pendingAction.theme !== undefined) action.theme = values.theme;
+  } else if (pendingAction.type === 'create_product') {
     const wholesale = values.wholesalePrice === '' ? null : Math.round(Number(values.wholesalePrice) * 100);
-    action = { type: 'create_product', name: values.name, sku: values.sku, stock: Number(values.stock),
-      retailPriceMinor: Math.round(Number(values.retailPrice) * 100), wholesalePriceMinor: wholesale };
+    action = { type: 'create_product', name: values.name, description: values.description, sku: values.sku,
+      unitCode: values.unitCode, stock: Number(values.stock), retailPriceMinor: Math.round(Number(values.retailPrice) * 100),
+      wholesalePriceMinor: wholesale, costPriceMinor: values.costPrice === '' ? null : Math.round(Number(values.costPrice) * 100) };
   } else if (pendingAction.type === 'adjust_stock') action = { ...pendingAction, delta: Number(values.delta), note: values.note };
   else if (pendingAction.type === 'update_product') {
     action = { type: pendingAction.type, productId: pendingAction.productId };
     if (pendingAction.name !== undefined) action.name = values.name;
+    if (pendingAction.description !== undefined) action.description = values.description;
     if (pendingAction.sku !== undefined) action.sku = values.sku;
+    if (pendingAction.unitCode !== undefined) action.unitCode = values.unitCode;
     if (pendingAction.retailPriceMinor !== undefined) action.retailPriceMinor = Math.round(Number(values.retailPrice) * 100);
     if (pendingAction.wholesalePriceMinor !== undefined) action.wholesalePriceMinor = values.wholesalePrice === '' ? null : Math.round(Number(values.wholesalePrice) * 100);
+    if (pendingAction.costPriceMinor !== undefined) action.costPriceMinor = values.costPrice === '' ? null : Math.round(Number(values.costPrice) * 100);
   } else if (pendingAction.type === 'record_sale' || pendingAction.type === 'record_purchase') {
-    action = { type: pendingAction.type, occurredAt: new Date(`${values.occurredAt}:00+01:00`).toISOString(), items: pendingAction.items.map((item, index) => ({
+    action = { type: pendingAction.type, occurredAt: algiersDateTimeToIso(values.occurredAt), items: pendingAction.items.map((item, index) => ({
       productId: item.productId, quantity: Number(values[`quantity_${index}`]), unitPriceMinor: Math.round(Number(values[`unitPrice_${index}`]) * 100),
     })) };
     if (pendingAction.type === 'record_purchase') action.supplierName = values.supplierName;
+  } else if (pendingAction.type === 'void_sale' || pendingAction.type === 'void_purchase') {
+    action = { type: pendingAction.type, recordId: pendingAction.recordId };
   } else action = { type: pendingAction.type, productId: pendingAction.productId };
   try {
     const response = await request('/api/merchant/agent/action', { method: 'POST', body: { action } });
@@ -317,15 +488,6 @@ async function applyAction(event) {
     if (!response.ok) { $('#actionError').hidden = false; $('#actionError').textContent = result.error === 'stock_conflict' ? 'تغيّر المخزون قبل تنفيذ الطلب أو أن الكمية المتاحة غير كافية. حدّث البيانات وراجع الإجراء.' : 'لم يتم تنفيذ التغيير. راجع المدخلات وحاول مجدداً.'; return; }
     $('#productDialog').close(); pendingAction = null; toast('تم تنفيذ التغيير بعد موافقتك.'); await loadOverview();
   } catch { $('#actionError').hidden = false; $('#actionError').textContent = 'تعذّر الاتصال. لم يتم تأكيد تنفيذ التغيير.'; }
-}
-function selectView(view) {
-  currentView = view;
-  for (const section of document.querySelectorAll('.view-section')) section.hidden = section.id !== `${view}View`;
-  for (const button of document.querySelectorAll('.nav-item')) button.classList.toggle('active', button.dataset.view === view);
-  const labels = { overview: 'نظرة عامة', inventory: 'المخزون والمنتجات', sales: 'المبيعات والطلبات', agent: 'وكيل سير' };
-  $('#crumbView').textContent = labels[view] || labels.overview;
-  $('#merchantSidebar').classList.remove('open'); $('#mobileBackdrop').hidden = true;
-  if (view === 'agent') $('#agentMessage').focus();
 }
 async function startVoice() {
   if (mediaRecorder?.state === 'recording') { mediaRecorder.stop(); return; }
@@ -413,6 +575,21 @@ $('#agentForm').addEventListener('submit', async event => { event.preventDefault
 $('#voiceButton').addEventListener('click', startVoice);
 window.addEventListener('pagehide', () => { for (const url of voiceObjectUrls) URL.revokeObjectURL(url); voiceObjectUrls.clear(); });
 $('#productForm').addEventListener('submit', applyAction);
+$('#operationType').addEventListener('change', setOperationType);
+$('#addOperationLine').addEventListener('click', () => { addOperationLine(); setOperationType(); });
+$('#operationLines').addEventListener('input', updateOperationTotal);
+$('#operationForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const type = $('#operationType').value;
+  const items = [...document.querySelectorAll('[data-operation-line]')].map(line => ({
+    productId: line.querySelector('.operation-product').value,
+    quantity: Number(line.querySelector('.operation-quantity').value),
+    unitPriceMinor: Math.round(Number(line.querySelector('.operation-price').value) * 100),
+  }));
+  const action = { type, occurredAt: algiersDateTimeToIso($('#operationDate').value), items };
+  if (type === 'record_purchase') action.supplierName = $('#supplierField input').value.trim();
+  openActionDialog(action);
+});
 $('#dialogClose').addEventListener('click', () => $('#productDialog').close());
 $('#actionCancel').addEventListener('click', () => $('#productDialog').close());
 $('#logoutButton').addEventListener('click', async () => {
@@ -422,6 +599,8 @@ $('#logoutButton').addEventListener('click', async () => {
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => selectView(button.dataset.view)));
 $('#newProductButton').addEventListener('click', () => openActionDialog({ type: 'create_product', name: '', sku: '', stock: 0, retailPriceMinor: 0, wholesalePriceMinor: null }));
 $('#inventoryAddButton').addEventListener('click', () => openActionDialog({ type: 'create_product', name: '', sku: '', stock: 0, retailPriceMinor: 0, wholesalePriceMinor: null }));
+$('#merchantSettingsButton').addEventListener('click', () => openActionDialog({ type: 'update_store_settings',
+  displayName: storeInfo?.displayName || '', theme: storeInfo?.theme || 'orange' }));
 $('#menuButton').addEventListener('click', () => { $('#merchantSidebar').classList.add('open'); $('#mobileBackdrop').hidden = false; });
 $('#mobileBackdrop').addEventListener('click', () => { $('#merchantSidebar').classList.remove('open'); $('#mobileBackdrop').hidden = true; });
 $('#footerYear').textContent = String(new Date().getFullYear());

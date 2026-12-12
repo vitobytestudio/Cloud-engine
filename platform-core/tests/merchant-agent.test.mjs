@@ -57,7 +57,9 @@ test('tries every Gemini model before moving to Groq and keeps credentials out o
     assert.equal(requests.at(-1).body.reasoning_effort, 'low');
     assert.equal(requests.at(-1).body.reasoning_format, 'hidden');
     assert.equal(JSON.stringify(result).includes('secret-value'), false);
-    assert.match(requests[0].body.systemInstruction.parts[0].text, /Settings are outside your access/u);
+    assert.match(requests[0].body.systemInstruction.parts[0].text, /update_store_settings/u);
+    assert.match(requests[0].body.systemInstruction.parts[0].text, /passwords\/PINs/u);
+    assert.match(requests[0].body.systemInstruction.parts[0].text, /approve every proposed change/u);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -92,6 +94,16 @@ test('returns structured, confirmable purchase proposals while keeping ambiguity
   assert.deepEqual(await merchantAgentReply(env, context, 'وصلني 150000 دج واشتريت بضاعة'), {
     message: 'هل تقصد شراء المخزون أم تسجيل إيراد بيع؟ أحتاج توضيح نوع العملية.',
   });
+});
+
+test('proposes auditable sale cancellation as a confirmable action only when a record is identified', async () => {
+  const env = { AI: { run: async () => ({ response: JSON.stringify({
+    type: 'action', message: 'أقترح إلغاء سجل البيع المحدد بعد مراجعتك.',
+    action: { type: 'void_sale', recordId: 'sale-12345678' },
+  }) }) } };
+  const result = await merchantAgentReply(env, { store: { display_name: 'متجر تجريبي' }, summary: {}, stats: {}, products: [] }, 'ألغِ عملية البيع sale-12345678');
+  assert.deepEqual(result, { message: 'أقترح إلغاء سجل البيع المحدد بعد مراجعتك.',
+    proposedAction: { type: 'void_sale', recordId: 'sale-12345678' } });
 });
 
 test('keeps recent merchant and agent turns in the same conversation context', async () => {

@@ -131,7 +131,7 @@ async function authenticate(request, env, now = Date.now() / 1000) {
       || typeof session.csrf !== 'string') return null;
     const account = await env.CONTROL_PLANE_DB.prepare(`
       SELECT a.merchant_id, a.store_id, a.session_version, a.active,
-        s.slug, s.display_name, s.status, s.trial_ends_at,
+        s.slug, s.display_name, s.theme, s.status, s.trial_ends_at,
         sub.subscription_id, sub.starts_at AS subscription_starts_at, sub.ends_at AS subscription_ends_at,
         (SELECT latest.ends_at FROM subscriptions latest WHERE latest.store_id = s.store_id ORDER BY latest.ends_at DESC LIMIT 1) AS last_subscription_ends_at
       FROM merchant_accounts a JOIN stores s ON s.store_id = a.store_id
@@ -304,24 +304,45 @@ async function login(request, env) {
 async function loadWorkspace(env, session) {
   if (!env.TENANT_DATA_DB) throw new Error('data_unavailable');
   const id = session.store;
-  const [stats, products, sales] = await Promise.all([
+  const [stats, products, sales, purchases] = await Promise.all([
     env.TENANT_DATA_DB.prepare(`SELECT COUNT(*) AS product_count,
         COALESCE(SUM(stock_on_hand), 0) AS total_stock,
         SUM(CASE WHEN stock_on_hand <= 5 THEN 1 ELSE 0 END) AS low_stock_count
       FROM products WHERE tenant_id = ?1 AND active = 1`).bind(id).first(),
     env.TENANT_DATA_DB.prepare(`SELECT product_id, sku, name, description, unit_code, currency,
-        retail_price_minor, wholesale_price_minor, stock_on_hand, active, updated_at
-      FROM products WHERE tenant_id = ?1 AND active = 1 ORDER BY updated_at DESC LIMIT 80`).bind(id).all(),
+        retail_price_minor, wholesale_price_minor, cost_price_minor, stock_on_hand, active, updated_at
+      FROM products WHERE tenant_id = ?1 AND active = 1 ORDER BY updated_at DESC LIMIT 1000`).bind(id).all(),
     env.TENANT_DATA_DB.prepare(`SELECT s.sale_id, s.status, s.customer_type, s.currency, s.occurred_at,
-        COALESCE(SUM(i.quantity * i.unit_price_minor), 0) AS total_minor
+        COALESCE(SUM(i.quantity * i.unit_price_minor), 0) AS total_minor,
+        (SELECT json_group_array(json_object('productId', si.product_id, 'name', si.product_name_snapshot,
+          'quantity', si.quantity, 'unitPriceMinor', si.unit_price_minor)) FROM sale_items si
+          WHERE si.tenant_id = s.tenant_id AND si.sale_id = s.sale_id) AS items_json
       FROM sales s LEFT JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id
-      WHERE s.tenant_id = ?1 GROUP BY s.sale_id ORDER BY s.occurred_at DESC LIMIT 10`).bind(id).all(),
+      WHERE s.tenant_id = ?1 GROUP BY s.sale_id ORDER BY s.occurred_at DESC LIMIT 200`).bind(id).all(),
+    env.TENANT_DATA_DB.prepare(`SELECT p.purchase_id, p.supplier_name, p.status, p.currency, p.occurred_at,
+        COALESCE(SUM(i.quantity * i.unit_cost_minor), 0) AS total_minor,
+        (SELECT json_group_array(json_object('productId', pi.product_id, 'name', pi.product_name_snapshot,
+          'quantity', pi.quantity, 'unitCostMinor', pi.unit_cost_minor)) FROM purchase_items pi
+          WHERE pi.tenant_id = p.tenant_id AND pi.purchase_id = p.purchase_id) AS items_json
+      FROM purchases p LEFT JOIN purchase_items i ON i.tenant_id = p.tenant_id AND i.purchase_id = p.purchase_id
+      WHERE p.tenant_id = ?1 GROUP BY p.purchase_id ORDER BY p.occurred_at DESC LIMIT 200`).bind(id).all(),
   ]);
-  const summary = env.TENANT_DATA_DB.prepare(`SELECT COUNT(*) AS sales_count,
-      COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS completed_sales
-    FROM sales WHERE tenant_id = ?1`).bind(id).first();
+  const summary = env.TENANT_DATA_DB.prepare(`SELECT
+      (SELECT COUNT(*) FROM sales WHERE tenant_id = ?1 AND status = 'completed') AS completed_sales,
+      (SELECT COALESCE(SUM(i.quantity * i.unit_price_minor), 0) FROM sales s JOIN sale_items i
+        ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id WHERE s.tenant_id = ?1 AND s.status = 'completed') AS sales_total_minor,
+      (SELECT COUNT(*) FROM purchases WHERE tenant_id = ?1 AND status = 'received') AS completed_purchases,
+      (SELECT COALESCE(SUM(i.quantity * i.unit_cost_minor), 0) FROM purchases p JOIN purchase_items i
+        ON i.tenant_id = p.tenant_id AND i.purchase_id = p.purchase_id WHERE p.tenant_id = ?1 AND p.status = 'received') AS purchase_total_minor
+    FROM tenant_state WHERE tenant_id = ?1`).bind(id).first();
+  const parseItems = records => (records || []).map(record => {
+    let items = [];
+    try { items = JSON.parse(record.items_json || '[]'); } catch { /* malformed historical details are omitted from context */ }
+    const { items_json: _itemsJson, ...safeRecord } = record;
+    return { ...safeRecord, items };
+  });
   return { stats: stats || { product_count: 0, total_stock: 0, low_stock_count: 0 },
-    products: products.results || [], sales: sales.results || [], summary: await summary };
+    products: products.results || [], sales: parseItems(sales.results), purchases: parseItems(purchases.results), summary: await summary };
 }
 
 function safeAgentHistory(value) {
@@ -347,13 +368,29 @@ function safeAction(action) {
   if (action.type === 'create_product') {
     const name = cleanText(action.name, 1, 120);
     const sku = action.sku === '' || action.sku == null ? null : cleanText(action.sku, 1, 64);
+    const description = cleanText(action.description ?? '', 0, 500);
+    const unitCode = cleanText(action.unitCode ?? 'unit', 1, 24);
     const stock = Number(action.stock ?? 0);
     const price = Number(action.retailPriceMinor);
     const wholesale = action.wholesalePriceMinor == null ? null : Number(action.wholesalePriceMinor);
-    if (!name || (action.sku && !sku) || !Number.isSafeInteger(stock) || stock < 0 || stock > 1_000_000_000
+    const cost = action.costPriceMinor == null ? null : Number(action.costPriceMinor);
+    if (!name || description === null || !unitCode || (action.sku && !sku) || !Number.isSafeInteger(stock) || stock < 0 || stock > 1_000_000_000
       || !Number.isSafeInteger(price) || price < 0 || price > 100_000_000_000
-      || (wholesale !== null && (!Number.isSafeInteger(wholesale) || wholesale < 0 || wholesale > 100_000_000_000))) return null;
-    return { type: action.type, name, sku, stock, price, wholesale };
+      || (wholesale !== null && (!Number.isSafeInteger(wholesale) || wholesale < 0 || wholesale > 100_000_000_000))
+      || (cost !== null && (!Number.isSafeInteger(cost) || cost < 0 || cost > 100_000_000_000))) return null;
+    return { type: action.type, name, sku, description, unitCode, stock, price, wholesale, cost };
+  }
+  if (action.type === 'update_store_settings') {
+    const displayName = action.displayName === undefined ? undefined : cleanText(action.displayName, 1, 100);
+    const theme = action.theme === undefined ? undefined : action.theme;
+    if ((action.displayName !== undefined && !displayName)
+      || (theme !== undefined && !['orange', 'green'].includes(theme))
+      || (displayName === undefined && theme === undefined)) return null;
+    return { type: action.type, displayName, theme };
+  }
+  if (action.type === 'void_sale' || action.type === 'void_purchase') {
+    const recordId = cleanText(action.recordId, 1, 64);
+    return recordId ? { type: action.type, recordId } : null;
   }
   if (action.type === 'adjust_stock') {
     const productId = cleanText(action.productId, 1, 64);
@@ -372,11 +409,17 @@ function safeAction(action) {
     const price = action.retailPriceMinor === undefined ? undefined : Number(action.retailPriceMinor);
     const wholesale = action.wholesalePriceMinor === undefined ? undefined
       : (action.wholesalePriceMinor === null ? null : Number(action.wholesalePriceMinor));
+    const description = action.description === undefined ? undefined : cleanText(action.description, 0, 500);
+    const unitCode = action.unitCode === undefined ? undefined : cleanText(action.unitCode, 1, 24);
+    const cost = action.costPriceMinor === undefined ? undefined
+      : (action.costPriceMinor === null ? null : Number(action.costPriceMinor));
     if (name === null || (action.sku !== undefined && action.sku !== '' && action.sku !== null && sku === null)
+      || (action.description !== undefined && description === null) || (action.unitCode !== undefined && !unitCode)
       || (price !== undefined && (!Number.isSafeInteger(price) || price < 0 || price > 100_000_000_000))
       || (wholesale !== undefined && wholesale !== null && (!Number.isSafeInteger(wholesale) || wholesale < 0 || wholesale > 100_000_000_000))
-      || (name === undefined && sku === undefined && price === undefined && wholesale === undefined)) return null;
-    return { type: action.type, productId, name, sku, price, wholesale };
+      || (cost !== undefined && cost !== null && (!Number.isSafeInteger(cost) || cost < 0 || cost > 100_000_000_000))
+      || (name === undefined && sku === undefined && price === undefined && wholesale === undefined && description === undefined && unitCode === undefined && cost === undefined)) return null;
+    return { type: action.type, productId, name, sku, price, wholesale, description, unitCode, cost };
   }
   if (action.type === 'record_sale' || action.type === 'record_purchase') {
     if (!Array.isArray(action.items) || action.items.length < 1 || action.items.length > 40) return null;
@@ -432,14 +475,25 @@ async function applyAgentAction(request, env, session) {
   const tenantId = session.store;
   const requestId = crypto.randomUUID();
   const auditId = crypto.randomUUID();
+  if (action.type === 'update_store_settings') {
+    const result = await env.CONTROL_PLANE_DB.prepare(`UPDATE stores SET
+        display_name = COALESCE(?1, display_name), theme = COALESCE(?2, theme),
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE store_id = ?3`)
+      .bind(action.displayName ?? null, action.theme ?? null, tenantId).run();
+    if (!(result?.meta?.changes > 0 || result?.changes > 0)) return json({ error: 'store_not_found' }, 404);
+    return json({ ok: true, action: 'store.settings_updated', settings: {
+      displayName: action.displayName ?? session.storeInfo.display_name,
+      theme: action.theme ?? session.storeInfo.theme ?? 'orange' } });
+  }
   if (action.type === 'create_product') {
     const productId = crypto.randomUUID();
     try {
       await db.batch([
         db.prepare(`INSERT INTO products
-          (tenant_id, product_id, sku, name, retail_price_minor, wholesale_price_minor, stock_on_hand)
-          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`)
-          .bind(tenantId, productId, action.sku, action.name, action.price, action.wholesale, action.stock),
+          (tenant_id, product_id, sku, name, description, unit_code, retail_price_minor, wholesale_price_minor, cost_price_minor, stock_on_hand)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`)
+          .bind(tenantId, productId, action.sku, action.name, action.description, action.unitCode,
+            action.price, action.wholesale, action.cost, action.stock),
         ...(action.stock > 0 ? [db.prepare(`INSERT INTO inventory_movements
           (tenant_id, movement_id, product_id, quantity_delta, reason, source_id, occurred_at)
           VALUES (?1, ?2, ?3, ?4, 'manual_adjustment', ?3, ?5)`)
@@ -461,6 +515,9 @@ async function applyAgentAction(request, env, session) {
     if (action.sku !== undefined) { updates.push('sku = ?' + (values.length + 1)); values.push(action.sku); }
     if (action.price !== undefined) { updates.push('retail_price_minor = ?' + (values.length + 1)); values.push(action.price); }
     if (action.wholesale !== undefined) { updates.push('wholesale_price_minor = ?' + (values.length + 1)); values.push(action.wholesale); }
+    if (action.description !== undefined) { updates.push('description = ?' + (values.length + 1)); values.push(action.description); }
+    if (action.unitCode !== undefined) { updates.push('unit_code = ?' + (values.length + 1)); values.push(action.unitCode); }
+    if (action.cost !== undefined) { updates.push('cost_price_minor = ?' + (values.length + 1)); values.push(action.cost); }
     values.push(tenantId, action.productId);
     try {
       await db.batch([
@@ -480,6 +537,56 @@ async function applyAgentAction(request, env, session) {
       db.prepare("INSERT INTO tenant_audit_events (tenant_id, event_id, actor_id, action, request_id) VALUES (?1, ?2, ?3, 'product.archived', ?4)").bind(tenantId, auditId, session.sub, requestId),
     ]);
     return json({ ok: true, action: 'product.archived' });
+  }
+  if (action.type === 'void_sale' || action.type === 'void_purchase') {
+    const isSale = action.type === 'void_sale';
+    const table = isSale ? 'sales' : 'purchases';
+    const idColumn = isSale ? 'sale_id' : 'purchase_id';
+    const itemsTable = isSale ? 'sale_items' : 'purchase_items';
+    const items = await db.prepare(`SELECT product_id, quantity FROM ${itemsTable}
+      WHERE tenant_id = ?1 AND ${idColumn} = ?2 ORDER BY line_number`).bind(tenantId, action.recordId).all();
+    const header = await db.prepare(`SELECT status FROM ${table} WHERE tenant_id = ?1 AND ${idColumn} = ?2`)
+      .bind(tenantId, action.recordId).first();
+    if (!header || header.status !== (isSale ? 'completed' : 'received') || !items.results?.length)
+      return json({ error: 'record_not_found_or_already_voided' }, 404);
+    const rows = items.results;
+    if (!isSale) {
+      const insufficient = await db.prepare(`SELECT 1 FROM purchase_items pi JOIN products p
+        ON p.tenant_id = pi.tenant_id AND p.product_id = pi.product_id
+        WHERE pi.tenant_id = ?1 AND pi.purchase_id = ?2
+        GROUP BY pi.product_id, p.stock_on_hand HAVING p.stock_on_hand < SUM(pi.quantity) LIMIT 1`)
+        .bind(tenantId, action.recordId).first();
+      if (insufficient) return json({ error: 'stock_conflict' }, 409);
+    }
+    const stockGuard = isSale ? '' : `AND NOT EXISTS (
+      SELECT 1 FROM purchase_items pi JOIN products p
+        ON p.tenant_id = pi.tenant_id AND p.product_id = pi.product_id
+      WHERE pi.tenant_id = ?1 AND pi.purchase_id = ?2
+      GROUP BY pi.product_id, p.stock_on_hand HAVING p.stock_on_hand < SUM(pi.quantity)
+    )`;
+    const statements = [db.prepare(`UPDATE ${table} SET status = 'voided'
+      WHERE tenant_id = ?1 AND ${idColumn} = ?2 AND status = ?3 ${stockGuard}`)
+      .bind(tenantId, action.recordId, isSale ? 'completed' : 'received')];
+    for (const [index, item] of rows.entries()) {
+      const delta = isSale ? item.quantity : -item.quantity;
+      statements.push(db.prepare(`UPDATE products SET stock_on_hand = stock_on_hand + ?1,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE tenant_id = ?2 AND product_id = ?3 AND (?1 > 0 OR stock_on_hand >= -?1)
+          AND changes() = 1
+          AND EXISTS (SELECT 1 FROM ${table} WHERE tenant_id = ?2 AND ${idColumn} = ?4 AND status = 'voided')`)
+        .bind(delta, tenantId, item.product_id, action.recordId));
+      statements.push(db.prepare(`INSERT INTO inventory_movements
+        (tenant_id, movement_id, product_id, quantity_delta, reason, source_id, actor_id, occurred_at)
+        SELECT ?1, ?2, ?3, ?4, 'return', ?5, ?6, ?7 WHERE changes() = 1`)
+        .bind(tenantId, crypto.randomUUID(), item.product_id, delta, action.recordId, session.sub, new Date().toISOString()));
+    }
+    statements.push(db.prepare("UPDATE tenant_state SET revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE tenant_id = ?1 AND changes() = 1").bind(tenantId));
+    statements.push(db.prepare(`INSERT INTO tenant_audit_events (tenant_id, event_id, actor_id, action, request_id)
+      SELECT ?1, ?2, ?3, '${isSale ? 'sale.voided' : 'purchase.voided'}', ?4 WHERE changes() = 1`)
+      .bind(tenantId, auditId, session.sub, requestId));
+    const result = await db.batch(statements);
+    if (!(result[0]?.meta?.changes > 0 || result[0]?.changes > 0)) return json({ error: 'record_not_found_or_already_voided' }, 409);
+    return json({ ok: true, action: isSale ? 'sale.voided' : 'purchase.voided', recordId: action.recordId });
   }
   if (action.type === 'record_sale' || action.type === 'record_purchase') {
     const isSale = action.type === 'record_sale';
@@ -614,7 +721,7 @@ async function api(request, env, pathname) {
     return json({ authenticated: true,
       access: { allowed: session.accessAllowed, endsAt: session.accessEndsAt,
         reason: session.accessAllowed ? null : session.storeInfo.status },
-      store: { slug: session.slug, displayName: session.storeInfo.display_name, status: session.storeInfo.status,
+      store: { slug: session.slug, displayName: session.storeInfo.display_name, theme: session.storeInfo.theme || 'orange', status: session.storeInfo.status,
         trialEndsAt: session.storeInfo.trial_ends_at,
         subscriptionEndsAt: session.storeInfo.last_subscription_ends_at || session.storeInfo.subscription_ends_at },
       aiUsage, csrfToken: session.csrf });
@@ -626,7 +733,7 @@ async function api(request, env, pathname) {
     try {
       const workspace = await loadWorkspace(env, session);
       return json({ store: { slug: session.slug, displayName: session.storeInfo.display_name,
-        status: session.storeInfo.status, trialEndsAt: session.storeInfo.trial_ends_at }, ...workspace });
+        theme: session.storeInfo.theme || 'orange', status: session.storeInfo.status, trialEndsAt: session.storeInfo.trial_ends_at }, ...workspace });
     } catch { return json({ error: 'workspace_unavailable' }, 503); }
   }
   if (pathname === '/api/merchant/products' && request.method === 'GET') {
@@ -643,7 +750,8 @@ async function api(request, env, pathname) {
       const workspace = await loadWorkspace(env, session);
       const reservation = await reserveDailyAiMessage(env, session.store);
       if (!reservation.allowed) return dailyLimitResponse(reservation.usage);
-      const result = await merchantAgentReply(env, { store: session.storeInfo, summary: workspace.summary,
+      const result = await merchantAgentReply(env, { store: session.storeInfo,
+        summary: { ...workspace.summary, recentSales: workspace.sales.slice(0, 30), recentPurchases: workspace.purchases.slice(0, 30) },
         stats: workspace.stats, products: workspace.products }, question, history);
       if (result.error === 'agent_unavailable') {
         const aiUsage = await releaseDailyAiMessage(env, session.store, reservation.usageDate);
@@ -664,7 +772,8 @@ async function api(request, env, pathname) {
     if (!reservation.allowed) return dailyLimitResponse(reservation.usage);
     const history = agentHistoryFromHeader(request);
     const workspace = await loadWorkspace(env, session);
-    const result = await merchantAgentAudioReply(env, { store: session.storeInfo, summary: workspace.summary,
+    const result = await merchantAgentAudioReply(env, { store: session.storeInfo,
+      summary: { ...workspace.summary, recentSales: workspace.sales.slice(0, 30), recentPurchases: workspace.purchases.slice(0, 30) },
       stats: workspace.stats, products: workspace.products }, bytes, mimeType, history);
     return result.error ? json({ ...result, aiUsage: reservation.usage }, 503)
       : json({ ...result, aiUsage: reservation.usage });
