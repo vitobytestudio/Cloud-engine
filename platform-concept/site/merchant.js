@@ -192,10 +192,11 @@ function addAudioMessage(blob) {
   const wrapper = document.createElement('div'); wrapper.className = 'agent-message agent-user agent-audio-message';
   const bubble = document.createElement('div'); bubble.className = 'voice-message-bubble';
   const title = document.createElement('span'); title.className = 'voice-message-title'; title.textContent = 'رسالتك الصوتية';
-  const audio = document.createElement('audio'); audio.controls = true; audio.preload = 'metadata'; audio.playsInline = true;
+  const audio = document.createElement('audio'); audio.controls = true; audio.preload = 'auto'; audio.playsInline = true;
   audio.setAttribute('aria-label', 'استمع إلى رسالتك الصوتية');
+  audio.addEventListener('error', () => toast('تعذّر تشغيل التسجيل الصوتي في هذا المتصفح.', true));
   const url = URL.createObjectURL(blob); voiceObjectUrls.add(url); audio.src = url;
-  bubble.append(title, audio); wrapper.append(bubble); $('#agentConversation').append(wrapper);
+  bubble.append(title, audio); wrapper.append(bubble); $('#agentConversation').append(wrapper); audio.load();
   wrapper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   return wrapper;
 }
