@@ -365,6 +365,26 @@ function agentHistoryFromHeader(request) {
 }
 function safeAction(action) {
   if (!action || typeof action !== 'object' || Array.isArray(action)) return null;
+  if (action.type === 'create_product_and_purchase') {
+    const name = cleanText(action.name, 1, 120);
+    const sku = action.sku === '' || action.sku == null ? null : cleanText(action.sku, 1, 64);
+    const description = cleanText(action.description ?? '', 0, 500);
+    const unitCode = cleanText(action.unitCode ?? 'unit', 1, 24);
+    const quantity = Number(action.quantity);
+    const unitCost = Number(action.unitCostMinor);
+    const retailPrice = Number(action.retailPriceMinor);
+    const wholesale = action.wholesalePriceMinor == null ? null : Number(action.wholesalePriceMinor);
+    const occurredAt = action.occurredAt === undefined ? new Date().toISOString() : cleanText(action.occurredAt, 20, 40);
+    const supplierName = action.supplierName === undefined ? 'مورد غير محدد' : cleanText(action.supplierName, 1, 160);
+    if (!name || description === null || !unitCode || (action.sku && !sku)
+      || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100_000
+      || !Number.isSafeInteger(unitCost) || unitCost < 0 || unitCost > 100_000_000_000
+      || !Number.isSafeInteger(retailPrice) || retailPrice < 0 || retailPrice > 100_000_000_000
+      || (wholesale !== null && (!Number.isSafeInteger(wholesale) || wholesale < 0 || wholesale > 100_000_000_000))
+      || !occurredAt || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/u.test(occurredAt)
+      || !Number.isFinite(Date.parse(occurredAt)) || !supplierName) return null;
+    return { type: action.type, name, sku, description, unitCode, quantity, unitCost, retailPrice, wholesale, occurredAt, supplierName };
+  }
   if (action.type === 'create_product') {
     const name = cleanText(action.name, 1, 120);
     const sku = action.sku === '' || action.sku == null ? null : cleanText(action.sku, 1, 64);
@@ -484,6 +504,48 @@ async function applyAgentAction(request, env, session) {
     return json({ ok: true, action: 'store.settings_updated', settings: {
       displayName: action.displayName ?? session.storeInfo.display_name,
       theme: action.theme ?? session.storeInfo.theme ?? 'orange' } });
+  }
+  if (action.type === 'create_product_and_purchase') {
+    const productId = crypto.randomUUID();
+    const purchaseId = crypto.randomUUID();
+    const idempotencyKey = crypto.randomUUID();
+    const occurredAt = action.occurredAt;
+    try {
+      await db.batch([
+        db.prepare(`INSERT INTO products
+          (tenant_id, product_id, sku, name, description, unit_code, retail_price_minor, wholesale_price_minor, cost_price_minor, stock_on_hand)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)`)
+          .bind(tenantId, productId, action.sku, action.name, action.description, action.unitCode,
+            action.retailPrice, action.wholesale, action.unitCost),
+        db.prepare(`INSERT INTO purchases
+          (tenant_id, purchase_id, supplier_name, status, currency, occurred_at, created_by, idempotency_key)
+          VALUES (?1, ?2, ?3, 'received', 'DZD', ?4, ?5, ?6)`)
+          .bind(tenantId, purchaseId, action.supplierName, occurredAt, session.sub, idempotencyKey),
+        db.prepare(`INSERT INTO purchase_items
+          (tenant_id, purchase_id, line_number, product_id, product_name_snapshot, quantity, unit_cost_minor)
+          VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6)`)
+          .bind(tenantId, purchaseId, productId, action.name, action.quantity, action.unitCost),
+        db.prepare(`UPDATE products SET stock_on_hand = stock_on_hand + ?1,
+          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+          WHERE tenant_id = ?2 AND product_id = ?3 AND active = 1`)
+          .bind(action.quantity, tenantId, productId),
+        db.prepare(`INSERT INTO inventory_movements
+          (tenant_id, movement_id, product_id, quantity_delta, reason, source_id, actor_id, occurred_at)
+          VALUES (?1, ?2, ?3, ?4, 'purchase', ?5, ?6, ?7)`)
+          .bind(tenantId, crypto.randomUUID(), productId, action.quantity, purchaseId, session.sub, occurredAt),
+        db.prepare(`UPDATE tenant_state SET revision = revision + 2,
+          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE tenant_id = ?1`).bind(tenantId),
+        db.prepare(`INSERT INTO tenant_audit_events
+          (tenant_id, event_id, actor_id, action, request_id)
+          VALUES (?1, ?2, ?3, 'product.created', ?4)`)
+          .bind(tenantId, crypto.randomUUID(), session.sub, requestId),
+        db.prepare(`INSERT INTO tenant_audit_events
+          (tenant_id, event_id, actor_id, action, request_id)
+          VALUES (?1, ?2, ?3, 'purchase.created', ?4)`)
+          .bind(tenantId, crypto.randomUUID(), session.sub, idempotencyKey),
+      ]);
+    } catch { return json({ error: 'action_failed' }, 409); }
+    return json({ ok: true, action: 'product.created_and_purchased', productId, purchaseId }, 201);
   }
   if (action.type === 'create_product') {
     const productId = crypto.randomUUID();

@@ -367,7 +367,7 @@ function addAudioTranscript(messageNode, transcript) {
 }
 function actionProductName(productId) { return workspaceProducts.find(product => product.product_id === productId)?.name || 'منتج'; }
 function actionLabel(action) {
-  const labels = { create_product: `إضافة المنتج «${action.name || ''}»`, adjust_stock: `تعديل مخزون «${actionProductName(action.productId)}»`,
+  const labels = { create_product: `إضافة المنتج «${action.name || ''}»`, create_product_and_purchase: `إضافة «${action.name || ''}» وتسجيل شرائه`, adjust_stock: `تعديل مخزون «${actionProductName(action.productId)}»`,
     update_product: `تعديل بيانات «${actionProductName(action.productId)}»`, archive_product: `أرشفة «${actionProductName(action.productId)}»`,
     record_sale: 'تسجيل عملية بيع', record_purchase: 'تسجيل عملية شراء', update_store_settings: 'تعديل بيانات النشاط ومظهر اللوحة',
     void_sale: `إلغاء عملية البيع ${String(action.recordId || '').slice(0, 8)}`,
@@ -375,6 +375,7 @@ function actionLabel(action) {
   return labels[action.type] || 'إجراء على لوحة النشاط';
 }
 function actionDetails(action) {
+  if (action.type === 'create_product_and_purchase') return `شراء ${Number(action.quantity || 0)} وحدة بتكلفة ${money(action.unitCostMinor)} للوحدة · سعر التجزئة ${money(action.retailPriceMinor)}${action.wholesalePriceMinor == null ? '' : ` · سعر الجملة ${money(action.wholesalePriceMinor)}`} · سيُضاف المنتج والمشتريات والمخزون معاً بعد موافقتك.`;
   if (action.type === 'create_product') return `${action.stock || 0} وحدة · سعر البيع ${money(action.retailPriceMinor)} · لن يضاف حتى توافق.`;
   if (action.type === 'adjust_stock') return `${Number(action.delta) > 0 ? '+' : ''}${action.delta} وحدة · لن يتغير المخزون حتى توافق.`;
   if (action.type === 'update_product') return 'تحديث الحقول المحددة فقط. لن يتغير شيء حتى توافق.';
@@ -421,7 +422,21 @@ function openActionDialog(action) {
     if (type === 'number') { input.step = key.startsWith('quantity_') || key === 'stock' || key === 'delta' ? '1' : '0.01'; input.min = key === 'delta' ? '-100000' : '0'; }
     wrapper.append(input); fields.append(wrapper);
   };
-  if (action.type === 'create_product') {
+  if (action.type === 'create_product_and_purchase') {
+    addField('name', 'اسم المنتج', action.name, 'text', true);
+    addField('description', 'الوصف (اختياري)', action.description || '');
+    addField('sku', 'المعرّف (اختياري)', action.sku || '');
+    addField('unitCode', 'الوحدة', action.unitCode || 'وحدة');
+    addField('quantity', 'كمية الشراء', Number(action.quantity || 1), 'number', true);
+    addField('unitCost', 'تكلفة الشراء للوحدة بالدينار', (Number(action.unitCostMinor || 0) / 100).toFixed(2), 'number', true);
+    addField('retailPrice', 'سعر التجزئة بالدينار', (Number(action.retailPriceMinor || 0) / 100).toFixed(2), 'number', true);
+    addField('wholesalePrice', 'سعر الجملة بالدينار (اختياري)', action.wholesalePriceMinor == null ? '' : (Number(action.wholesalePriceMinor) / 100).toFixed(2), 'number');
+    addField('supplierName', 'اسم المورّد (اختياري)', action.supplierName || 'مورد غير محدد');
+    const date = new Date(action.occurredAt || Date.now());
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+    const part = type => parts.find(value => value.type === type)?.value || '00';
+    addField('occurredAt', 'تاريخ ووقت الشراء (توقيت الجزائر)', `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`, 'datetime-local', true);
+  } else if (action.type === 'create_product') {
     addField('name', 'اسم المنتج', action.name, 'text', true);
     addField('description', 'الوصف (اختياري)', action.description || '');
     addField('sku', 'المعرّف (اختياري)', action.sku || '');
@@ -478,6 +493,12 @@ async function applyAction(event) {
     action = { type: pendingAction.type };
     if (pendingAction.displayName !== undefined) action.displayName = values.displayName;
     if (pendingAction.theme !== undefined) action.theme = values.theme;
+  } else if (pendingAction.type === 'create_product_and_purchase') {
+    action = { type: pendingAction.type, name: values.name, description: values.description, sku: values.sku,
+      unitCode: values.unitCode, quantity: Number(values.quantity), unitCostMinor: Math.round(Number(values.unitCost) * 100),
+      retailPriceMinor: Math.round(Number(values.retailPrice) * 100),
+      wholesalePriceMinor: values.wholesalePrice === '' ? null : Math.round(Number(values.wholesalePrice) * 100),
+      supplierName: values.supplierName, occurredAt: algiersDateTimeToIso(values.occurredAt) };
   } else if (pendingAction.type === 'create_product') {
     const wholesale = values.wholesalePrice === '' ? null : Math.round(Number(values.wholesalePrice) * 100);
     action = { type: 'create_product', name: values.name, description: values.description, sku: values.sku,

@@ -552,6 +552,32 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and only ex
   assert.equal(product.description, 'وصف المنتج');
   assert.equal(product.unit_code, 'قطعة');
   assert.equal(product.cost_price_minor, 7000);
+
+  const newProductPurchase = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'create_product_and_purchase', name: 'جينز', description: '', sku: '', unitCode: 'قطعة',
+      quantity: 500, unitCostMinor: 200000, wholesalePriceMinor: 200000, retailPriceMinor: 300000,
+      supplierName: 'مورد غير محدد', occurredAt: '2026-11-29T12:00:00+01:00' } },
+  }), env);
+  assert.equal(newProductPurchase.status, 201, await newProductPurchase.clone().text());
+  const newProductPurchaseResult = await newProductPurchase.json();
+  const jeans = tenantSqlite.prepare(`SELECT product_id, stock_on_hand, retail_price_minor, wholesale_price_minor, cost_price_minor
+    FROM products WHERE tenant_id = ? AND product_id = ?`).get(tenantId, newProductPurchaseResult.productId);
+  assert.deepEqual({ stock: jeans.stock_on_hand, retail: jeans.retail_price_minor,
+    wholesale: jeans.wholesale_price_minor, cost: jeans.cost_price_minor },
+  { stock: 500, retail: 300000, wholesale: 200000, cost: 200000 });
+  const jeansPurchaseLine = tenantSqlite.prepare('SELECT quantity, unit_cost_minor FROM purchase_items WHERE tenant_id = ? AND purchase_id = ?')
+    .get(tenantId, newProductPurchaseResult.purchaseId);
+  assert.equal(jeansPurchaseLine.quantity, 500);
+  assert.equal(jeansPurchaseLine.unit_cost_minor, 200000);
+  assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM inventory_movements WHERE tenant_id = ? AND source_id = ? AND reason = \'purchase\'')
+    .get(tenantId, newProductPurchaseResult.purchaseId).n, 1);
+  const compositeAudit = tenantSqlite.prepare(`SELECT
+    sum(CASE WHEN action = 'product.created' THEN 1 ELSE 0 END) AS product_events,
+    sum(CASE WHEN action = 'purchase.created' THEN 1 ELSE 0 END) AS purchase_events
+    FROM tenant_audit_events WHERE tenant_id = ?`).get(tenantId);
+  assert.equal(compositeAudit.product_events, 2);
+  assert.equal(compositeAudit.purchase_events, 1);
+
   const noCsrf = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
     cookie, body: { action: { type: 'adjust_stock', productId: created.productId, delta: 2 } },
   }), env);
@@ -573,7 +599,7 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and only ex
   }), env);
   assert.equal(purchase.status, 200, await purchase.clone().text());
   const purchaseResult = await purchase.json();
-  assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM purchases WHERE tenant_id = ?').get(product.tenant_id).n, 1);
+  assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM purchases WHERE tenant_id = ?').get(product.tenant_id).n, 2);
   assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
     .get(product.tenant_id, created.productId).stock_on_hand, 18);
   assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM inventory_movements WHERE tenant_id = ? AND source_id = ? AND reason = \'purchase\'')
@@ -582,8 +608,8 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and only ex
   assert.equal(overview.status, 200, await overview.clone().text());
   const overviewBody = await overview.json();
   assert.equal(overviewBody.purchases[0].purchase_id, purchaseResult.recordId);
-  assert.equal(overviewBody.summary.completed_purchases, 1);
-  assert.equal(overviewBody.summary.purchase_total_minor, 70000);
+  assert.equal(overviewBody.summary.completed_purchases, 2);
+  assert.equal(overviewBody.summary.purchase_total_minor, 100070000);
 
   const sale = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
     cookie, csrf, body: { action: { type: 'record_sale', occurredAt: new Date().toISOString(),

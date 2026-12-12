@@ -1,13 +1,6 @@
 name: Sayyer shared D1 capacity audit
 
 on:
-  push:
-    branches: [arena/0c157bc6-cloud-engine]
-    paths:
-      - '.github/workflows/sayyer-capacity-audit.yml'
-      - 'platform-core/database/**'
-      - 'platform-core/scripts/prepare-cloudflare-production.mjs'
-      - 'platform-core/merchant.js'
   schedule:
     - cron: '23 7 * * 1'
   workflow_dispatch:

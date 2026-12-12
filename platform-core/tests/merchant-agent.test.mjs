@@ -96,6 +96,49 @@ test('returns structured, confirmable purchase proposals while keeping ambiguity
   });
 });
 
+test('proposes one atomic create-and-purchase action for an explicitly priced product missing from the catalog', async () => {
+  let systemPrompt = '';
+  const action = {
+    type: 'create_product_and_purchase', name: 'جينز', description: '', sku: '', unitCode: 'قطعة',
+    quantity: 500, unitCostMinor: 200000, wholesalePriceMinor: 200000, retailPriceMinor: 300000,
+    supplierName: 'مورد غير محدد', occurredAt: '2026-11-29T12:00:00+01:00',
+  };
+  const result = await merchantAgentReply({ AI: { run: async (_model, input) => {
+    systemPrompt = input.messages.find(message => message.role === 'system').content;
+    return { response: JSON.stringify({
+      type: 'action', message: 'المنتج غير موجود؛ أقترح إضافته وتسجيل شراء 500 قطعة، راجع الأسعار ثم وافق.', action,
+    }) };
+  } } }, { store: { display_name: 'متجر' }, summary: {}, stats: {}, products: [] },
+  'سجل 500 مشتريات دجينز بسعر الجملة 2000 دج وبسعر التجزئة 3000');
+  assert.deepEqual(result, {
+    message: 'المنتج غير موجود؛ أقترح إضافته وتسجيل شراء 500 قطعة، راجع الأسعار ثم وافق.',
+    proposedAction: action,
+  });
+  assert.match(systemPrompt, /create_product_and_purchase/u);
+  assert.match(systemPrompt, /catalog creation and the purchase are applied atomically/u);
+  assert.match(systemPrompt, /1–3 complete, concise sentences/u);
+});
+
+test('falls back instead of returning provider output explicitly truncated at the token limit', async () => {
+  let geminiCall = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('generativelanguage.googleapis.com')) {
+      geminiCall += 1;
+      return new Response(JSON.stringify(geminiCall === 1
+        ? { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'رد غير مكتمل' }] } }] }
+        : { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{\"type\":\"text\",\"message\":\"رد كامل.\"}' }] } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('unexpected provider call', { status: 503 });
+  };
+  try {
+    const retried = await merchantAgentReply({ AI_KEY: 'AIza' + 'x'.repeat(30) },
+      { store: { display_name: 'متجر' }, summary: {}, stats: {}, products: [] }, 'مرحبا');
+    assert.deepEqual(retried, { message: 'رد كامل.' });
+    assert.equal(geminiCall, 2);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('proposes auditable sale cancellation as a confirmable action only when a record is identified', async () => {
   const env = { AI: { run: async () => ({ response: JSON.stringify({
     type: 'action', message: 'أقترح إلغاء سجل البيع المحدد بعد مراجعتك.',
