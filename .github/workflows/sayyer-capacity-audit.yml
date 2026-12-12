@@ -54,6 +54,23 @@ jobs:
             databases.push(...result);
             if (result.length < 100) break;
           }
+          const databaseInventory = [];
+          for (const database of databases) {
+            const result = await api(`/d1/database/${database.uuid}/query`, {
+              method: 'POST',
+              body: JSON.stringify({
+                sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                params: [],
+              }),
+            });
+            const tables = result?.[0]?.results;
+            if (!Array.isArray(tables)) throw new Error('D1 schema inventory response was unexpected.');
+            databaseInventory.push({
+              name: database.name,
+              size: Number(database.file_size) || 0,
+              tables: tables.map(row => String(row.name)),
+            });
+          }
           const control = databases.find(database => database.name === 'sayyer-control-plane');
           const shard = databases.find(database => database.name === 'sayyer-tenant-shard-primary');
           if (!control || !shard) throw new Error('Sayyer production D1 database inventory is incomplete.');
@@ -117,6 +134,8 @@ jobs:
           const summary = [
             '# Sayyer shared D1 capacity (read-only)', '',
             `- D1 databases in account: **${databases.length}**; at the Free account limit of ${freeAccountDatabaseLimit}, **${freeAccountDatabaseSlots} slots remain**; listed aggregate file size: **${mib(totalAccountBytes)}** (metadata-reported).`,
+            '', '## Account D1 inventory (names, sizes, table names only)',
+            ...databaseInventory.map(database => `- **${database.name}** — ${mib(database.size)}; tables: ${database.tables.length ? database.tables.join(', ') : '(no tables)'}`),
             `- Sayyer tenant shard: **${mib(shard.file_size)} / 500 MiB Free limit** or **${mib(shard.file_size)} / 10 GiB Paid limit**.`,
             `- Tenant rows: **${fmt(tenant.tenants)}** in shared shard; control-plane stores: **${fmt(controlCounts.stores)}**. Design target: **${targetStores} merchants × ${fmt(invoicesPerStorePerDay)} sale/purchase invoices per merchant per day = ${fmt(targetInvoicesPerDay)} invoices/day**.`,
             `- Current shard rows: active products ${fmt(tenant.active_products)}; sales ${fmt(tenant.sales)} (${fmt(tenant.sale_lines)} lines); purchases ${fmt(tenant.purchases)} (${fmt(tenant.purchase_lines)} lines); inventory movements ${fmt(tenant.inventory_movements)}.`,
@@ -131,5 +150,8 @@ jobs:
           ].join('\n');
           await (await import('node:fs/promises')).writeFile(process.env.GITHUB_STEP_SUMMARY, summary);
           console.log(`::notice title=Live D1 account inventory::${databases.length} D1 databases found; ${freeAccountDatabaseSlots} of ${freeAccountDatabaseLimit} Free-plan database slots remain.`);
+          for (const database of databaseInventory) {
+            console.log(`::notice title=D1 inventory: ${database.name}::${mib(database.size)}; tables: ${database.tables.length ? database.tables.join(', ') : '(no tables)'}`);
+          }
           console.log(`Capacity audit complete: databases=${databases.length}, shardBytes=${Number(shard.file_size)||0}, tenants=${Number(tenant.tenants)||0}, targetInvoicesPerDay=${targetInvoicesPerDay}, averageWritesPerDay=${targetAverageWritesPerDay}, worstCaseWritesPerDay=${targetWorstWritesPerDay}. No database rows were changed.`);
           NODE
