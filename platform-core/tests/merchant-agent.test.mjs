@@ -94,6 +94,25 @@ test('returns structured, confirmable purchase proposals while keeping ambiguity
   });
 });
 
+test('keeps recent merchant and agent turns in the same conversation context', async () => {
+  let capturedMessages;
+  const history = [
+    { role: 'user', content: 'أضف منتج قميص أزرق' },
+    { role: 'assistant', content: 'أقترح إضافة قميص أزرق بكمية صفر.' },
+    { role: 'user', content: 'اجعل الكمية 12' },
+    { role: 'assistant', content: 'تم تحديث الاقتراح إلى 12، وما زال ينتظر موافقتك.' },
+  ];
+  const result = await merchantAgentReply({ AI: { run: async (_model, input) => {
+    capturedMessages = input.messages;
+    return { response: '{"type":"text","message":"تم تعديل الكمية إلى 12."}' };
+  } } }, { store: { display_name: 'متجر' }, summary: {}, stats: {}, products: [] }, 'وما سعره؟', history);
+  assert.deepEqual(result, { message: 'تم تعديل الكمية إلى 12.' });
+  assert.deepEqual(capturedMessages.slice(-5), [
+    ...history,
+    { role: 'user', content: 'وما سعره؟' },
+  ]);
+});
+
 test('uses CF_API_TOKEN for the Workers AI provider API fallback', async () => {
   let captured;
   globalThis.fetch = async (url, init) => {

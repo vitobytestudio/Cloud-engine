@@ -324,6 +324,24 @@ async function loadWorkspace(env, session) {
     products: products.results || [], sales: sales.results || [], summary: await summary };
 }
 
+function safeAgentHistory(value) {
+  if (!Array.isArray(value)) return [];
+  const history = [];
+  for (const entry of value.slice(-6)) {
+    if (!entry || !['user', 'assistant'].includes(entry.role) || typeof entry.content !== 'string') continue;
+    const content = cleanText(entry.content.replace(/\s+/gu, ' '), 1, 350);
+    if (!content) continue;
+    if (history.at(-1)?.role === entry.role) history.pop();
+    history.push({ role: entry.role, content });
+  }
+  return history;
+}
+function agentHistoryFromHeader(request) {
+  const encoded = request.headers.get('X-Agent-History') || '';
+  if (!encoded || encoded.length > 16_000) return [];
+  try { return safeAgentHistory(JSON.parse(decoder.decode(decode(encoded)))); }
+  catch { return []; }
+}
 function safeAction(action) {
   if (!action || typeof action !== 'object' || Array.isArray(action)) return null;
   if (action.type === 'create_product') {
@@ -617,15 +635,16 @@ async function api(request, env, pathname) {
   }
   if (pathname === '/api/merchant/agent' && request.method === 'POST') {
     if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
-    const body = await readJson(request, 8192);
+    const body = await readJson(request, 16_000);
     const question = cleanText(body?.message, 1, 1600);
     if (!question) return json({ error: 'invalid_message' }, 400);
+    const history = safeAgentHistory(body.history);
     try {
       const workspace = await loadWorkspace(env, session);
       const reservation = await reserveDailyAiMessage(env, session.store);
       if (!reservation.allowed) return dailyLimitResponse(reservation.usage);
       const result = await merchantAgentReply(env, { store: session.storeInfo, summary: workspace.summary,
-        stats: workspace.stats, products: workspace.products }, question);
+        stats: workspace.stats, products: workspace.products }, question, history);
       if (result.error === 'agent_unavailable') {
         const aiUsage = await releaseDailyAiMessage(env, session.store, reservation.usageDate);
         return json({ ...result, aiUsage }, 503);
@@ -645,9 +664,10 @@ async function api(request, env, pathname) {
     if (!reservation.allowed) return dailyLimitResponse(reservation.usage);
     const transcript = await transcribeMerchantAudio(env, bytes, mimeType);
     if (!transcript) return json({ error: 'transcription_unavailable', aiUsage: reservation.usage }, 503);
+    const history = agentHistoryFromHeader(request);
     const workspace = await loadWorkspace(env, session);
     const result = await merchantAgentReply(env, { store: session.storeInfo, summary: workspace.summary,
-      stats: workspace.stats, products: workspace.products }, transcript);
+      stats: workspace.stats, products: workspace.products }, transcript, history);
     return result.error ? json({ ...result, transcript, aiUsage: reservation.usage }, 503)
       : json({ ...result, transcript, aiUsage: reservation.usage });
   }

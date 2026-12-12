@@ -11,6 +11,7 @@ let workspaceProducts = [];
 let recordingStartedAt = 0;
 let recordingClock = 0;
 const voiceObjectUrls = new Set();
+let agentHistory = [];
 
 async function request(path, { method = 'GET', body, headers = {} } = {}) {
   const requestHeaders = new Headers(headers);
@@ -56,6 +57,20 @@ function setAgentUsage(usage) {
 function dailyLimitMessage(usage) {
   setAgentUsage(usage);
   return `بلغت الحد اليومي للمساعد (${usage?.limit || 250} رسالة). يمكنك المحاولة بعد التجديد اليومي.`;
+}
+function conversationSnapshot() {
+  return agentHistory.slice(-6).map(({ role, content }) => ({ role, content: [...content].slice(-350).join('') }));
+}
+function encodeConversationHeader() {
+  const bytes = new TextEncoder().encode(JSON.stringify(conversationSnapshot()));
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+}
+function rememberTurn(userText, assistantText) {
+  if (userText) agentHistory.push({ role: 'user', content: userText });
+  if (assistantText) agentHistory.push({ role: 'assistant', content: assistantText });
+  agentHistory = agentHistory.slice(-6);
 }
 function showApp(data) {
   setStore(data);
@@ -211,13 +226,15 @@ async function askAgent(message) {
   addChatMessage(message, 'user');
   const pending = addThinkingMessage();
   try {
-    const response = await request('/api/merchant/agent', { method: 'POST', body: { message } });
+    const response = await request('/api/merchant/agent', { method: 'POST', body: { message, history: conversationSnapshot() } });
     const result = await response.json();
     pending.remove();
     setAgentUsage(result.aiUsage);
     if (response.status === 429 && result.error === 'daily_message_limit_reached') return addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant');
     if (!response.ok) return addChatMessage(result.error === 'agent_unavailable' ? 'الوكيل غير مهيأ حالياً. لم تُرسل رسالتك إلى أي مزوّد.' : 'الوكيل مشغول مؤقتاً. حاول بعد قليل.', 'assistant');
-    const messageNode = addChatMessage(result.message || 'تمت مراجعة طلبك.', 'assistant');
+    const assistantText = result.message || 'تمت مراجعة طلبك.';
+    const messageNode = addChatMessage(assistantText, 'assistant');
+    rememberTurn(message, result.proposedAction ? `${assistantText} ${actionLabel(result.proposedAction)} ${actionDetails(result.proposedAction)}` : assistantText);
     if (result.proposedAction) showActionCard(messageNode, result.proposedAction);
   } catch { pending.remove(); addChatMessage('تعذّر الاتصال بالوكيل. حاول مجدداً.', 'assistant'); }
 }
@@ -349,13 +366,18 @@ async function sendAudio(blob) {
   const audioMessage = addAudioMessage(blob);
   const pending = addThinkingMessage();
   try {
-    const response = await request('/api/merchant/agent/audio', { method: 'POST', body: blob, headers: { 'Content-Type': blob.type.split(';')[0] || 'audio/webm' } });
+    const response = await request('/api/merchant/agent/audio', { method: 'POST', body: blob, headers: {
+      'Content-Type': blob.type.split(';')[0] || 'audio/webm', 'X-Agent-History': encodeConversationHeader(),
+    } });
     const result = await response.json(); pending.remove();
     setAgentUsage(result.aiUsage);
     if (response.status === 429 && result.error === 'daily_message_limit_reached') return addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant');
     if (!response.ok) return addChatMessage(result.error === 'transcription_unavailable' ? 'تعذّر تفريغ الصوت حالياً. جرّب الكتابة أو أعد المحاولة لاحقاً.' : 'تعذّر معالجة الرسالة الصوتية.', 'assistant');
     addAudioTranscript(audioMessage, result.transcript);
-    const responseNode = addChatMessage(result.message || 'تمت مراجعة سؤالك.', 'assistant');
+    const assistantText = result.message || 'تمت مراجعة سؤالك.';
+    const responseNode = addChatMessage(assistantText, 'assistant');
+    const userText = result.transcript || 'رسالة صوتية';
+    rememberTurn(userText, result.proposedAction ? `${assistantText} ${actionLabel(result.proposedAction)} ${actionDetails(result.proposedAction)}` : assistantText);
     if (result.proposedAction) showActionCard(responseNode, result.proposedAction);
     $('#voiceStatus').textContent = 'انتهت معالجة الرسالة.';
   } catch { pending.remove(); addChatMessage('تعذّر الاتصال بخدمة الصوت.', 'assistant'); }
