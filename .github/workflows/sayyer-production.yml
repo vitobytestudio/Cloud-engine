@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Run a live AI provider check, a controlled quota probe, or deploy the platform
+        description: Deploy, check production health, run an AI probe, or explicitly retire sayyer-platform
         type: choice
         required: true
         default: deploy
@@ -23,6 +23,7 @@ on:
           - free-model-scan
           - capacity-probe
           - database-health
+          - retire-legacy-worker
 
 permissions:
   contents: read
@@ -184,8 +185,24 @@ jobs:
           cleanup
           trap - EXIT
 
+  retire-legacy-worker:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'retire-legacy-worker' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Retire the explicitly named legacy Worker
+        working-directory: platform-core
+        run: node scripts/retire-legacy-sayyer-worker.mjs
+
   deploy:
-    if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health')) }}
+    if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health' && inputs.mode != 'retire-legacy-worker')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
