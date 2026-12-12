@@ -346,8 +346,9 @@ test('creates a private merchant workspace, encrypts contact details, and starts
   assert.doesNotMatch(cookie, new RegExp(password));
   assert.equal(JSON.stringify(payload).includes(password), false);
 
-  const account = sqlite.prepare('SELECT password_hash, password_salt FROM merchant_accounts WHERE store_id = ?').get(
+  const account = sqlite.prepare('SELECT password_hash, password_salt, password_iterations FROM merchant_accounts WHERE store_id = ?').get(
     sqlite.prepare('SELECT store_id FROM stores WHERE slug = ?').get('atlas-wholesale').store_id);
+  assert.equal(account.password_iterations, 100_000, 'PBKDF2 stays within Cloudflare Workers runtime limits');
   assert.ok(account.password_hash.length >= 40);
   assert.notEqual(account.password_hash, password);
   assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM tenant_state').get().n, 1);

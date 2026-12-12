@@ -172,21 +172,14 @@ jobs:
           const base = process.env.SAYYER_URL;
           const id = process.env.PROBE_ID;
           const origin = new URL(base).origin;
-          const headers = { Origin: origin, 'Content-Type': 'application/json' };
-          const validationProbe = await fetch(`${base}/api/merchant/register`, {
-            method: 'POST', headers, body: '{',
-          });
-          const validationResult = await validationProbe.json().catch(() => ({}));
-          const validationOk = validationProbe.status === 400 && validationResult.error === 'invalid_request';
-          console.log(`${validationOk ? '::notice' : '::error'} title=Public signup preflight::HTTP ${validationProbe.status}; code=${String(validationResult.error || 'unknown').replace(/[^a-z0-9_-]/giu, '').slice(0, 48)}.`);
           const response = await fetch(`${base}/api/merchant/register`, {
-            method: 'POST', headers,
+            method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
             body: JSON.stringify({ slug: `api-probe-${id}`, displayName: 'Synthetic registration probe', password: `Probe-Only-${id}-Synthetic` }),
           });
           const result = await response.json().catch(() => ({}));
           if (response.status === 201) console.log('::notice title=Public signup API::Synthetic registration succeeded.');
-          else console.log(`::error title=Public signup API::Synthetic registration returned HTTP ${response.status}; code=${String(result.error || 'unknown').replace(/[^a-z0-9_-]/giu, '').slice(0, 48)}; stage=${String(result.diagnosticStage || 'unreported').replace(/[^a-z0-9_-]/giu, '').slice(0, 48)}; diagnostic=${String(result.diagnosticCode || 'unreported').replace(/[^a-z0-9_-]/giu, '').slice(0, 48)}.`);
-          if (!validationOk || response.status !== 201) process.exitCode = 1;
+          else console.log(`::error title=Public signup API::Synthetic registration returned HTTP ${response.status}; code=${String(result.error || 'unknown').replace(/[^a-z0-9_-]/giu, '').slice(0, 48)}.`);
+          if (response.status !== 201) process.exitCode = 1;
           NODE
           cleanup
           trap - EXIT

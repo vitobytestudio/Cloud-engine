@@ -5,7 +5,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const COOKIE = '__Host-sayyer_merchant';
 const SESSION_TTL = 8 * 60 * 60;
-const PASSWORD_ITERATIONS = 210_000;
+const PASSWORD_ITERATIONS = 100_000;
 const MAX_JSON_BYTES = 12_000;
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 const DAILY_AI_MESSAGE_LIMIT = 250;
@@ -101,10 +101,8 @@ async function readJson(request, maxBytes = MAX_JSON_BYTES) {
     return JSON.parse(decoder.decode(bytes));
   } catch { return null; }
 }
-async function derivePassword(password, salt, iterations = PASSWORD_ITERATIONS, setStage = () => {}) {
-  setStage('pbkdf2_import_key');
+async function derivePassword(password, salt, iterations = PASSWORD_ITERATIONS) {
   const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
-  setStage('pbkdf2_derive_bits');
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256));
 }
 function passwordValid(password) {
@@ -200,26 +198,11 @@ function inputCookie(response, cookie) {
 }
 
 async function register(request, env) {
-  let stage = 'origin';
-  try { return await registerUnchecked(request, env, next => { stage = next; }); }
-  catch (error) {
-    const errorName = /^[A-Za-z]+$/u.test(error?.name || '') ? error.name : 'Error';
-    console.error(`merchant_registration_unhandled stage=${stage} name=${errorName}`);
-    return json({ error: 'service_unavailable', diagnosticStage: stage, diagnosticCode: errorName }, 503);
-  }
-}
-
-async function registerUnchecked(request, env, setStage) {
-  setStage('origin_check');
   if (!originAllowed(request, env)) return json({ error: 'forbidden_origin' }, 403);
-  setStage('configuration_check');
   if (!env.CONTROL_PLANE_DB || !env.TENANT_DATA_DB || !env.SESSION_SECRET || !env.INITIAL_TENANT_SHARD_KEY) return json({ error: 'registration_unavailable' }, 503);
   const now = Math.floor(Date.now() / 1000);
-  setStage('ip_fingerprint');
   const attemptKey = await ipFingerprint(request, env, 'register');
-  setStage('throttle_lookup');
   if (!await allowAttempt(env.CONTROL_PLANE_DB, attemptKey, now)) return json({ error: 'too_many_attempts' }, 429, { 'Retry-After': '1800' });
-  setStage('request_parse');
   const body = await readJson(request, 4096);
   if (!body) return json({ error: 'invalid_request' }, 400);
   const slug = typeof body.slug === 'string' ? body.slug.trim().toLowerCase() : '';
@@ -228,19 +211,15 @@ async function registerUnchecked(request, env, setStage) {
   const ownerName = body.ownerName === undefined || body.ownerName === '' ? null : cleanText(body.ownerName, 1, 120);
   const ownerContact = body.ownerContact === undefined || body.ownerContact === '' ? null : cleanText(body.ownerContact, 3, 254);
   if ((body.ownerName && !ownerName) || (body.ownerContact && !ownerContact)) return json({ error: 'invalid_details' }, 400);
-  setStage('store_lookup');
   const prior = await env.CONTROL_PLANE_DB.prepare('SELECT 1 AS found FROM stores WHERE slug = ?1').bind(slug).first();
   if (prior) return json({ error: 'slug_unavailable' }, 409);
-  setStage('shard_lookup');
   const shard = await env.CONTROL_PLANE_DB.prepare("SELECT shard_key FROM data_shards WHERE shard_key = ?1 AND state = 'ready'")
     .bind(env.INITIAL_TENANT_SHARD_KEY).first();
   if (!shard) return json({ error: 'registration_unavailable' }, 503);
-  setStage('password_material');
   const storeId = crypto.randomUUID();
   const merchantId = crypto.randomUUID();
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  setStage('password_derivation');
-  const hash = await derivePassword(body.password, salt, PASSWORD_ITERATIONS, setStage);
+  const hash = await derivePassword(body.password, salt, PASSWORD_ITERATIONS);
   let ownerNameCiphertext = null;
   let ownerContactCiphertext = null;
   let keyVersion = null;
@@ -261,7 +240,6 @@ async function registerUnchecked(request, env, setStage) {
   }
   const started = new Date().toISOString();
   const ends = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-  setStage('database_writes');
   try {
     await env.TENANT_DATA_DB.prepare('INSERT INTO tenant_state (tenant_id) VALUES (?1)').bind(storeId).run();
     await env.CONTROL_PLANE_DB.batch([
@@ -287,7 +265,6 @@ async function registerUnchecked(request, env, setStage) {
   }
   const account = { merchant_id: merchantId, store_id: storeId, session_version: 1 };
   const store = { store_id: storeId, slug, display_name: displayName };
-  setStage('session_issue');
   const session = await issueSession(account, store, env, now);
   return json({ authenticated: true, store: { slug, displayName, status: 'trial', trialEndsAt: ends }, csrfToken: session.csrf }, 201,
     { 'Set-Cookie': session.cookie, 'X-Robots-Tag': 'noindex, nofollow, noarchive' });
