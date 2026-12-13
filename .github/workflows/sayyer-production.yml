@@ -219,7 +219,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Read production D1 usage, run a small synthetic managed-D1 probe, and clean up
+      - name: Read production D1 usage, run the capped synthetic managed-D1 probe, and clean up
         run: node platform-core/scripts/d1-managed-capacity-probe.mjs
 
   retire-legacy-worker:
@@ -278,7 +278,7 @@ jobs:
           NODE
 
   deploy:
-    if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health' && inputs.mode != 'backup-restore-drill' && inputs.mode != 'd1-capacity-probe' && inputs.mode != 'retire-legacy-worker' && inputs.mode != 'admin-route-check')) }}
+    if: ${{ (github.event_name != 'push' || (!contains(github.event.head_commit.message, '[ai-smoke-only]') && !contains(github.event.head_commit.message, '[d1-capacity-probe-only]'))) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health' && inputs.mode != 'backup-restore-drill' && inputs.mode != 'd1-capacity-probe' && inputs.mode != 'retire-legacy-worker' && inputs.mode != 'admin-route-check')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

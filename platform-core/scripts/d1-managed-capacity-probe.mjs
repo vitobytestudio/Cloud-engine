@@ -275,72 +275,121 @@ migrations_dir = "${path.join(root, 'database/tenant-shard-migrations')}"
 
   const tenantCount = 20;
   const tenantIds = Array.from({ length: tenantCount }, (_, i) => `capacity-tenant-${String(i + 1).padStart(4, '0')}`);
+  const hardWriteBudget = 50_000;
+  const migrationWriteReserve = 1_000;
+  const targetReportedWrites = 40_000;
+  const maxOperations = 1_000;
+  const measurements = [];
+  const expected = { sales: 0, purchases: 0, saleLines: 0, purchaseLines: 0, movements: 0, logicalRowWrites: 0 };
+  let operationNumber = 0;
+  let totalRowsWritten = 0;
+  let totalRowsRead = 0;
+
+  const executeAndCountWrites = (sql, label) => {
+    const payload = parseJson(wrangler([
+      'd1', 'execute', 'CAPACITY_PROBE_DB', '--remote', '--config', configPath,
+      '--command', sql, '--json',
+    ], label), label);
+    const metadata = payload.map(result => result?.meta ?? {});
+    const rowsWritten = metadata.reduce((sum, item) => sum + (Number(item.rows_written) || 0), 0);
+    const rowsRead = metadata.reduce((sum, item) => sum + (Number(item.rows_read) || 0), 0);
+    if (rowsWritten <= 0) throw new Error(`${label} reported no D1 writes.`);
+    totalRowsWritten += rowsWritten;
+    totalRowsRead += rowsRead;
+    if (totalRowsWritten + migrationWriteReserve >= hardWriteBudget) {
+      throw new Error('D1 setup reached the reserved write-budget boundary; the temporary database will be deleted.');
+    }
+    return { rowsWritten, rowsRead };
+  };
+
   const tenantValues = tenantIds.map(id => `(${sqlString(id)})`).join(',');
-  run('npx', [
-    '--yes', 'wrangler@4.173.1', 'd1', 'execute', 'CAPACITY_PROBE_DB', '--remote', '--config', configPath,
-    '--command', `INSERT INTO tenant_state (tenant_id) VALUES ${tenantValues};`, '--yes',
-  ], 'Seed synthetic merchant tenants');
+  executeAndCountWrites(`INSERT INTO tenant_state (tenant_id) VALUES ${tenantValues};`, 'Seed synthetic merchant tenants');
   const productValues = tenantIds.flatMap(tenantId => Array.from({ length: 40 }, (_, i) => {
     const productId = `product-${String(i + 1).padStart(2, '0')}`;
     return `(${sqlString(tenantId)}, ${sqlString(productId)}, ${sqlString(`Synthetic product ${i + 1}`)}, 1000, 500, 100000)`;
   })).join(',');
-  run('npx', [
-    '--yes', 'wrangler@4.173.1', 'd1', 'execute', 'CAPACITY_PROBE_DB', '--remote', '--config', configPath,
-    '--command', `INSERT INTO products (tenant_id, product_id, name, retail_price_minor, cost_price_minor, stock_on_hand) VALUES ${productValues};`, '--yes',
-  ], 'Seed synthetic product catalog');
+  executeAndCountWrites(
+    `INSERT INTO products (tenant_id, product_id, name, retail_price_minor, cost_price_minor, stock_on_hand) VALUES ${productValues};`,
+    'Seed synthetic product catalog',
+  );
 
-  const samples = [];
-  let operationNumber = 0;
-  const addSample = (tenantIndex, type, lines) => {
+  function nextOperation() {
     operationNumber += 1;
-    const tenantId = tenantIds[tenantIndex];
-    const prefix = `sample-${String(operationNumber).padStart(3, '0')}-`;
-    return { tenantId, type, lines, sql: buildOperationSql({
-      tenantId,
-      operationId: `${prefix}${type}-${String(operationNumber).padStart(3, '0')}`,
+    const heavy = operationNumber % 10 === 0;
+    const type = heavy ? 'sale' : (operationNumber % 2 === 0 ? 'purchase' : 'sale');
+    const lines = heavy ? 40 : 3;
+    const tenantId = tenantIds[(operationNumber - 1) % tenantCount];
+    const operationId = `capacity-${type}-${String(operationNumber).padStart(5, '0')}`;
+    if (type === 'sale') {
+      expected.sales += 1;
+      expected.saleLines += lines;
+    } else {
+      expected.purchases += 1;
+      expected.purchaseLines += lines;
+    }
+    expected.movements += lines;
+    expected.logicalRowWrites += (3 * lines) + 3;
+    return {
       type,
-      lineCount: lines,
-      productPrefix: 'product-',
-    }) };
-  };
-  for (let i = 0; i < 20; i += 1) samples.push(addSample(i, i % 2 === 0 ? 'sale' : 'purchase', 3));
-  for (let i = 0; i < 5; i += 1) samples.push(addSample(i, 'sale', 40));
+      lines,
+      sql: buildOperationSql({ tenantId, operationId, type, lineCount: lines, productPrefix: 'product-' }),
+    };
+  }
 
-  const measurements = [];
-  let totalRowsWritten = 0;
-  let totalRowsRead = 0;
-  for (const sample of samples) {
+  while (totalRowsWritten < targetReportedWrites && operationNumber < maxOperations) {
+    // Three-operation batches reduce CLI overhead during the ramp. The final
+    // stretch is single-operation and leaves a 500-row transaction margin,
+    // plus the separate migration reserve, below the 50,000-row hard ceiling.
+    const safetyMargin = 500;
+    if (totalRowsWritten + migrationWriteReserve + safetyMargin >= hardWriteBudget) break;
+    const batchSize = totalRowsWritten < 30_000 ? 3 : 1;
+    const batch = Array.from({ length: Math.min(batchSize, maxOperations - operationNumber) }, nextOperation);
     const started = performance.now();
     const payload = parseJson(wrangler([
       'd1', 'execute', 'CAPACITY_PROBE_DB', '--remote', '--config', configPath,
-      '--command', sample.sql, '--json',
-    ], 'Execute synthetic transaction-shaped D1 batch'), 'Synthetic D1 query');
+      '--command', batch.map(operation => operation.sql).join('\n'), '--json',
+    ], 'Execute capped synthetic managed-D1 batch'), 'Synthetic D1 query');
     const wallMs = performance.now() - started;
     const metadata = payload.map(result => result?.meta ?? {});
     const dbDurationMs = metadata.reduce((sum, item) => sum + (Number(item.duration) || 0), 0);
     const rowsWritten = metadata.reduce((sum, item) => sum + (Number(item.rows_written) || 0), 0);
     const rowsRead = metadata.reduce((sum, item) => sum + (Number(item.rows_read) || 0), 0);
+    if (rowsWritten <= 0) throw new Error('D1 reported no writes for a synthetic batch; stopping the load ramp.');
     totalRowsWritten += rowsWritten;
     totalRowsRead += rowsRead;
-    measurements.push({ type: sample.type, lines: sample.lines, wallMs, dbDurationMs, rowsWritten, rowsRead });
+    if (totalRowsWritten + migrationWriteReserve > hardWriteBudget) {
+      throw new Error('The synthetic probe exceeded its reserved D1-reported write budget; temporary data will be deleted.');
+    }
+    measurements.push({
+      operations: batch.length,
+      heavy40LineOperations: batch.filter(operation => operation.lines === 40).length,
+      wallMs,
+      dbDurationMs,
+      rowsWritten,
+      rowsRead,
+    });
   }
 
   const percentile = (values, fraction) => values[Math.min(values.length - 1, Math.ceil(values.length * fraction) - 1)];
-  const summaries = (subset) => {
+  const summarizeBatches = subset => {
     const wall = subset.map(item => item.wallMs).sort((a, b) => a - b);
     const db = subset.map(item => item.dbDurationMs).sort((a, b) => a - b);
+    const elapsedMs = subset.reduce((sum, item) => sum + item.wallMs, 0);
+    const operations = subset.reduce((sum, item) => sum + item.operations, 0);
     return {
-      samples: subset.length,
-      wallLatencyMs: {
+      batches: subset.length,
+      operations,
+      wallTimePerBatchMs: {
         p50: Number(percentile(wall, 0.50).toFixed(2)),
         p95: Number(percentile(wall, 0.95).toFixed(2)),
         max: Number(wall.at(-1).toFixed(2)),
       },
-      d1ReportedDurationMs: {
+      d1ReportedDurationPerBatchMs: {
         p50: Number(percentile(db, 0.50).toFixed(2)),
         p95: Number(percentile(db, 0.95).toFixed(2)),
         max: Number(db.at(-1).toFixed(2)),
       },
+      operationsPerSecondIncludingCli: Number((operations / (elapsedMs / 1000)).toFixed(2)),
     };
   };
   const verified = parseJson(wrangler([
@@ -356,9 +405,10 @@ migrations_dir = "${path.join(root, 'database/tenant-shard-migrations')}"
   ], 'Verify synthetic managed D1 results'), 'Synthetic D1 verification');
   const row = firstResult(verified);
   if (!row || Number(row.syntheticMerchants) !== tenantCount
-    || Number(row.sales) !== 15 || Number(row.purchases) !== 10
-    || Number(row.saleLines) !== 230 || Number(row.purchaseLines) !== 30
-    || Number(row.movements) !== 260 || Number(row.revisions) !== samples.length) {
+    || Number(row.sales) !== expected.sales || Number(row.purchases) !== expected.purchases
+    || Number(row.saleLines) !== expected.saleLines || Number(row.purchaseLines) !== expected.purchaseLines
+    || Number(row.movements) !== expected.movements
+    || Number(row.revisions) !== expected.sales + expected.purchases) {
     throw new Error('Synthetic D1 integrity verification failed; result values were withheld.');
   }
   let finalDatabaseSizeBytes = null;
@@ -371,27 +421,29 @@ migrations_dir = "${path.join(root, 'database/tenant-shard-migrations')}"
     // The D1 info/analytics endpoint may lag a newly created database; write-path
     // durations and operation counts are already measured directly per request.
   }
+  const operationsCompleted = expected.sales + expected.purchases;
   report.syntheticProbe = {
-    status: 'passed',
+    status: totalRowsWritten >= targetReportedWrites
+      ? 'passed'
+      : operationNumber >= maxOperations ? 'stopped-at-operation-limit' : 'stopped-at-safety-margin',
     syntheticMerchants: tenantCount,
-    sampledOperations: samples.length,
-    ordinary3LineSamples: measurements.filter(item => item.lines === 3).length,
-    heavy40LineSamples: measurements.filter(item => item.lines === 40).length,
+    operationsCompleted,
+    operationsLimit: maxOperations,
+    ordinary3LineOperations: operationsCompleted - Math.floor(operationsCompleted / 10),
+    heavy40LineOperations: Math.floor(operationsCompleted / 10),
     verified: row,
     rowsWrittenReportedByD1: totalRowsWritten,
+    rowsWrittenConservativeUpperBound: totalRowsWritten + migrationWriteReserve + 500,
+    migrationWriteReserveRows: migrationWriteReserve,
+    finalBatchSafetyMarginRows: 500,
+    hardRowsWrittenBudget: hardWriteBudget,
+    targetRowsWritten: targetReportedWrites,
     rowsReadReportedByD1: totalRowsRead,
-    ordinary3Line: summaries(measurements.filter(item => item.lines === 3)),
-    heavy40Line: summaries(measurements.filter(item => item.lines === 40)),
+    expectedLogicalRowWrites: expected.logicalRowWrites,
+    batchLatency: summarizeBatches(measurements),
     finalDatabaseSizeBytes,
-    scenarioProjection: {
-      syntheticMerchants: 20,
-      operationsPerMerchantPerDay: 20,
-      mix: '90% 3-line operations, 10% 40-line operations',
-      estimatedLogicalRowWritesPerMerchantPerDay: 462,
-      estimatedLogicalRowWritesFor20MerchantsPerDay: 9240,
-      note: 'Projection from the application write-path formula (3 × line count + 3); a scenario assumption, not observed merchant demand or a quota guarantee.',
-    },
-    caveat: 'Sequential Wrangler-to-D1 round trips with transaction-shaped multi-statement SQL. Wall time includes CLI and network overhead; this is not Worker endpoint latency, concurrent load, or a production capacity guarantee.',
+    method: 'Synthetic tenant/product setup plus sequential transaction-shaped sale/purchase batches on a temporary managed D1 database. D1-reported row-write metadata is accumulated for synthetic setup and workload executes; the migration execute is not separately metered, so 1,000 rows are reserved for migration bookkeeping, with a further 500-row margin preventing another batch near the ceiling.',
+    caveat: 'Wall time includes CLI and network overhead; this is not Worker endpoint latency, concurrent load, or a production capacity guarantee.',
   };
 } catch (error) {
   failure = error instanceof Error ? error.message : 'Managed D1 capacity probe failed.';
