@@ -125,6 +125,33 @@ try {
     let demoSales = [];
     const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'orange' };
     const merchantPage = await context.newPage();
+    await merchantPage.addInitScript(() => {
+      function testWav() {
+        const sampleRate = 8000;
+        const sampleCount = 3200;
+        const buffer = new ArrayBuffer(44 + sampleCount);
+        const view = new DataView(buffer);
+        const write = (offset, value) => [...value].forEach((character, index) => view.setUint8(offset + index, character.charCodeAt(0)));
+        write(0, 'RIFF'); view.setUint32(4, 36 + sampleCount, true); write(8, 'WAVE'); write(12, 'fmt ');
+        view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+        view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate, true);
+        view.setUint16(32, 1, true); view.setUint16(34, 8, true); write(36, 'data'); view.setUint32(40, sampleCount, true);
+        for (let index = 0; index < sampleCount; index += 1) view.setUint8(44 + index, 128 + Math.round(36 * Math.sin(2 * Math.PI * 440 * index / sampleRate)));
+        return new Uint8Array(buffer);
+      }
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
+      class AuditMediaRecorder {
+        static isTypeSupported() { return false; }
+        constructor() { this.mimeType = 'audio/wav'; this.state = 'inactive'; }
+        start() { this.state = 'recording'; }
+        stop() {
+          this.state = 'inactive';
+          const data = new Blob([testWav()], { type: this.mimeType });
+          queueMicrotask(() => { this.ondataavailable?.({ data }); this.onstop?.(); });
+        }
+      }
+      window.MediaRecorder = AuditMediaRecorder;
+    });
     merchantPage.on('pageerror', error => errors.push(error.message));
     merchantPage.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     merchantPage.on('response', response => {
@@ -188,6 +215,33 @@ try {
     assert.equal(await merchantPage.locator('#posReceiptId').innerText(), 'audit-sa', `${viewport.name}: saved invoice reference is shown`);
     assert.match(await merchantPage.locator('#posReceiptTotal').innerText(), /240/, `${viewport.name}: saved invoice displays the confirmed total`);
     assert.equal(await merchantPage.locator('#posReceiptMode').innerText(), 'Wholesale sale', `${viewport.name}: receipt identifies the wholesale sale`);
+    await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="agent"]').click());
+    let audioApiCalls = 0;
+    await merchantPage.route('**/api/merchant/agent/audio', async route => {
+      audioApiCalls += 1;
+      const bytes = route.request().postDataBuffer();
+      assert.ok(bytes?.byteLength > 44, `${viewport.name}: voice upload contains recorded audio bytes`);
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        transcript: 'synthetic voice note', message: 'Voice message received.', aiUsage: { used: 3, limit: 250, remaining: 247, resetsAt: new Date(Date.now() + 3600000).toISOString() },
+      }) });
+    });
+    await merchantPage.locator('#voiceButton').click();
+    assert.equal(await merchantPage.locator('#voiceButton').evaluate(button => button.classList.contains('recording')), true, `${viewport.name}: voice recording starts`);
+    await merchantPage.locator('#voiceButton').click();
+    const voiceDraft = merchantPage.locator('.agent-audio-message').last();
+    await voiceDraft.locator('.voice-draft-actions').waitFor({ state: 'visible' });
+    assert.equal(await voiceDraft.locator('audio[controls]').count(), 1, `${viewport.name}: recorded voice can be played back before sending`);
+    const previewDuration = await voiceDraft.locator('audio').evaluate(audio => new Promise(resolve => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) return resolve(audio.duration);
+      audio.addEventListener('loadedmetadata', () => resolve(audio.duration), { once: true });
+      setTimeout(() => resolve(audio.duration), 5000);
+    }));
+    assert.ok(previewDuration > 0, `${viewport.name}: in-memory audio preview decodes successfully`);
+    assert.equal(await audioApiCalls, 0, `${viewport.name}: recording is not uploaded before merchant confirmation`);
+    await voiceDraft.locator('.voice-draft-send').click();
+    await merchantPage.getByText('Voice message received.').waitFor();
+    assert.equal(audioApiCalls, 1, `${viewport.name}: confirming the draft sends the recording once`);
+    assert.equal(await voiceDraft.locator('.voice-draft-actions').count(), 0, `${viewport.name}: sent recording remains in the chat without draft controls`);
     await merchantPage.close();
 
     assert.deepEqual(badResponses, [], `${viewport.name}: public resources load successfully`);

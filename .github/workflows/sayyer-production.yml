@@ -365,8 +365,13 @@ jobs:
           [[ "$direct_asset_status" == 404 ]] || { echo "::error::Direct signup asset returned HTTP $direct_asset_status"; exit 1; }
           direct_login_asset_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/merchant-login.html")
           [[ "$direct_login_asset_status" == 404 ]] || { echo "::error::Direct login asset returned HTTP $direct_login_asset_status"; exit 1; }
-          workspace_headers=$(curl --silent --show-error -D - -o /dev/null "$SAYYER_URL/s/deployment-smoke-test")
-          grep -qi '^x-robots-tag: noindex, nofollow, noarchive' <<< "$workspace_headers"
+          workspace_status=$(curl --silent --show-error -D "$RUNNER_TEMP/sayyer-workspace.headers" -o "$RUNNER_TEMP/sayyer-workspace.html" -w '%{http_code}' "$SAYYER_URL/s/deployment-smoke-test")
+          [[ "$workspace_status" == 200 ]] || { echo "::error::Private workspace shell returned HTTP $workspace_status"; exit 1; }
+          grep -qi '^x-robots-tag: noindex, nofollow, noarchive' "$RUNNER_TEMP/sayyer-workspace.headers"
+          grep -qi "^content-security-policy:.*media-src 'self' blob:" "$RUNNER_TEMP/sayyer-workspace.headers"
+          grep -q 'voice-preview.css' "$RUNNER_TEMP/sayyer-workspace.html"
+          voice_css_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/voice-preview.css")
+          [[ "$voice_css_status" == 200 ]] || { echo "::error::Voice preview stylesheet returned HTTP $voice_css_status"; exit 1; }
           session_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/api/merchant/session")
           [[ "$session_status" == 401 ]] || { echo "::error::Unauthenticated merchant API returned HTTP $session_status"; exit 1; }
           echo 'Production signup, private dashboard shell, direct-asset denial, and unauthenticated API checks passed.'

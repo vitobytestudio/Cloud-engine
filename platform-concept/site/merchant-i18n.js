@@ -274,6 +274,11 @@
     'الرسالة الصوتية فارغة أو أكبر من الحد المسموح.': ['The audio message is empty or exceeds the allowed size.', 'Le message audio est vide ou dépasse la taille autorisée.'],
     'جارٍ طلب إذن الميكروفون من نافذة المتصفح…': ['Requesting microphone access…', 'Demande d’accès au microphone…'],
     'وصلت رسالتك الصوتية.': ['Your voice message is ready.', 'Votre message vocal est prêt.'],
+    'استمع إلى التسجيل، ثم أرسله أو احذفه.': ['Listen to the recording, then send it or delete it.', 'Écoutez l’enregistrement, puis envoyez-le ou supprimez-le.'],
+    'إرسال الرسالة الصوتية': ['Send voice message', 'Envoyer le message vocal'],
+    'حذف التسجيل': ['Delete recording', 'Supprimer l’enregistrement'],
+    'تم حذف التسجيل الصوتي.': ['Voice recording deleted.', 'Enregistrement vocal supprimé.'],
+    'جارٍ تفريغ الرسالة الصوتية وإعداد الرد…': ['Transcribing your voice message and preparing a reply…', 'Transcription du message vocal et préparation de la réponse…'],
     'انتهت معالجة الرسالة.': ['Message processing complete.', 'Traitement du message terminé.'],
     'رسالتك الصوتية': ['Your voice message', 'Votre message vocal'],
     'عرض النص الذي التقطه الوكيل': ['Show the assistant’s transcript', 'Afficher la transcription de l’assistant'],
@@ -284,7 +289,8 @@
     'تعذّر إرسال الإشعار. حاول مجدداً.': ['Could not send the notification. Try again.', 'Impossible d’envoyer la notification. Réessayez.'],
     'تعذّر الاتصال. حاول مجدداً.': ['Connection failed. Try again.', 'Connexion impossible. Réessayez.'],
     'تسجيل رسالة صوتية': ['Record a voice message', 'Enregistrer un message vocal'],
-    'إيقاف وإرسال التسجيل': ['Stop and send recording', 'Arrêter et envoyer'],
+    'إيقاف وإرسال التسجيل': ['Stop recording', 'Arrêter l’enregistrement'],
+    'إيقاف التسجيل': ['Stop recording', 'Arrêter l’enregistrement'],
     'استمع إلى رسالتك الصوتية': ['Listen to your voice message', 'Écouter votre message vocal'],
     'فتح القائمة': ['Open menu', 'Ouvrir le menu'],
     'تعديل بيانات النشاط': ['Edit business details', 'Modifier les informations de l’activité'],
@@ -378,7 +384,7 @@
     [/^حذف (.+) من الفاتورة$/u, (name, lang) => lang === 'en' ? `Remove ${name} from invoice` : `Retirer ${name} de la facture`],
     [/^إلغاء عملية البيع (.+)$/u, (id, lang) => lang === 'en' ? `Cancel sale ${id}` : `Annuler la vente ${id}`],
     [/^إلغاء فاتورة الشراء (.+)$/u, (id, lang) => lang === 'en' ? `Cancel purchase invoice ${id}` : `Annuler la facture d’achat ${id}`],
-    [/^يسجل الآن · (.+) — اضغط لإيقاف التسجيل والإرسال\.$/u, (time, lang) => lang === 'en' ? `Recording · ${time} — tap to stop and send.` : `Enregistrement · ${time} — touchez pour arrêter et envoyer.`],
+    [/^يسجل الآن · (.+) — اضغط للإيقاف والاستماع قبل الإرسال\.$/u, (time, lang) => lang === 'en' ? `Recording · ${time} — tap to stop and listen before sending.` : `Enregistrement · ${time} — touchez pour arrêter et écouter avant l’envoi.`],
     [/^يسجل الآن · (.+) — اضغط للإيقاف والإرسال\.$/u, (time, lang) => lang === 'en' ? `Recording · ${time} — tap to stop and send.` : `Enregistrement · ${time} — touchez pour arrêter et envoyer.`]
   ];
 

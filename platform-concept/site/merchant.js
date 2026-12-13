@@ -8,6 +8,7 @@ let pendingActionCard = null;
 let agentBusy = false;
 let mediaRecorder = null;
 let audioChunks = [];
+let pendingAudioDraft = null;
 let currentView = 'overview';
 let workspaceProducts = [];
 let posSaleMode = 'retail';
@@ -510,17 +511,41 @@ function addThinkingMessage() {
   wrapper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   return wrapper;
 }
-function addAudioMessage(blob) {
+function addAudioMessage(blob, draft = false) {
   const wrapper = document.createElement('div'); wrapper.className = 'agent-message agent-user agent-audio-message';
   const bubble = document.createElement('div'); bubble.className = 'voice-message-bubble';
   const title = document.createElement('span'); title.className = 'voice-message-title'; title.textContent = 'رسالتك الصوتية';
-  const audio = document.createElement('audio'); audio.controls = true; audio.preload = 'auto'; audio.playsInline = true;
+  const audio = document.createElement('audio'); audio.controls = true; audio.preload = 'metadata'; audio.playsInline = true;
   audio.setAttribute('aria-label', 'استمع إلى رسالتك الصوتية');
   audio.addEventListener('error', () => toast('تعذّر تشغيل التسجيل الصوتي في هذا المتصفح.', true));
   const url = URL.createObjectURL(blob); voiceObjectUrls.add(url); audio.src = url;
-  bubble.append(title, audio); wrapper.append(bubble); $('#agentConversation').append(wrapper); audio.load();
+  bubble.append(title, audio);
+  let actions = null;
+  if (draft) {
+    actions = document.createElement('div'); actions.className = 'voice-draft-actions';
+    const send = document.createElement('button'); send.type = 'button'; send.className = 'voice-draft-send';
+    send.textContent = 'إرسال الرسالة الصوتية'; send.setAttribute('aria-label', 'إرسال الرسالة الصوتية');
+    const discard = document.createElement('button'); discard.type = 'button'; discard.className = 'voice-draft-discard';
+    discard.textContent = 'حذف التسجيل'; discard.setAttribute('aria-label', 'حذف التسجيل');
+    actions.append(send, discard); bubble.append(actions);
+    send.addEventListener('click', () => { if (pendingAudioDraft) void sendAudio(pendingAudioDraft); });
+    discard.addEventListener('click', discardAudioDraft);
+  }
+  wrapper.append(bubble); $('#agentConversation').append(wrapper); audio.load();
   wrapper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  return wrapper;
+  return { wrapper, audio, url, actions, blob };
+}
+function discardAudioDraft() {
+  if (!pendingAudioDraft) return;
+  const { wrapper, url } = pendingAudioDraft;
+  wrapper.remove(); voiceObjectUrls.delete(url); URL.revokeObjectURL(url);
+  pendingAudioDraft = null; $('#voiceButton').disabled = false;
+  $('#voiceStatus').textContent = 'تم حذف التسجيل الصوتي.';
+}
+function prepareAudioDraft(blob) {
+  pendingAudioDraft = addAudioMessage(blob, true);
+  $('#voiceButton').disabled = true;
+  $('#voiceStatus').textContent = 'استمع إلى التسجيل، ثم أرسله أو احذفه.';
 }
 function addAudioTranscript(messageNode, transcript) {
   if (!transcript) return;
@@ -761,6 +786,7 @@ async function applyAction(event) {
 }
 async function startVoice() {
   if (mediaRecorder?.state === 'recording') { mediaRecorder.stop(); return; }
+  if (pendingAudioDraft) return;
   if (!window.isSecureContext) return toast('يلزم اتصال HTTPS لتفعيل طلب إذن الميكروفون من المتصفح.', true);
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('التسجيل الصوتي غير مدعوم في هذا المتصفح.', true);
   $('#voiceStatus').textContent = 'جارٍ طلب إذن الميكروفون من نافذة المتصفح…';
@@ -775,16 +801,16 @@ async function startVoice() {
       stream.getTracks().forEach(track => track.stop());
       clearInterval(recordingClock); $('#voiceButton').classList.remove('recording');
       $('#voiceButton').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"></path></svg>';
-      $('#voiceButton').setAttribute('aria-label', 'تسجيل رسالة صوتية'); $('#voiceStatus').textContent = 'وصلت رسالتك الصوتية.';
+      $('#voiceButton').setAttribute('aria-label', 'تسجيل رسالة صوتية');
       const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' }); audioChunks = [];
       if (!blob.size || blob.size > 8 * 1024 * 1024) { $('#voiceStatus').textContent = 'الرسالة الصوتية فارغة أو أكبر من الحد المسموح.'; return; }
-      await sendAudio(blob);
+      prepareAudioDraft(blob);
     };
     mediaRecorder.start(); recordingStartedAt = Date.now(); $('#voiceButton').classList.add('recording');
     $('#voiceButton').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg>';
-    $('#voiceButton').setAttribute('aria-label', 'إيقاف وإرسال التسجيل');
-    $('#voiceStatus').textContent = 'يسجل الآن · ٠:٠٠ — اضغط لإيقاف التسجيل والإرسال.';
-    recordingClock = setInterval(() => { const seconds = Math.floor((Date.now() - recordingStartedAt) / 1000); $('#voiceStatus').textContent = `يسجل الآن · ${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')} — اضغط للإيقاف والإرسال.`; }, 1000);
+    $('#voiceButton').setAttribute('aria-label', 'إيقاف التسجيل');
+    $('#voiceStatus').textContent = 'يسجل الآن · ٠:٠٠ — اضغط للإيقاف والاستماع قبل الإرسال.';
+    recordingClock = setInterval(() => { const seconds = Math.floor((Date.now() - recordingStartedAt) / 1000); $('#voiceStatus').textContent = `يسجل الآن · ${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')} — اضغط للإيقاف والاستماع قبل الإرسال.`; }, 1000);
   } catch (error) {
     const name = error?.name;
     const message = name === 'NotAllowedError' || name === 'SecurityError'
@@ -795,25 +821,40 @@ async function startVoice() {
     toast(message, true);
   }
 }
-async function sendAudio(blob) {
-  const audioMessage = addAudioMessage(blob);
+async function sendAudio(draft) {
+  if (!draft || draft !== pendingAudioDraft) return;
+  const sendButton = draft.actions?.querySelector('.voice-draft-send');
+  const discardButton = draft.actions?.querySelector('.voice-draft-discard');
+  if (sendButton?.disabled) return;
+  if (sendButton) sendButton.disabled = true;
+  if (discardButton) discardButton.disabled = true;
   const pending = addThinkingMessage();
+  $('#voiceStatus').textContent = 'جارٍ تفريغ الرسالة الصوتية وإعداد الرد…';
   try {
-    const response = await request('/api/merchant/agent/audio', { method: 'POST', body: blob, headers: {
-      'Content-Type': blob.type.split(';')[0] || 'audio/webm', 'X-Agent-History': encodeConversationHeader(),
+    const response = await request('/api/merchant/agent/audio', { method: 'POST', body: draft.blob, headers: {
+      'Content-Type': draft.blob.type.split(';')[0] || 'audio/webm',
+      'X-Agent-History': encodeConversationHeader(),
     } });
     const result = await response.json(); pending.remove();
     setAgentUsage(result.aiUsage);
-    if (response.status === 429 && result.error === 'daily_message_limit_reached') return addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant');
-    if (!response.ok) return addChatMessage(result.error === 'transcription_unavailable' ? 'تعذّر تفريغ الصوت حالياً. جرّب الكتابة أو أعد المحاولة لاحقاً.' : 'تعذّر معالجة الرسالة الصوتية.', 'assistant');
-    addAudioTranscript(audioMessage, result.transcript);
+    if (response.status === 429 && result.error === 'daily_message_limit_reached') { addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant'); return; }
+    if (!response.ok) { addChatMessage(result.error === 'transcription_unavailable' ? 'تعذّر تفريغ الصوت حالياً. جرّب الكتابة أو أعد المحاولة لاحقاً.' : 'تعذّر معالجة الرسالة الصوتية.', 'assistant'); return; }
+    addAudioTranscript(draft.wrapper, result.transcript);
+    draft.actions?.remove(); pendingAudioDraft = null; $('#voiceButton').disabled = false;
     const assistantText = result.message || 'تمت مراجعة سؤالك.';
     const responseNode = addChatMessage(assistantText, 'assistant');
     const userText = result.transcript || 'رسالة صوتية';
     rememberTurn(userText, result.proposedAction ? `${assistantText} ${actionLabel(result.proposedAction)} ${actionDetails(result.proposedAction)}` : assistantText);
     if (result.proposedAction) showActionCard(responseNode, result.proposedAction);
     $('#voiceStatus').textContent = 'انتهت معالجة الرسالة.';
-  } catch { pending.remove(); addChatMessage('تعذّر الاتصال بخدمة الصوت.', 'assistant'); }
+  } catch {
+    pending.remove(); addChatMessage('تعذّر الاتصال بخدمة الصوت.', 'assistant');
+  } finally {
+    if (pendingAudioDraft === draft) {
+      if (sendButton) sendButton.disabled = false;
+      if (discardButton) discardButton.disabled = false;
+    }
+  }
 }
 
 $('#paymentSentButton').addEventListener('click', async event => {
