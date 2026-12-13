@@ -101,7 +101,7 @@ migrations_dir = "${path.join(root, 'database/tenant-shard-migrations')}"
 async function infoForProductionDatabase(name, configPath) {
   try {
     const payload = parseJson(wrangler([
-      'd1', 'info', name, '--remote', '--config', configPath, '--json',
+      'd1', 'info', name, '--config', configPath, '--json',
     ], `Read-only D1 info for ${name}`), `D1 info for ${name}`);
     return {
       status: 'measured',
@@ -116,30 +116,40 @@ async function infoForProductionDatabase(name, configPath) {
   }
 }
 
-function readOnlyMerchantActivityQuery() {
-  return `WITH operation_events AS (
-    SELECT tenant_id, date(occurred_at) AS operation_day FROM sales
-      WHERE status = 'completed'
-        AND occurred_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days')
-    UNION ALL
-    SELECT tenant_id, date(occurred_at) AS operation_day FROM purchases
-      WHERE status = 'received'
-        AND occurred_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days')
-  ), merchant_days AS (
-    SELECT tenant_id, operation_day, COUNT(*) AS operations
-    FROM operation_events GROUP BY tenant_id, operation_day
-  )
+function readOnlyMerchantActivityQuery(dayRows, merchantLimit = 200, perTableDailyCap = 51) {
+  const daysSql = dayRows.map(([day, nextDay]) => `(${sqlString(day)}, ${sqlString(nextDay)})`).join(',');
+  return `WITH days(day, nextDay) AS (VALUES ${daysSql}),
+    selected_tenants AS (SELECT tenant_id FROM tenant_state ORDER BY tenant_id LIMIT ${merchantLimit}),
+    merchant_days AS (
+      SELECT t.tenant_id, d.day,
+        (SELECT COUNT(*) FROM (SELECT 1 FROM sales s
+          WHERE s.tenant_id = t.tenant_id AND s.status = 'completed'
+            AND s.occurred_at >= (d.day || 'T00:00:00.000Z')
+            AND s.occurred_at < (d.nextDay || 'T00:00:00.000Z')
+          LIMIT ${perTableDailyCap})) AS salesCount,
+        (SELECT COUNT(*) FROM (SELECT 1 FROM purchases p
+          WHERE p.tenant_id = t.tenant_id AND p.status = 'received'
+            AND p.occurred_at >= (d.day || 'T00:00:00.000Z')
+            AND p.occurred_at < (d.nextDay || 'T00:00:00.000Z')
+          LIMIT ${perTableDailyCap})) AS purchaseCount
+      FROM selected_tenants t CROSS JOIN days d
+    ), activity AS (
+      SELECT tenant_id, day, salesCount + purchaseCount AS operations,
+        salesCount >= ${perTableDailyCap} OR purchaseCount >= ${perTableDailyCap} AS capped
+      FROM merchant_days
+    )
   SELECT COUNT(*) AS activeMerchantDays,
-    COALESCE(SUM(operations), 0) AS businessOperations,
-    COALESCE(MAX(operations), 0) AS maxOperationsPerMerchantDay,
+    COALESCE(SUM(operations), 0) AS boundedBusinessOperations,
+    COALESCE(MAX(operations), 0) AS maxBoundedOperationsPerMerchantDay,
     ROUND(COALESCE(AVG(operations), 0), 2) AS avgOperationsPerActiveMerchantDay,
     COALESCE(SUM(CASE WHEN operations = 1 THEN 1 ELSE 0 END), 0) AS merchantDaysOne,
     COALESCE(SUM(CASE WHEN operations BETWEEN 2 AND 5 THEN 1 ELSE 0 END), 0) AS merchantDaysTwoToFive,
     COALESCE(SUM(CASE WHEN operations BETWEEN 6 AND 10 THEN 1 ELSE 0 END), 0) AS merchantDaysSixToTen,
     COALESCE(SUM(CASE WHEN operations BETWEEN 11 AND 20 THEN 1 ELSE 0 END), 0) AS merchantDaysElevenToTwenty,
     COALESCE(SUM(CASE WHEN operations BETWEEN 21 AND 50 THEN 1 ELSE 0 END), 0) AS merchantDaysTwentyOneToFifty,
-    COALESCE(SUM(CASE WHEN operations > 50 THEN 1 ELSE 0 END), 0) AS merchantDaysOverFifty
-  FROM merchant_days;`;
+    COALESCE(SUM(CASE WHEN operations > 50 THEN 1 ELSE 0 END), 0) AS merchantDaysOverFifty,
+    COALESCE(SUM(CASE WHEN capped THEN 1 ELSE 0 END), 0) AS cappedMerchantDays
+  FROM activity WHERE operations > 0;`;
 }
 
 function sqlString(value) {
@@ -203,19 +213,39 @@ try {
   report.production.controlPlane = await infoForProductionDatabase('CONTROL_PLANE_DB', generatedProductionConfig);
   report.production.tenantShard = await infoForProductionDatabase('TENANT_DATA_DB', generatedProductionConfig);
 
-  const shardBytes = report.production.tenantShard.databaseSizeBytes;
-  if (shardBytes !== null && shardBytes <= 8 * 1024 * 1024) {
+  const tenantCountPayload = parseJson(wrangler([
+    'd1', 'execute', 'TENANT_DATA_DB', '--remote', '--config', generatedProductionConfig,
+    '--command', 'SELECT COUNT(*) AS tenantCount FROM (SELECT 1 FROM tenant_state LIMIT 201);', '--json',
+  ], 'Read tenant count for bounded aggregate'), 'Tenant-count query');
+  const productionTenantCount = finiteNumber(firstResult(tenantCountPayload)?.tenantCount);
+  const merchantLimit = 200;
+  if (productionTenantCount !== null && productionTenantCount <= merchantLimit) {
+    const today = new Date();
+    const dayRows = Array.from({ length: 7 }, (_, index) => {
+      const start = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - 6 + index));
+      const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+      return [start.toISOString().slice(0, 10), end.toISOString().slice(0, 10)];
+    });
     const activityPayload = parseJson(wrangler([
       'd1', 'execute', 'TENANT_DATA_DB', '--remote', '--config', generatedProductionConfig,
-      '--command', readOnlyMerchantActivityQuery(), '--json',
+      '--command', readOnlyMerchantActivityQuery(dayRows, merchantLimit), '--json',
     ], 'Read-only anonymized seven-day merchant activity aggregate'), 'Production activity aggregate');
     const activity = firstResult(activityPayload);
     if (!activity) throw new Error('Anonymized production activity query returned no result.');
-    report.anonymizedMerchantActivity7d = { status: 'measured', ...activity };
+    report.anonymizedMerchantActivity7d = {
+      status: 'measured',
+      tenantCount: productionTenantCount,
+      merchantLimit,
+      perTablePerMerchantDayCap: 50,
+      capMeaning: 'Counts are capped at 50 sales and 50 received purchases per merchant-day; cappedMerchantDays identifies affected days.',
+      windowUtcDays: dayRows.map(([day]) => day),
+      ...activity,
+    };
   } else {
     report.anonymizedMerchantActivity7d = {
       status: 'skipped-to-bound-read-cost',
-      reason: shardBytes === null ? 'database-size-unavailable' : 'tenant-shard-over-8-MiB',
+      reason: productionTenantCount === null ? 'tenant-count-unavailable' : 'more-than-200-tenants',
+      tenantCountAtMost: productionTenantCount,
     };
   }
 
@@ -384,7 +414,7 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 if (!failure) {
   const brief = {
     production: report.production,
-    accountPlanStatus: report.accountPlan.status,
+    accountPlan: report.accountPlan,
     anonymizedMerchantActivity7d: report.anonymizedMerchantActivity7d,
     syntheticProbe: report.syntheticProbe,
     cleanup: report.cleanup,
