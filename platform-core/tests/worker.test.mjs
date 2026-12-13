@@ -125,6 +125,15 @@ async function login(db, env) {
   return worker.fetch(loginRequest({ totp: await totpAt(now) }), env);
 }
 
+test('exposes a minimal liveness endpoint without requiring bindings or revealing dependency state', async () => {
+  const live = await worker.fetch(new Request(`${origin}/api/health`), {});
+  assert.equal(live.status, 200);
+  assert.deepEqual(await live.json(), { status: 'ok' });
+  assert.equal(live.headers.get('Cache-Control'), 'no-store');
+  const unsupportedMethod = await worker.fetch(new Request(`${origin}/api/health`, { method: 'POST' }), {});
+  assert.equal(unsupportedMethod.status, 404);
+});
+
 test('serves the public landing at root and never exposes the internal manager asset by filename', async () => {
   const requestedAssets = [];
   const assets = {

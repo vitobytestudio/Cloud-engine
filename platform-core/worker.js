@@ -519,6 +519,7 @@ async function expireDueAccess(env) {
 
 async function route(request, env) {
   const url = new URL(request.url);
+  if (url.pathname === '/api/health' && request.method === 'GET') return json({ status: 'ok' });
   if (url.pathname.startsWith('/api/merchant/')) return handleMerchantApi(request, env, url.pathname);
   if (url.pathname === '/api/admin/login' && request.method === 'POST') {
     return handleLogin(request, env, Math.floor(Date.now() / 1000));
