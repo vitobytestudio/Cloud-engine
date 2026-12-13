@@ -48,10 +48,9 @@ applyLanguage(language);
 function initCommerceWorld() {
   const mount = document.querySelector('#threeWorld');
   if (!mount || !window.WebGLRenderingContext) return;
-  const isCompact = window.matchMedia('(max-width: 760px)').matches;
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ alpha: true, antialias: !isCompact, powerPreference: 'low-power' });
+    renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
   } catch {
     mount.classList.add('world-fallback');
     return;
@@ -59,7 +58,7 @@ function initCommerceWorld() {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(37, 1, 0.1, 80);
   camera.position.set(0, 0, 7.5);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCompact ? 1 : 1.35));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   mount.replaceChildren(renderer.domElement);
@@ -120,7 +119,7 @@ function initCommerceWorld() {
     satellites.push({ mesh: satellite, ...item });
   }
 
-  const speckCount = isCompact ? 150 : 280;
+  const speckCount = 360;
   const speckPositions = new Float32Array(speckCount * 3);
   for (let index = 0; index < speckCount; index += 1) {
     const distance = 2.7 + Math.random() * 3.8;
@@ -156,55 +155,35 @@ function initCommerceWorld() {
   };
   mount.addEventListener('pointermove', onPointerMove, { passive: true });
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const frameInterval = isCompact ? 1000 / 30 : 0;
   let clock = 0;
-  let lastFrame = 0;
-  const renderFrame = timestamp => {
-    if (frameInterval && timestamp - lastFrame < frameInterval) return;
-    const frameScale = lastFrame ? Math.min((timestamp - lastFrame) / (1000 / 60), 2) : 1;
-    lastFrame = timestamp;
+  renderer.setAnimationLoop(() => {
+    if (document.visibilityState !== 'visible') return;
     if (!reducedMotion) {
-      clock += 0.005 * frameScale;
-      world.rotation.y += ((pointerX - world.rotation.y) * 0.012 + 0.0018) * frameScale;
-      world.rotation.x += (pointerY - world.rotation.x) * 0.012 * frameScale;
-      core.rotation.y += 0.0017 * frameScale;
-      wire.rotation.y -= 0.0011 * frameScale;
-      rings[0].rotation.z += 0.0017 * frameScale;
-      rings[1].rotation.x -= 0.0012 * frameScale;
-      rings[2].rotation.y += 0.0014 * frameScale;
+      clock += 0.005;
+      world.rotation.y += (pointerX - world.rotation.y) * 0.012 + 0.0018;
+      world.rotation.x += (pointerY - world.rotation.x) * 0.012;
+      core.rotation.y += 0.0017;
+      wire.rotation.y -= 0.0011;
+      rings[0].rotation.z += 0.0017;
+      rings[1].rotation.x -= 0.0012;
+      rings[2].rotation.y += 0.0014;
       for (const item of satellites) {
         item.mesh.position.set(
           Math.cos(clock * item.speed + item.angle) * item.distance,
           Math.sin(clock * item.speed + item.angle) * item.distance * item.tilt * 0.31,
           Math.sin(clock * item.speed + item.angle) * item.distance * 0.63,
         );
-        item.mesh.rotation.x += 0.008 * frameScale;
-        item.mesh.rotation.y += 0.011 * frameScale;
+        item.mesh.rotation.x += 0.008;
+        item.mesh.rotation.y += 0.011;
       }
-      specks.rotation.y += 0.00023 * frameScale;
+      specks.rotation.y += 0.00023;
       keyLight.intensity = 39 + Math.sin(clock * 1.4) * 5;
     }
     renderer.render(scene, camera);
-  };
-  let sceneInView = true;
-  const updateAnimation = () => {
-    const shouldAnimate = sceneInView && document.visibilityState === 'visible' && !reducedMotion;
-    renderer.setAnimationLoop(shouldAnimate ? renderFrame : null);
-    if (shouldAnimate) lastFrame = 0;
-  };
-  const sceneObserver = new IntersectionObserver(([entry]) => {
-    sceneInView = entry.isIntersecting;
-    updateAnimation();
-  }, { threshold: 0.01 });
-  sceneObserver.observe(mount);
-  document.addEventListener('visibilitychange', updateAnimation);
-  updateAnimation();
+  });
   window.addEventListener('pagehide', () => {
     resizeObserver.disconnect();
-    sceneObserver.disconnect();
-    document.removeEventListener('visibilitychange', updateAnimation);
     mount.removeEventListener('pointermove', onPointerMove);
-    renderer.setAnimationLoop(null);
     renderer.dispose();
     specksGeometry.dispose();
   }, { once: true });
