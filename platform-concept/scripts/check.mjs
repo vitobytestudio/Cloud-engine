@@ -47,6 +47,11 @@ assert.match(publicHtml, /landing\.bundle\.js/, 'the browser loads locally bundl
 assert.match(publicJs, /from 'three'/, 'Three.js powers the public hero');
 assert.match(publicJs, /from 'motion'/, 'Motion animates the public sections');
 assert.match(publicCss, /prefers-reduced-motion/, 'motion respects reduced-motion preferences');
+assert.match(publicCss, /\.text-link:hover,\.inline-link:hover\{color:#ff681d\}/, 'the Sayyer text link no longer turns green on hover');
+assert.match(publicCss, /-webkit-tap-highlight-color:transparent;touch-action:manipulation/, 'tap feedback avoids the default blue flash and responds promptly');
+assert.match(publicCss, /\.button:active,\.language-button:active,\.faq-list summary:active\{transform:translateY\(0\) scale\(\.985\)\}/, 'buttons provide a short, tactile pressed state');
+assert.match(publicJs, /const frameInterval = isCompact \? 1000 \/ 30 : 0[\s\S]*renderer\.setAnimationLoop\(shouldAnimate \? renderFrame : null\)/, '3D scene rendering is throttled on phones');
+assert.match(publicJs, /const updateAnimation = \(\) =>[\s\S]*renderer\.setAnimationLoop\(shouldAnimate \? renderFrame : null\)[\s\S]*sceneObserver\.observe\(mount\)/, '3D rendering pauses when the hero leaves view');
 assert.match(publicCss, /--accent:#ff681d/, 'public identity uses Sayyer orange');
 assert.match(publicCss, /:root\[dir=ltr\] \.hero h1[\s\S]*?letter-spacing:-\.015em;line-height:1\.24/, 'English and French headlines use safer tracking and line height');
 assert.match(publicCss, /background:#101010/, 'the hero establishes the carbon-black identity');
