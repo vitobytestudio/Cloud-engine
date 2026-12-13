@@ -266,6 +266,7 @@ try {
     const merchantLayout = await merchantPage.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
     assert.ok(merchantLayout.content <= merchantLayout.viewport, `${viewport.name}: translated merchant dashboard overflows (${merchantLayout.content}px > ${merchantLayout.viewport}px)`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="sale"]').click());
+    await merchantPage.locator('#posProductGrid .pos-add-product').first().waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#saleView #posPurchaseMode, #saleView #posOpenPurchase').count(), 0, `${viewport.name}: sales page has no purchase entry flow`);
     const catalogInvoiceOrder = await merchantPage.evaluate(() => {
       const catalog = document.querySelector('#posProductGrid').getBoundingClientRect();
