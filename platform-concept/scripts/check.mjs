@@ -55,12 +55,15 @@ assert.match(publicHtml, /7 أيام|7 days|7 jours/u, 'public site explains the
 assert.match(publicHtml, /href="#plans"/, 'public navigation can reach the trial and plans');
 assert.match(publicHtml, /href="\/join"/, 'public calls to action lead to merchant registration');
 assert.match(publicHtml, /studio-brand[\s\S]*producer-company-logo\.jpg[\s\S]*VITO BYTE STUDIO/, 'public home page features the supplied company logo and name');
+assert.equal((publicHtml.match(/<strong>VITO BYTE STUDIO<\/strong>/g) || []).length, 1, 'the public header displays the studio name only once');
 assert.match(publicHtml, /href="\/about"[\s\S]*href="\/terms"[\s\S]*href="\/privacy"/, 'public footer links to company, terms, and privacy pages');
 assert.match(companyCss, /\.site-footer:not\(\.company-footer\) \.footer-links\{flex-wrap:wrap/, 'expanded public footer links wrap on mobile instead of causing horizontal overflow');
 for (const [name, html] of [['about', aboutHtml], ['terms', termsHtml], ['privacy', privacyHtml]]) {
   assert.match(html, /company-pages\.css[\s\S]*company-pages\.js/, `${name} page loads the responsive company-page design and language switcher`);
   assert.match(html, /data-language="ar"[\s\S]*data-language="en"[\s\S]*data-language="fr"/, `${name} page offers Arabic, English, and French`);
-  assert.match(html, /VITO BYTE STUDIO/, `${name} page identifies the company`);
+  assert.match(html, /VITO BYTE STUDIO/, `${name} page identifies VITO BYTE STUDIO`);
+  const header = html.match(/<header[\s\S]*?<\/header>/)?.[0] || '';
+  assert.equal((header.match(/<strong>VITO BYTE STUDIO<\/strong>/g) || []).length, 1, `${name} header displays the studio name only once`);
 }
 assert.match(aboutHtml, /سير من مشاريع VITO BYTE STUDIO/, 'about page credits Sayyer as a VITO BYTE STUDIO project');
 assert.match(aboutCopy, /one of VITO BYTE STUDIO’s projects[\s\S]*l’un des projets de VITO BYTE STUDIO/, 'about page credits Sayyer as a project in English and French too');

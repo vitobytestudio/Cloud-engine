@@ -2,9 +2,9 @@
   const copy = window.COMPANY_PAGE_COPY;
   if (!copy) return;
   const names = {
-    ar: { back: 'العودة إلى سير', skip: 'تجاوز إلى المحتوى', descriptor: 'من VITO BYTE STUDIO', brandLine: 'تجارتك، على طريقتك', language: 'اللغة', home: 'الصفحة الرئيسية', about: 'من VITO BYTE STUDIO', terms: 'الشروط', privacy: 'الخصوصية', footer: 'تطوير البرمجيات والمنتجات الرقمية', revision: 'آخر مراجعة: 29 نوفمبر 2026' },
-    en: { back: 'Back to Sayyer', skip: 'Skip to content', descriptor: 'From VITO BYTE STUDIO', brandLine: 'Business, your way', language: 'Language', home: 'Home', about: 'From VITO BYTE STUDIO', terms: 'Terms', privacy: 'Privacy', footer: 'Software and digital product development', revision: 'Last reviewed: November 29, 2026' },
-    fr: { back: 'Retour à Sayyer', skip: 'Aller au contenu', descriptor: 'Par VITO BYTE STUDIO', brandLine: 'Votre activité, à votre façon', language: 'Langue', home: 'Accueil', about: 'Par VITO BYTE STUDIO', terms: 'Conditions', privacy: 'Confidentialité', footer: 'Développement de logiciels et produits numériques', revision: 'Dernière révision : 29 novembre 2026' },
+    ar: { back: 'العودة إلى سير', skip: 'تجاوز إلى المحتوى', brandLine: 'تجارتك، على طريقتك', language: 'اللغة', home: 'الصفحة الرئيسية', about: 'من VITO BYTE STUDIO', terms: 'الشروط', privacy: 'الخصوصية', footer: 'تطوير البرمجيات والمنتجات الرقمية', revision: 'آخر مراجعة: 29 نوفمبر 2026' },
+    en: { back: 'Back to Sayyer', skip: 'Skip to content', brandLine: 'Business, your way', language: 'Language', home: 'Home', about: 'From VITO BYTE STUDIO', terms: 'Terms', privacy: 'Privacy', footer: 'Software and digital product development', revision: 'Last reviewed: November 29, 2026' },
+    fr: { back: 'Retour à Sayyer', skip: 'Aller au contenu', brandLine: 'Votre activité, à votre façon', language: 'Langue', home: 'Accueil', about: 'Par VITO BYTE STUDIO', terms: 'Conditions', privacy: 'Confidentialité', footer: 'Développement de logiciels et produits numériques', revision: 'Dernière révision : 29 novembre 2026' },
   };
   const setLanguage = (language) => {
     const index = { ar: 0, en: 1, fr: 2 }[language] ?? 0;
@@ -20,7 +20,6 @@
     });
     document.querySelector('.back-link span').textContent = strings.back;
     document.querySelector('.skip-link').textContent = strings.skip;
-    document.querySelectorAll('.studio-brand small').forEach((el) => { el.textContent = strings.descriptor; });
     document.querySelectorAll('.company-header .brand small, .company-footer .brand small').forEach((el) => { el.textContent = strings.brandLine; });
     document.querySelector('.language-options').setAttribute('aria-label', strings.language);
     document.querySelector('.company-footer > p').textContent = `VITO BYTE STUDIO · ${strings.footer}`;
