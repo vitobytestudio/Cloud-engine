@@ -203,7 +203,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Export production D1 to ephemeral runner storage, restore to isolated D1 copies, compare row counts, then delete everything
+      - name: Exercise D1 Time Travel recovery on isolated databases seeded with synthetic data, then delete them
         run: bash platform-core/scripts/d1-backup-restore-drill.sh
 
   retire-legacy-worker:
