@@ -4,6 +4,8 @@ let csrfToken = '';
 let accessTimer = 0;
 let storeInfo = null;
 let pendingAction = null;
+let pendingActionCard = null;
+let agentBusy = false;
 let mediaRecorder = null;
 let audioChunks = [];
 let currentView = 'overview';
@@ -49,12 +51,22 @@ function setStore(data) {
 }
 function setAgentUsage(usage) {
   if (!usage || !Number.isFinite(usage.used) || !Number.isFinite(usage.limit)) return;
-  const node = $('#agentQuota');
+  const used = Math.max(0, Math.min(usage.limit, usage.used));
+  const remaining = Number.isFinite(usage.remaining) ? Math.max(0, usage.remaining) : Math.max(0, usage.limit - used);
+  const percent = usage.limit > 0 ? Math.round((used / usage.limit) * 100) : 0;
   const resetTime = usage.resetsAt
     ? new Intl.DateTimeFormat('ar-DZ-u-nu-latn', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Algiers' }).format(new Date(usage.resetsAt))
     : 'منتصف الليل';
-  node.textContent = `استخدمت ${usage.used} من ${usage.limit} رسالة اليوم · يتجدد ${resetTime} بتوقيت الجزائر`;
-  node.classList.toggle('exhausted', usage.remaining === 0);
+  $('#agentQuota').textContent = `${used} من ${usage.limit} رسالة اليوم · يتجدد ${resetTime}`;
+  $('#agentQuotaCount').textContent = `${remaining} متبقية`;
+  const meter = $('.agent-quota-track');
+  const bar = $('#agentQuotaBar');
+  meter.setAttribute('aria-valuemax', String(usage.limit));
+  meter.setAttribute('aria-valuenow', String(used));
+  bar.style.width = `${percent}%`;
+  bar.classList.toggle('is-warning', percent >= 70 && percent < 90);
+  bar.classList.toggle('is-high', percent >= 90);
+  meter.classList.toggle('exhausted', remaining === 0);
 }
 function dailyLimitMessage(usage) {
   setAgentUsage(usage);
@@ -331,6 +343,8 @@ async function loadOverview() {
   } catch { toast('تعذّر تحميل لوحة النشاط.', true); }
 }
 function addChatMessage(text, who = 'assistant') {
+  const welcome = $('#agentWelcome');
+  if (welcome) welcome.hidden = true;
   const wrapper = document.createElement('div'); wrapper.className = `agent-message agent-${who}`;
   if (who === 'assistant') { const avatar = document.createElement('span'); avatar.className = 'agent-avatar'; avatar.textContent = '✳'; wrapper.append(avatar); }
   const bubble = document.createElement('p'); bubble.textContent = text; wrapper.append(bubble);
@@ -387,6 +401,15 @@ function actionDetails(action) {
   return `${action.type === 'record_sale' ? 'بيع' : 'شراء'} · ${quantity} وحدة · الإجمالي ${money(total)} · تغييرات المخزون ستظهر أدناه.`;
 }
 async function askAgent(message) {
+  if (agentBusy) return;
+  agentBusy = true;
+  const sendButton = $('#agentSendButton');
+  const voiceButton = $('#voiceButton');
+  const newChatButton = $('#agentNewConversation');
+  sendButton.disabled = true;
+  voiceButton.disabled = true;
+  newChatButton.disabled = true;
+  document.querySelectorAll('[data-agent-prompt]').forEach(button => { button.disabled = true; });
   addChatMessage(message, 'user');
   const pending = addThinkingMessage();
   try {
@@ -395,23 +418,35 @@ async function askAgent(message) {
     pending.remove();
     setAgentUsage(result.aiUsage);
     if (response.status === 429 && result.error === 'daily_message_limit_reached') return addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant');
-    if (!response.ok) return addChatMessage(result.error === 'agent_unavailable' ? 'الوكيل غير مهيأ حالياً. لم تُرسل رسالتك إلى أي مزوّد.' : 'الوكيل مشغول مؤقتاً. حاول بعد قليل.', 'assistant');
+    if (!response.ok) return addChatMessage(result.error === 'agent_unavailable' ? 'الوكيل غير مهيأ حالياً. لم تُرسل رسالتك إلى أي مزوّد.' : 'لم يكتمل الرد هذه المرة. لم ينفّذ الوكيل أي تغيير؛ أعد المحاولة بعد لحظات.', 'assistant');
     const assistantText = result.message || 'تمت مراجعة طلبك.';
     const messageNode = addChatMessage(assistantText, 'assistant');
     rememberTurn(message, result.proposedAction ? `${assistantText} ${actionLabel(result.proposedAction)} ${actionDetails(result.proposedAction)}` : assistantText);
     if (result.proposedAction) showActionCard(messageNode, result.proposedAction);
-  } catch { pending.remove(); addChatMessage('تعذّر الاتصال بالوكيل. حاول مجدداً.', 'assistant'); }
+  } catch {
+    pending.remove();
+    addChatMessage('تعذّر الاتصال بالوكيل. لم يصل تأكيد تنفيذ أي تغيير؛ يمكنك إعادة المحاولة.', 'assistant');
+  } finally {
+    agentBusy = false;
+    sendButton.disabled = false;
+    voiceButton.disabled = false;
+    newChatButton.disabled = false;
+    document.querySelectorAll('[data-agent-prompt]').forEach(button => { button.disabled = false; });
+  }
 }
 function showActionCard(messageNode, action) {
-  const card = document.createElement('div'); card.className = 'action-card';
+  const card = document.createElement('div'); card.className = 'action-card is-pending';
+  const status = document.createElement('span'); status.className = 'action-card-status'; status.textContent = 'بانتظار مراجعتك';
   const title = document.createElement('b'); title.textContent = actionLabel(action);
   const description = document.createElement('p'); description.textContent = actionDetails(action);
-  const button = document.createElement('button'); button.type = 'button'; button.textContent = 'مراجعة التفاصيل والموافقة';
-  button.addEventListener('click', () => openActionDialog({ ...action, source: 'agent' }));
-  card.append(title, description, button); messageNode.append(card);
+  const button = document.createElement('button'); button.type = 'button'; button.textContent = 'راجع التفاصيل ونفّذ';
+  button.addEventListener('click', () => openActionDialog({ ...action, source: 'agent' }, card));
+  card.append(status, title, description, button); messageNode.append(card);
+  return card;
 }
-function openActionDialog(action) {
+function openActionDialog(action, actionCard = null) {
   pendingAction = action;
+  pendingActionCard = actionCard;
   $('#actionSourceLabel').textContent = action.source === 'agent' ? 'اقتراح من وكيل سير'
     : action.type === 'update_store_settings' ? 'إعدادات النشاط الأساسية' : 'إدارة النشاط';
   const fields = $('#actionFields'); fields.replaceChildren();
@@ -484,6 +519,39 @@ function openActionDialog(action) {
   $('#actionError').hidden = true;
   $('#productDialog').showModal();
 }
+function actionCompletionText(action, result) {
+  if (action.type === 'create_product_and_purchase') {
+    const total = Number(action.quantity) * Number(action.unitCostMinor);
+    return `اكتمل التنفيذ: أُضيف المنتج «${action.name}» وسُجل شراء ${action.quantity} وحدة. إجمالي الشراء ${money(total)}، ورصيد المخزون الآن ${action.quantity}. رقم الفاتورة ${String(result.purchaseId || '').slice(0, 8)}.`;
+  }
+  if (action.type === 'record_purchase' || action.type === 'record_sale') {
+    const quantity = action.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+    const total = action.items.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPriceMinor || 0), 0);
+    const label = action.type === 'record_purchase' ? 'شراء' : 'بيع';
+    return `اكتمل التنفيذ: سُجلت عملية ${label} بعد موافقتك، بإجمالي ${money(total)} وكمية ${quantity} وحدة. رقم العملية ${String(result.recordId || '').slice(0, 8)}.`;
+  }
+  if (action.type === 'create_product') return `اكتمل التنفيذ: أُضيف المنتج «${action.name}» إلى قائمة المنتجات. تم تحديث لوحة النشاط والمخزون.`;
+  if (action.type === 'adjust_stock') return `اكتمل التنفيذ: تم تعديل رصيد «${actionProductName(action.productId)}» بمقدار ${action.delta > 0 ? '+' : ''}${action.delta}.`;
+  if (action.type === 'void_sale' || action.type === 'void_purchase') return `اكتمل التنفيذ: أُلغي السجل ${String(result.recordId || action.recordId || '').slice(0, 8)} مع الاحتفاظ بأثره في سجل التدقيق.`;
+  return 'اكتمل التنفيذ بعد موافقتك. تم تحديث بيانات النشاط.';
+}
+function completeActionCard(card) {
+  if (!card) return;
+  card.classList.remove('is-pending');
+  card.classList.add('is-complete');
+  const status = card.querySelector('.action-card-status');
+  if (status) status.textContent = 'تم التنفيذ بنجاح';
+  const button = card.querySelector('button');
+  if (button) { button.disabled = true; button.textContent = 'تم التنفيذ'; }
+}
+function addCompletionMessage(message) {
+  const node = document.createElement('div');
+  node.className = 'agent-completion';
+  node.setAttribute('role', 'status');
+  node.textContent = message;
+  $('#agentConversation').append(node);
+  node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
 async function applyAction(event) {
   event.preventDefault();
   if (!pendingAction) return;
@@ -526,7 +594,13 @@ async function applyAction(event) {
     const response = await request('/api/merchant/agent/action', { method: 'POST', body: { action } });
     const result = await response.json();
     if (!response.ok) { $('#actionError').hidden = false; $('#actionError').textContent = result.error === 'stock_conflict' ? 'تغيّر المخزون قبل تنفيذ الطلب أو أن الكمية المتاحة غير كافية. حدّث البيانات وراجع الإجراء.' : 'لم يتم تنفيذ التغيير. راجع المدخلات وحاول مجدداً.'; return; }
-    $('#productDialog').close(); pendingAction = null; toast('تم تنفيذ التغيير بعد موافقتك.'); await loadOverview();
+    const completedAction = { ...action, source: pendingAction.source };
+    const completedCard = pendingActionCard;
+    $('#productDialog').close(); pendingAction = null; pendingActionCard = null;
+    toast('تم حفظ التغيير بنجاح.');
+    await loadOverview();
+    if (completedCard) completeActionCard(completedCard);
+    if (completedAction.source === 'agent') addCompletionMessage(actionCompletionText(completedAction, result));
   } catch { $('#actionError').hidden = false; $('#actionError').textContent = 'تعذّر الاتصال. لم يتم تأكيد تنفيذ التغيير.'; }
 }
 async function startVoice() {
@@ -611,7 +685,36 @@ $('#merchantLoginForm').addEventListener('submit', async event => {
   } catch { $('#loginError').hidden = false; $('#loginError').textContent = 'تعذّر الاتصال الآن.'; }
   finally { button.disabled = false; }
 });
-$('#agentForm').addEventListener('submit', async event => { event.preventDefault(); const message = $('#agentMessage').value.trim(); if (!message) return; $('#agentMessage').value = ''; await askAgent(message); });
+$('#agentForm').addEventListener('submit', async event => { event.preventDefault(); if (agentBusy) return; const message = $('#agentMessage').value.trim(); if (!message) return; $('#agentMessage').value = ''; $('#agentMessage').style.height = ''; await askAgent(message); });
+$('#agentMessage').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('#agentForm').requestSubmit(); }
+});
+$('#agentMessage').addEventListener('input', event => {
+  const field = event.currentTarget;
+  field.style.height = 'auto';
+  field.style.height = `${Math.min(field.scrollHeight, 145)}px`;
+});
+document.querySelectorAll('[data-agent-prompt]').forEach(button => button.addEventListener('click', () => {
+  const field = $('#agentMessage');
+  field.value = button.dataset.agentPrompt;
+  field.style.height = 'auto';
+  field.style.height = `${Math.min(field.scrollHeight, 145)}px`;
+  $('#agentForm').requestSubmit();
+}));
+$('#agentNewConversation').addEventListener('click', () => {
+  if ($('#productDialog').open && pendingAction?.source === 'agent') {
+    $('#productDialog').close();
+    pendingAction = null; pendingActionCard = null;
+  }
+  agentHistory = [];
+  const conversation = $('#agentConversation');
+  conversation.replaceChildren($('#agentWelcome'));
+  $('#agentWelcome').hidden = false;
+  $('#agentMessage').value = '';
+  $('#agentMessage').style.height = '';
+  $('#agentMessage').focus();
+  $('#voiceStatus').innerHTML = '<span aria-hidden="true">⌑</span> صوتك يُفرّغ لمعالجته ولا يُحفظ كتسجيل.';
+});
 $('#voiceButton').addEventListener('click', startVoice);
 window.addEventListener('pagehide', () => { for (const url of voiceObjectUrls) URL.revokeObjectURL(url); voiceObjectUrls.clear(); });
 $('#productForm').addEventListener('submit', applyAction);

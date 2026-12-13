@@ -5,7 +5,7 @@
   <meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer">
   <meta name="description" content="مساحة تشغيل خاصة بالتاجر على منصة سير.">
   <title>مساحة التاجر — سير</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/merchant.css"><link rel="stylesheet" href="/merchant-template.css">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/merchant.css"><link rel="stylesheet" href="/merchant-template.css"><link rel="stylesheet" href="/merchant-agent-ui.css">
   <script src="/merchant.js" defer></script>
 </head>
 <body class="merchant-body">
@@ -38,7 +38,80 @@
       <section class="view-section content" id="historyView" hidden><div class="view-heading page-heading"><div><span class="eyebrow">سجل العمليات</span><h1>المبيعات <em>والمشتريات</em></h1><p>راجع العمليات المسجلة وألغِ السجل المحدد بعد مراجعة تأكيد الإجراء.</p></div><button class="primary-button primary-btn compact" data-view="sale" type="button">+ تسجيل عملية</button></div><section class="panel inventory-panel"><div class="table-scroll"><table class="data-table"><thead><tr><th>رقم العملية</th><th>النوع</th><th>الحالة</th><th>الإجمالي</th><th>التاريخ</th><th>الإجراء</th></tr></thead><tbody id="salesRows"></tbody></table></div><div class="empty-dashboard" id="salesEmpty" hidden>ستظهر العمليات هنا عند تسجيلها.</div></section></section>
       <section class="view-section content" id="analyticsView" hidden><div class="view-heading page-heading"><div><span class="eyebrow">تقارير وتحليلات</span><h1>أداء <em>النشاط</em></h1><p>ملخص يعتمد على العمليات المسجلة في مساحة نشاطك.</p></div></div><div class="metric-grid stats-grid"><article class="metric-card stat-card"><span>إجمالي المبيعات</span><b id="analyticsRevenue">—</b><small>العمليات المكتملة</small></article><article class="metric-card stat-card"><span>إجمالي المشتريات</span><b id="analyticsPurchases">—</b><small>الفواتير المستلمة</small></article><article class="metric-card stat-card"><span>متوسط البيع</span><b id="analyticsAverage">—</b><small>لكل عملية بيع</small></article><article class="metric-card stat-card"><span>المنتجات النشطة</span><b id="analyticsProducts">—</b><small>في مساحة نشاطك</small></article></div><section class="panel analytics-panel"><div class="panel-heading panel-header"><div><span class="eyebrow">تطور المبيعات</span><h2>آخر العمليات حسب التاريخ</h2></div></div><div class="chart-wrap"><canvas id="merchantSalesChart" aria-label="رسم بياني للمبيعات"></canvas><p class="chart-empty" id="analyticsChartEmpty" hidden>ستظهر الرسوم هنا بعد تسجيل أول عملية بيع.</p></div></section></section>
       <section class="view-section content" id="purchasesView" hidden><div class="view-heading page-heading"><div><span class="eyebrow">المشتريات والمخزون</span><h1>رصيد <em>المخزون</em></h1><p>تابع الكميات المسجلة والفواتير الواردة.</p></div><button class="primary-button primary-btn compact" data-view="sale" data-operation-type="record_purchase" type="button">+ فاتورة شراء</button></div><section class="panel inventory-panel"><div class="panel-heading panel-header"><div><span class="eyebrow">الرصيد الحالي</span><h2>مخزون المنتجات</h2></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>المنتج</th><th>المتاح</th><th>تكلفة الوحدة</th><th>الحالة</th></tr></thead><tbody id="purchaseStockRows"></tbody></table></div><div class="empty-dashboard" id="purchaseStockEmpty" hidden>أضف منتجات لعرض أرصدة المخزون هنا.</div></section><section class="panel inventory-panel"><div class="panel-heading panel-header"><div><span class="eyebrow">الفواتير</span><h2>سجل المشتريات</h2></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>رقم الفاتورة</th><th>المورّد</th><th>الحالة</th><th>الإجمالي</th><th>التاريخ</th><th>الإجراء</th></tr></thead><tbody id="purchaseRows"></tbody></table></div><div class="empty-dashboard" id="purchaseEmpty" hidden>لا توجد فواتير شراء مسجلة.</div></section></section>
-      <section class="view-section content agent-view" id="agentView" hidden><div class="view-heading page-heading"><div><span class="eyebrow">مساعد أعمالك</span><h1>وكيل سير <em>معك في كل خطوة</em></h1><p>يفهم نشاطك ومخزونك. يمكنه تعديل بيانات النشاط الأساسية بعد موافقتك، ولا يصل إلى إعدادات الأمان.</p></div><span class="agent-state"><i></i>متاح الآن</span></div><p class="agent-quota" id="agentQuota" aria-live="polite">الحد اليومي 250 رسالة لكل متجر · يعاد الضبط يومياً بتوقيت UTC</p><div class="agent-workspace"><div class="agent-conversation" id="agentConversation" aria-live="polite"><div class="agent-message agent-assistant"><span class="agent-avatar">✳</span><p>أهلاً! أنا وكيل سير. اسألني عن المخزون والمبيعات، أو اطلب مني تنفيذ إجراء في مساحة نشاطك. ستراجع أي تغيير وتوافق عليه قبل تطبيقه.</p></div></div><form class="agent-composer" id="agentForm"><button class="voice-button" id="voiceButton" type="button" aria-label="تسجيل رسالة صوتية" title="تسجيل صوتي"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"></path></svg></button><textarea id="agentMessage" rows="1" maxlength="1600" placeholder="اكتب سؤالك…" aria-label="رسالة إلى وكيل سير"></textarea><button class="send-button" type="submit" aria-label="إرسال">↑</button></form><p class="agent-privacy-note" id="voiceStatus" aria-live="polite">لا نسجل صوتك أو نخزّنه؛ يرسل للتفريغ ثم يُحذف.</p></div></section>
+      <section class="view-section content agent-view" id="agentView" hidden>
+        <header class="agent-page-head">
+          <div>
+            <span class="eyebrow">مركز الذكاء التجاري</span>
+            <h1>وكيل سير <em>ينجز معك</em></h1>
+            <p>اطلب ما تريد بلغتك. راجع كل تغيير قبل اعتماده، ثم شاهد أثره مباشرة في سجلات نشاطك.</p>
+          </div>
+          <div class="agent-page-actions">
+            <span class="agent-state agent-connected"><i></i>متصل وجاهز</span>
+            <button class="agent-new-chat" id="agentNewConversation" type="button" title="بدء محادثة جديدة">محادثة جديدة <span>↻</span></button>
+          </div>
+        </header>
+        <div class="agent-workbench">
+          <section class="agent-panel" aria-label="محادثة وكيل سير">
+            <header class="agent-session-head">
+              <div class="agent-session-identity">
+                <span class="agent-brand-mark" aria-hidden="true">✳</span>
+                <span><b>مساعد النشاط</b><small><i></i>جاهز لمساعدتك</small></span>
+              </div>
+              <span class="agent-secure-note"><span aria-hidden="true">✓</span> لا تغيير دون موافقتك</span>
+            </header>
+            <div class="agent-quota-wrap">
+              <div class="agent-quota-copy"><span id="agentQuota">الحد اليومي 250 رسالة</span><b id="agentQuotaCount">متاح اليوم</b></div>
+              <div class="agent-quota-track" role="progressbar" aria-label="استهلاك رسائل الوكيل" aria-valuemin="0" aria-valuemax="250" aria-valuenow="0"><span id="agentQuotaBar"></span></div>
+            </div>
+            <div class="agent-conversation" id="agentConversation" aria-live="polite" aria-relevant="additions text">
+              <div class="agent-welcome" id="agentWelcome">
+                <span class="agent-welcome-icon" aria-hidden="true">✳</span>
+                <span class="agent-welcome-kicker">ابدأ من هنا</span>
+                <h2>ماذا تريد أن تنجز اليوم؟</h2>
+                <p>أفهم طلبك، أجهز التفاصيل للمراجعة، ثم أنفّذ التغيير بعد موافقتك فقط.</p>
+                <div class="agent-suggestions" aria-label="اقتراحات للبدء">
+                  <button type="button" data-agent-prompt="سجل شراء منتج جديد وأضفه إلى المخزون">سجّل شراء منتج جديد <span>↖</span></button>
+                  <button type="button" data-agent-prompt="اعرض لي المنتجات التي مخزونها منخفض">ما المنتجات منخفضة المخزون؟ <span>↖</span></button>
+                  <button type="button" data-agent-prompt="لخص مبيعات ومشتريات اليوم">لخّص نشاط اليوم <span>↖</span></button>
+                  <button type="button" data-agent-prompt="ساعدني في تعديل سعر منتج">عدّل سعر منتج <span>↖</span></button>
+                </div>
+              </div>
+            </div>
+            <form class="agent-composer" id="agentForm">
+              <div class="agent-composer-box">
+                <textarea id="agentMessage" rows="1" maxlength="1600" placeholder="اكتب طلبك هنا… مثال: سجّل شراء 500 جينز بسعر الوحدة 2000 دج" aria-label="رسالة إلى وكيل سير"></textarea>
+                <div class="agent-composer-tools">
+                  <span class="agent-input-hint">Enter للإرسال · Shift + Enter لسطر جديد</span>
+                  <div class="agent-compose-buttons">
+                    <button class="voice-button" id="voiceButton" type="button" aria-label="تسجيل رسالة صوتية" title="تسجيل صوتي">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"></path></svg>
+                    </button>
+                    <button class="send-button" id="agentSendButton" type="submit" aria-label="إرسال الطلب"><span>إرسال</span><b aria-hidden="true">↑</b></button>
+                  </div>
+                </div>
+              </div>
+            </form>
+            <p class="agent-privacy-note" id="voiceStatus" aria-live="polite"><span aria-hidden="true">⌑</span> صوتك يُفرّغ لمعالجته ولا يُحفظ كتسجيل.</p>
+          </section>
+          <aside class="agent-guide" aria-label="طريقة عمل الوكيل">
+            <section class="agent-guide-card agent-flow-card">
+              <span class="agent-guide-eyebrow">طريقة العمل</span>
+              <h2>واضح وآمن، من الطلب إلى التنفيذ</h2>
+              <ol class="agent-flow-list">
+                <li><span>01</span><div><b>اكتب بلغتك</b><small>العربية، الدارجة أو الفرنسية.</small></div></li>
+                <li><span>02</span><div><b>راجع التفاصيل</b><small>الكمية والأسعار والأثر على المخزون.</small></div></li>
+                <li><span>03</span><div><b>وافق لتسجيلها</b><small>يظهر التأكيد والسجل بعد نجاح الحفظ.</small></div></li>
+              </ol>
+            </section>
+            <section class="agent-guide-card agent-scope-card">
+              <span class="agent-guide-eyebrow">ماذا يمكنه إنجاز؟</span>
+              <div class="agent-capability"><span>↗</span><div><b>المخزون والمنتجات</b><small>إضافة، تعديل، شراء ومراجعة الأرصدة.</small></div></div>
+              <div class="agent-capability"><span>▤</span><div><b>المبيعات والتقارير</b><small>تسجيل العمليات وتحليل نشاط المتجر.</small></div></div>
+              <div class="agent-safety-note"><span>✓</span><p>لا يغيّر كلمة المرور أو إعدادات الأمان، ولا يسجّل عملية من دون موافقتك.</p></div>
+            </section>
+          </aside>
+        </div>
+      </section>
       <footer class="merchant-footer"><span>© <span id="footerYear"></span> سير · Sayyer</span><span>إعدادات الأمان المتقدمة خارج صلاحية الوكيل.</span></footer>
     </main>
   </div>
