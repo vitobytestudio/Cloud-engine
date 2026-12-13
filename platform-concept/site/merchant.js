@@ -154,6 +154,34 @@ function productRow(product) {
 function money(minor, currency = 'DZD') {
   return new Intl.NumberFormat(dashboardLocale(), { style: 'currency', currency, maximumFractionDigits: 2 }).format((Number(minor) || 0) / 100);
 }
+function operationItemsCell(record) {
+  const cell = document.createElement('td'); cell.className = 'operation-items-cell';
+  const list = document.createElement('ul'); list.className = 'operation-item-list';
+  const items = Array.isArray(record.items) ? record.items : [];
+  for (const item of items) {
+    const line = document.createElement('li'); line.className = 'operation-item-line';
+    const name = document.createElement('span'); name.className = 'operation-item-name'; name.textContent = item.name || 'منتج';
+    const quantity = document.createElement('b'); quantity.className = 'operation-item-quantity';
+    quantity.textContent = `× ${new Intl.NumberFormat(dashboardLocale()).format(Number(item.quantity) || 0)}`;
+    line.append(name, quantity); list.append(line);
+  }
+  if (!items.length) { const empty = document.createElement('span'); empty.textContent = '—'; list.append(empty); }
+  cell.append(list);
+  return cell;
+}
+function operationTimeCell(value) {
+  const cell = document.createElement('td'); cell.className = 'operation-time-cell';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) { cell.textContent = '—'; return cell; }
+  const time = document.createElement('time'); time.dateTime = date.toISOString();
+  time.textContent = new Intl.DateTimeFormat(dashboardLocale(), {
+    timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
+  }).format(date);
+  const zone = document.createElement('small'); zone.textContent = 'توقيت الجزائر';
+  cell.append(time, zone);
+  return cell;
+}
 function drawMerchantChart(sales) {
   const canvas = $('#merchantSalesChart');
   const hasCompletedSales = (sales || []).some(sale => sale.status === 'completed');
@@ -451,9 +479,11 @@ async function loadOverview() {
     for (const record of transactions) {
       const row = document.createElement('tr');
       const values = [record.id.slice(0, 8), record.kind === 'sale' ? 'بيع' : `شراء · ${record.supplier_name || 'مورد'}`,
-        record.status === 'completed' || record.status === 'received' ? 'مكتملة' : 'ملغاة', money(record.total_minor, record.currency),
-        new Intl.DateTimeFormat(dashboardLocale()).format(new Date(record.occurred_at))];
-      for (const value of values) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
+        record.status === 'completed' || record.status === 'received' ? 'مكتملة' : 'ملغاة', money(record.total_minor, record.currency)];
+      for (const value of values.slice(0, 2)) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
+      row.append(operationItemsCell(record));
+      for (const value of values.slice(2)) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
+      row.append(operationTimeCell(record.occurred_at));
       const actionCell = document.createElement('td');
       if ((record.kind === 'sale' && record.status === 'completed') || (record.kind === 'purchase' && record.status === 'received')) {
         const cancel = document.createElement('button'); cancel.className = 'row-action'; cancel.type = 'button'; cancel.textContent = 'إلغاء';
@@ -466,10 +496,14 @@ async function loadOverview() {
     $('#purchaseEmpty').hidden = (data.purchases || []).length > 0;
     for (const purchase of data.purchases || []) {
       const row = document.createElement('tr');
-      for (const value of [purchase.purchase_id.slice(0, 8), purchase.supplier_name || '—', purchase.status === 'received' ? 'مستلمة' : 'ملغاة',
-        money(purchase.total_minor, purchase.currency), new Intl.DateTimeFormat(dashboardLocale()).format(new Date(purchase.occurred_at))]) {
+      for (const value of [purchase.purchase_id.slice(0, 8), purchase.supplier_name || '—']) {
         const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
       }
+      row.append(operationItemsCell(purchase));
+      for (const value of [purchase.status === 'received' ? 'مستلمة' : 'ملغاة', money(purchase.total_minor, purchase.currency)]) {
+        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+      }
+      row.append(operationTimeCell(purchase.occurred_at));
       const action = document.createElement('td');
       if (purchase.status === 'received') { const cancel = document.createElement('button'); cancel.className = 'row-action'; cancel.type = 'button'; cancel.textContent = 'إلغاء';
         cancel.addEventListener('click', () => openActionDialog({ type: 'void_purchase', recordId: purchase.purchase_id })); action.append(cancel); }

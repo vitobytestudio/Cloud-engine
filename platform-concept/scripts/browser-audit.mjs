@@ -123,6 +123,7 @@ try {
     let signedIn = false;
     let demoProduct = { product_id: 'demo-product', name: 'Coffee', sku: 'COF-1', unit_code: 'unit', stock_on_hand: 20, retail_price_minor: 10000, wholesale_price_minor: 8000, cost_price_minor: 5000, currency: 'DZD', description: '' };
     let demoSales = [];
+    const demoPurchases = [{ purchase_id: 'audit-purchase-2026', supplier_name: 'QA supplier', status: 'received', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: 5000, currency: 'DZD', items: [{ name: 'Coffee beans', quantity: 3 }] }];
     const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'orange' };
     const merchantPage = await context.newPage();
     await merchantPage.addInitScript(() => {
@@ -169,8 +170,8 @@ try {
     await merchantPage.route('**/api/merchant/overview', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
       store: demoStore,
       stats: { product_count: 1, total_stock: demoProduct.stock_on_hand, low_stock_count: 0 },
-      summary: { sales_total_minor: demoSales.reduce((sum, sale) => sum + sale.total_minor, 0), purchase_total_minor: 0, completed_sales: demoSales.length },
-      products: [demoProduct], sales: demoSales, purchases: [],
+      summary: { sales_total_minor: demoSales.reduce((sum, sale) => sum + sale.total_minor, 0), purchase_total_minor: demoPurchases.reduce((sum, purchase) => sum + purchase.total_minor, 0), completed_sales: demoSales.length },
+      products: [demoProduct], sales: demoSales, purchases: demoPurchases,
     }) }));
     await merchantPage.route('**/api/merchant/agent/action', async route => {
       const payload = route.request().postDataJSON();
@@ -180,7 +181,8 @@ try {
         const total = action.items.reduce((sum, item) => sum + item.quantity * item.unitPriceMinor, 0);
         const quantity = action.items.reduce((sum, item) => sum + item.quantity, 0);
         demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand - quantity };
-        demoSales = [{ sale_id: id, status: 'completed', occurred_at: action.occurredAt, total_minor: total, currency: 'DZD' }, ...demoSales];
+        demoSales = [{ sale_id: id, status: 'completed', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: total, currency: 'DZD',
+          items: action.items.map(item => ({ name: demoProduct.name, quantity: item.quantity })) }, ...demoSales];
       }
       await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true, action: 'sale.created', recordId: id }) });
     });
@@ -215,6 +217,16 @@ try {
     assert.equal(await merchantPage.locator('#posReceiptId').innerText(), 'audit-sa', `${viewport.name}: saved invoice reference is shown`);
     assert.match(await merchantPage.locator('#posReceiptTotal').innerText(), /240/, `${viewport.name}: saved invoice displays the confirmed total`);
     assert.equal(await merchantPage.locator('#posReceiptMode').innerText(), 'Wholesale sale', `${viewport.name}: receipt identifies the wholesale sale`);
+    await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="history"]').click());
+    const saleHistoryRow = merchantPage.locator('#salesRows tr').first();
+    await saleHistoryRow.waitFor({ state: 'visible' });
+    assert.match(await saleHistoryRow.locator('.operation-items-cell').innerText(), /Coffee.*3/s, `${viewport.name}: sales history shows the product name and quantity`);
+    assert.match(await saleHistoryRow.locator('.operation-time-cell time').innerText(), /13:34:56/, `${viewport.name}: sales history shows seconds in Algeria time`);
+    await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="purchases"]').click());
+    const purchaseHistoryRow = merchantPage.locator('#purchaseRows tr').first();
+    await purchaseHistoryRow.waitFor({ state: 'visible' });
+    assert.match(await purchaseHistoryRow.locator('.operation-items-cell').innerText(), /Coffee beans.*3/s, `${viewport.name}: purchase history shows the product name and quantity`);
+    assert.match(await purchaseHistoryRow.locator('.operation-time-cell time').innerText(), /13:34:56/, `${viewport.name}: purchase history shows seconds in Algeria time`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="agent"]').click());
     let audioApiCalls = 0;
     await merchantPage.route('**/api/merchant/agent/audio', async route => {
