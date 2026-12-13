@@ -353,8 +353,14 @@ jobs:
           signup_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-signup.html" -w '%{http_code}' "$SAYYER_URL/join")
           [[ "$signup_status" == 200 ]] || { echo "::error::Signup route returned HTTP $signup_status"; exit 1; }
           grep -q 'id="signupForm"' "$RUNNER_TEMP/sayyer-signup.html"
+          login_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-login.html" -w '%{http_code}' "$SAYYER_URL/login")
+          [[ "$login_status" == 200 ]] || { echo "::error::Merchant login route returned HTTP $login_status"; exit 1; }
+          grep -q 'id="workspaceLoginForm"' "$RUNNER_TEMP/sayyer-login.html"
+          grep -q 'id="loginLink" href="/login"' "$RUNNER_TEMP/sayyer-signup.html"
           direct_asset_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/merchant-signup.html")
           [[ "$direct_asset_status" == 404 ]] || { echo "::error::Direct signup asset returned HTTP $direct_asset_status"; exit 1; }
+          direct_login_asset_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/merchant-login.html")
+          [[ "$direct_login_asset_status" == 404 ]] || { echo "::error::Direct login asset returned HTTP $direct_login_asset_status"; exit 1; }
           workspace_headers=$(curl --silent --show-error -D - -o /dev/null "$SAYYER_URL/s/deployment-smoke-test")
           grep -qi '^x-robots-tag: noindex, nofollow, noarchive' <<< "$workspace_headers"
           session_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/api/merchant/session")

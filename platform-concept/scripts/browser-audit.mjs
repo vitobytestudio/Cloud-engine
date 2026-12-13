@@ -26,6 +26,17 @@ try {
 
     const response = await page.goto(previewUrl, { waitUntil: 'networkidle', timeout: 45000 });
     assert.equal(response?.status(), 200, `${viewport.name}: public landing page returns HTTP 200`);
+    const existingMerchantPage = await context.newPage();
+    const signupResponse = await existingMerchantPage.goto(new URL('/join', previewUrl).href, { waitUntil: 'networkidle' });
+    assert.equal(signupResponse?.status(), 200, `${viewport.name}: merchant signup page loads`);
+    assert.equal(await existingMerchantPage.locator('#loginLink').getAttribute('href'), '/login', `${viewport.name}: existing merchants are not sent to the public homepage`);
+    await existingMerchantPage.locator('#loginLink').click();
+    assert.equal(new URL(existingMerchantPage.url()).pathname, '/login', `${viewport.name}: existing merchant link opens the dedicated login selector`);
+    await existingMerchantPage.locator('#workspaceSlug').fill('qa-store');
+    await existingMerchantPage.locator('#workspaceLoginForm button[type="submit"]').click();
+    await existingMerchantPage.waitForURL(url => url.pathname === '/s/qa-store');
+    await existingMerchantPage.locator('#authScreen').waitFor({ state: 'visible' });
+    await existingMerchantPage.close();
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await page.locator('#plans').isVisible(), true, `${viewport.name}: pricing and trial information is public`);
     assert.equal(await page.locator('#faq').isVisible(), true, `${viewport.name}: product details are public`);

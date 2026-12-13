@@ -508,10 +508,18 @@ test('serves merchant workspaces only through their private slug route and hides
     assert.equal(await signup.text(), 'asset:/merchant-signup.html');
     assert.equal(signup.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
   }
-  for (const path of ['/merchant.html', '/merchant-signup.html']) {
+  for (const path of ['/login', '/login/']) {
+    const login = await worker.fetch(new Request(`${origin}${path}`), env);
+    assert.equal(login.status, 200);
+    assert.equal(await login.text(), 'asset:/merchant-login.html');
+    assert.equal(login.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
+    assert.equal(login.headers.get('Cache-Control'), 'no-store');
+  }
+  for (const path of ['/merchant.html', '/merchant-signup.html', '/merchant-login.html']) {
     assert.equal((await worker.fetch(new Request(`${origin}${path}`), env)).status, 404);
   }
-  assert.deepEqual(requestedAssets, ['/merchant.html', '/merchant-signup.html', '/merchant-signup.html']);
+  assert.equal((await worker.fetch(new Request(`${origin}/login`, { method: 'POST' }), env)).status, 404);
+  assert.deepEqual(requestedAssets, ['/merchant.html', '/merchant-signup.html', '/merchant-signup.html', '/merchant-login.html', '/merchant-login.html']);
   db.close();
 });
 

@@ -3,7 +3,6 @@ const slugInput = $('#businessSlug');
 const businessName = $('#businessName');
 slugInput.addEventListener('input', () => {
   slugInput.value = slugInput.value.toLowerCase().trim().replace(/[^a-z0-9-]+/gu, '-').replace(/-+/gu, '-').replace(/^-|-$/gu, '').slice(0, 48);
-  $('#loginLink').href = slugInput.value ? `/s/${encodeURIComponent(slugInput.value)}` : '/';
 });
 businessName.addEventListener('input', () => {
   if (!slugInput.value) slugInput.value = businessName.value.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/gu, '').replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '').slice(0, 48);
