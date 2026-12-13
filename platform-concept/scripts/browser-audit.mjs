@@ -325,6 +325,7 @@ try {
     assert.equal(await purchaseStockQuantity.locator('.stock-quantity-value').innerText(), String(demoProduct.stock_on_hand), `${viewport.name}: purchases show the available stock as a clear quantity`);
     assert.equal(await purchaseStockQuantity.locator('.stock-quantity-unit').innerText(), 'unit', `${viewport.name}: purchases show a readable unit label instead of the stored unit code`);
     await merchantPage.locator('#dashboardLanguage').selectOption('ar');
+    await merchantPage.waitForFunction(() => document.querySelector('#purchaseStockRows .stock-quantity-unit')?.textContent === 'وحدة');
     assert.equal(await purchaseStockQuantity.locator('.stock-quantity-unit').innerText(), 'وحدة', `${viewport.name}: Arabic purchases localize the unit label`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="products"]').click());
     const inventoryQuantity = merchantPage.locator('#inventoryRows tr').first().locator('.stock-quantity-cell');
