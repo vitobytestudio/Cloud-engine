@@ -20,6 +20,7 @@ const merchantJs = await readFile(path.join(site, 'merchant.js'), 'utf8');
 const merchantCss = await readFile(path.join(site, 'merchant.css'), 'utf8');
 const merchantTemplateCss = await readFile(path.join(site, 'merchant-template.css'), 'utf8');
 const merchantPosCss = await readFile(path.join(site, 'merchant-pos.css'), 'utf8');
+const merchantAnalyticsCss = await readFile(path.join(site, 'merchant-analytics.css'), 'utf8');
 const voicePreviewCss = await readFile(path.join(site, 'voice-preview.css'), 'utf8');
 const merchantI18nJs = await readFile(path.join(site, 'merchant-i18n.js'), 'utf8');
 const merchantI18nCss = await readFile(path.join(site, 'merchant-i18n.css'), 'utf8');
@@ -90,7 +91,16 @@ assert.match(merchantJs, /completedAction\.source === 'pos_sale'[\s\S]*renderPos
 assert.match(merchantPosCss, /\.pos-modebar[\s\S]*\.pos-product-grid[\s\S]*\.pos-invoice/, 'point-of-sale styles include sale modes, product selection, and invoice layout');
 assert.match(merchantHtml, /id="operationEmpty"[\s\S]*id="analyticsChartEmpty"[\s\S]*id="purchaseStockEmpty"/, 'empty operation, analytics, and stock views offer clear guidance');
 assert.match(merchantHtml, /id="merchantSalesChart"[\s\S]*id="purchaseRows"/, 'merchant dashboard includes analytics and purchase history pages');
-assert.match(merchantHtml, /data-view="sale" data-operation-type="record_purchase"/, 'purchase shortcut opens the form in purchase mode');
+assert.match(merchantHtml, /id="purchaseFormToggle"[\s\S]*id="posPurchaseMode"[\s\S]*id="operationForm"[\s\S]*id="purchaseRows"[\s\S]*id="purchaseStockRows"/, 'purchase entry, separate purchase history, and current stock stay within the purchases page');
+assert.doesNotMatch(merchantHtml.match(/id="saleView"[\s\S]*?<section class="view-section content" id="inventoryView"/)?.[0] || '', /purchaseFormToggle|posPurchaseMode|data-operation-type/, 'sales page contains no purchase action');
+assert.match(merchantHtml, /data-analytics-range="day"[\s\S]*data-analytics-range="week"[\s\S]*data-analytics-range="month"[\s\S]*data-analytics-range="year"[\s\S]*id="analyticsCurrentTotal"[\s\S]*id="analyticsPreviousTotal"[\s\S]*id="analyticsDelta"[\s\S]*id="analyticsChartLoading"/, 'analytics compares daily, weekly, monthly, and yearly sales');
+assert.match(merchantJs, /completedAction\.source === 'purchase_form'[\s\S]*\$\('#posPurchaseMode'\)\.hidden = true/, 'a completed purchase closes and resets its entry form');
+assert.match(merchantJs, /async function loadAnalyticsRange[\s\S]*api\/merchant\/analytics\?range=/, 'analytics ranges load their corresponding backend comparison data');
+assert.match(merchantAnalyticsCss, /\.analytics-comparison[\s\S]*\.analytics-chart-wrap[\s\S]*@media\(max-width:700px\)/, 'analytics comparison and chart are responsive');
+assert.match(merchantTemplateCss, /@media\(max-width:700px\)[\s\S]*\.merchant-topbar \.breadcrumbs>b[\s\S]*\.trial-badge/, 'merchant top navigation remains legible on narrow screens');
+for (const translation of ['New purchase invoice', 'Available inventory now', 'Period comparison']) {
+  assert.ok(merchantI18nJs.includes(translation), `new purchases and analytics translate ${translation} for dashboard languages`);
+}
 assert.match(merchantJs, /void_sale[\s\S]*void_purchase/, 'merchant records can be cancelled through the explicit confirmation flow');
 
 assert.doesNotMatch(publicHtml, /admin\.html|دخول الإدارة/u, 'public navigation does not expose manager-only resources');

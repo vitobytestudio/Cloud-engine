@@ -173,18 +173,49 @@ try {
       summary: { sales_total_minor: demoSales.reduce((sum, sale) => sum + sale.total_minor, 0), purchase_total_minor: demoPurchases.reduce((sum, purchase) => sum + purchase.total_minor, 0), completed_sales: demoSales.length },
       products: [demoProduct], sales: demoSales, purchases: demoPurchases,
     }) }));
+    await merchantPage.route('**/api/merchant/analytics**', async route => {
+      const range = new URL(route.request().url()).searchParams.get('range') || 'week';
+      const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+      const part = key => parts.find(value => value.type === key)?.value || '00';
+      const day = `${part('year')}-${part('month')}-${part('day')}`;
+      const periodKey = range === 'day' ? `${day} ${part('hour')}` : day;
+      const previousDay = new Date(`${day}T12:00:00Z`);
+      if (range === 'day') previousDay.setUTCDate(previousDay.getUTCDate() - 1);
+      else if (range === 'week') previousDay.setUTCDate(previousDay.getUTCDate() - 7);
+      else if (range === 'month') {
+        const targetMonth = previousDay.getUTCMonth() - 1;
+        const lastDay = new Date(Date.UTC(previousDay.getUTCFullYear(), targetMonth + 1, 0)).getUTCDate();
+        previousDay.setUTCDate(1); previousDay.setUTCMonth(targetMonth); previousDay.setUTCDate(Math.min(Number(part('day')), lastDay));
+      } else {
+        const targetYear = previousDay.getUTCFullYear() - 1, dayOfMonth = previousDay.getUTCDate();
+        const month = previousDay.getUTCMonth();
+        const lastDay = new Date(Date.UTC(targetYear, month + 1, 0)).getUTCDate();
+        previousDay.setUTCDate(1); previousDay.setUTCFullYear(targetYear); previousDay.setUTCDate(Math.min(dayOfMonth, lastDay));
+      }
+      const previousPeriodKey = range === 'day' ? `${previousDay.toISOString().slice(0, 10)} ${part('hour')}` : previousDay.toISOString().slice(0, 10);
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ range,
+        points: [{ period_key: previousPeriodKey, total_minor: 90000, sales_count: 1 }, { period_key: periodKey, total_minor: 125000, sales_count: 2 }],
+      }) });
+    });
     await merchantPage.route('**/api/merchant/agent/action', async route => {
       const payload = route.request().postDataJSON();
       const action = payload.action;
       const id = 'audit-sale-2026';
+      let actionName = 'sale.created';
       if (action.type === 'record_sale') {
         const total = action.items.reduce((sum, item) => sum + item.quantity * item.unitPriceMinor, 0);
         const quantity = action.items.reduce((sum, item) => sum + item.quantity, 0);
         demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand - quantity };
         demoSales = [{ sale_id: id, status: 'completed', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: total, currency: 'DZD',
           items: action.items.map(item => ({ name: demoProduct.name, quantity: item.quantity })) }, ...demoSales];
+      } else if (action.type === 'record_purchase') {
+        actionName = 'purchase.received';
+        const total = action.items.reduce((sum, item) => sum + item.quantity * item.unitPriceMinor, 0);
+        demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand + action.items.reduce((sum, item) => sum + item.quantity, 0) };
+        demoPurchases.unshift({ purchase_id: 'audit-new-purchase', supplier_name: action.supplierName, status: 'received', occurred_at: action.occurredAt,
+          total_minor: total, currency: 'DZD', items: action.items.map(item => ({ name: demoProduct.name, quantity: item.quantity })) });
       }
-      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true, action: 'sale.created', recordId: id }) });
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true, action: actionName, recordId: id }) });
     });
     const merchantResponse = await merchantPage.goto(new URL('/s/qa-store', previewUrl).href, { waitUntil: 'networkidle', timeout: 45000 });
     assert.equal(merchantResponse?.status(), 200, `${viewport.name}: private merchant workspace route loads`);
@@ -235,11 +266,19 @@ try {
     const merchantLayout = await merchantPage.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
     assert.ok(merchantLayout.content <= merchantLayout.viewport, `${viewport.name}: translated merchant dashboard overflows (${merchantLayout.content}px > ${merchantLayout.viewport}px)`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="sale"]').click());
+    assert.equal(await merchantPage.locator('#saleView #posPurchaseMode, #saleView #posOpenPurchase').count(), 0, `${viewport.name}: sales page has no purchase entry flow`);
+    const catalogInvoiceOrder = await merchantPage.evaluate(() => {
+      const catalog = document.querySelector('#posProductGrid').getBoundingClientRect();
+      const invoice = document.querySelector('#posInvoiceDraft').getBoundingClientRect();
+      return invoice.top >= catalog.bottom - 1;
+    });
+    assert.equal(catalogInvoiceOrder, true, `${viewport.name}: sale invoice is arranged below the product catalog`);
     await merchantPage.locator('#posProductGrid .pos-add-product').click();
     await merchantPage.locator('#posProductGrid .pos-add-product').click();
-    assert.equal(await merchantPage.locator('.pos-qty-value').innerText(), '2', `${viewport.name}: tapping a product adds units to the invoice`);
+    assert.equal(await merchantPage.locator('#posCartItems .pos-qty-value').innerText(), '2', `${viewport.name}: tapping a product adds units to the invoice`);
+    assert.equal(await merchantPage.locator('#posProductGrid .pos-card-qty-controls button').count(), 2, `${viewport.name}: each selected product exposes plus and minus controls`);
     await merchantPage.locator('#posWholesaleMode').click();
-    await merchantPage.locator('.pos-qty-controls button:last-of-type').click();
+    await merchantPage.locator('#posCartItems .pos-qty-controls button:last-of-type').click();
     assert.match(await merchantPage.locator('#posCartTotal').innerText(), /240/, `${viewport.name}: wholesale price and quantity update invoice total`);
     await merchantPage.locator('#posCompleteSale').click();
     assert.equal(await merchantPage.locator('#productDialog').isVisible(), true, `${viewport.name}: sale asks for final confirmation`);
@@ -260,10 +299,22 @@ try {
     await merchantPage.screenshot({ path: salesScreenshot, fullPage: true });
     screenshots.push(salesScreenshot);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="purchases"]').click());
+    await merchantPage.locator('#purchaseFormToggle').click();
+    await merchantPage.locator('#posPurchaseMode').waitFor({ state: 'visible' });
+    assert.equal(await merchantPage.locator('#purchasesView').isVisible(), true, `${viewport.name}: purchase entry opens within the purchases and inventory page`);
+    assert.equal(await merchantPage.locator('#operationType').inputValue(), 'record_purchase', `${viewport.name}: purchase entry is fixed to purchase stock`);
+    assert.equal(await merchantPage.locator('.operation-price').first().inputValue(), '50.00', `${viewport.name}: purchase cost is prefilled from the product's saved cost`);
+    await merchantPage.locator('.operation-quantity').first().fill('2');
+    await merchantPage.locator('#operationForm button[type="submit"]').click();
+    await merchantPage.locator('#productDialog').waitFor({ state: 'visible' });
+    await merchantPage.locator('#productForm button[type="submit"]').click();
+    await merchantPage.locator('#posPurchaseMode').waitFor({ state: 'hidden' });
+    assert.equal(demoProduct.stock_on_hand, 19, `${viewport.name}: confirmed purchase quantity is added to stock automatically`);
     const purchaseHistoryRow = merchantPage.locator('#purchaseRows tr').first();
     await purchaseHistoryRow.waitFor({ state: 'visible' });
-    assert.match(await purchaseHistoryRow.locator('.operation-items-cell').innerText(), /Coffee beans.*3/s, `${viewport.name}: purchase history shows the product name and quantity`);
-    assert.match(await purchaseHistoryRow.locator('.operation-time-cell time').innerText(), /13:34:56/, `${viewport.name}: purchase history shows seconds in Algeria time`);
+    assert.match(await purchaseHistoryRow.locator('.operation-items-cell').innerText(), /Coffee.*2/s, `${viewport.name}: newly registered purchase shows its product name and quantity`);
+    assert.match(await merchantPage.locator('#purchaseRows tr').nth(1).locator('.operation-items-cell').innerText(), /Coffee beans.*3/s, `${viewport.name}: existing purchase history shows its product name and quantity`);
+    assert.match(await merchantPage.locator('#purchaseRows tr').nth(1).locator('.operation-time-cell time').innerText(), /13:34:56/, `${viewport.name}: purchase history shows seconds in Algeria time`);
     assert.equal(await merchantPage.locator('#purchaseRows tr').count(), demoPurchases.length, `${viewport.name}: purchase history contains purchases only`);
     assert.match(await merchantPage.locator('#purchasesView').innerText(), /automatically added to inventory/i, `${viewport.name}: purchases explain the automatic stock addition`);
     const purchasesScreenshot = path.join(screenshotDir, `sayyer-merchant-purchases-${viewport.name}.png`);
@@ -279,6 +330,20 @@ try {
     assert.equal(await inventoryQuantity.locator('.stock-quantity-value').innerText(), String(demoProduct.stock_on_hand), `${viewport.name}: inventory shows the available count as a quantity, not a code`);
     assert.equal(await merchantPage.locator('#inventoryRows tr').first().locator('td').nth(3).innerText(), 'وحدة', `${viewport.name}: inventory shows a readable unit name`);
     await merchantPage.locator('#dashboardLanguage').selectOption('en');
+    await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="analytics"]').click());
+    const salesChart = merchantPage.locator('#merchantSalesChart');
+    await salesChart.waitFor({ state: 'visible' });
+    assert.match(await merchantPage.locator('#analyticsCurrentTotal').innerText(), /DZD|دج/iu, `${viewport.name}: comparison report displays the current-period sales total`);
+    assert.match(await merchantPage.locator('#analyticsPreviousTotal').innerText(), /DZD|دج/iu, `${viewport.name}: comparison report displays the previous-period total`);
+    const analyticsScreenshot = path.join(screenshotDir, `sayyer-merchant-analytics-${viewport.name}.png`);
+    await merchantPage.screenshot({ path: analyticsScreenshot, fullPage: true });
+    screenshots.push(analyticsScreenshot);
+    for (const range of ['day', 'week', 'month', 'year']) {
+      const button = merchantPage.locator(`[data-analytics-range="${range}"]`);
+      await button.click();
+      await salesChart.waitFor({ state: 'visible' });
+      assert.equal(await button.getAttribute('aria-pressed'), 'true', `${viewport.name}: ${range} analytics comparison is selectable`);
+    }
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="agent"]').click());
     let audioApiCalls = 0;
     await merchantPage.route('**/api/merchant/agent/audio', async route => {

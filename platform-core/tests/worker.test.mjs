@@ -634,6 +634,15 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and only ex
     .get(product.tenant_id, created.productId).stock_on_hand, 16);
   assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM sale_items WHERE tenant_id = ? AND sale_id = ?')
     .get(product.tenant_id, saleResult.recordId).n, 1);
+  for (const range of ['day', 'week', 'month', 'year']) {
+    const analytics = await worker.fetch(merchantRequest(`/api/merchant/analytics?range=${range}`, 'GET', { cookie }), env);
+    assert.equal(analytics.status, 200, await analytics.clone().text());
+    const report = await analytics.json();
+    assert.equal(report.range, range);
+    assert.ok(report.points.some(point => point.total_minor >= 25000 && point.sales_count >= 1));
+  }
+  const invalidAnalytics = await worker.fetch(merchantRequest('/api/merchant/analytics?range=decade', 'GET', { cookie }), env);
+  assert.equal(invalidAnalytics.status, 400);
   const oversell = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
     cookie, csrf, body: { action: { type: 'record_sale', items: [{ productId: created.productId, quantity: 999, unitPriceMinor: 100 }] } },
   }), env);

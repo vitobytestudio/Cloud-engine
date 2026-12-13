@@ -210,3 +210,5 @@ h1{font-size:25px;font-weight:700;letter-spacing:0;color:#18342e}
   .operation-empty{min-height:240px}
   .chart-empty{min-height:150px}
 }
+
+@media(max-width:700px){.merchant-topbar.topbar{height:auto;min-height:62px;gap:6px;padding:6px 0}.merchant-topbar .mobile-menu{flex:none}.merchant-topbar .breadcrumbs{min-width:0;flex:1;overflow:hidden;white-space:nowrap}.merchant-topbar .breadcrumbs>span,.merchant-topbar .breadcrumbs>i{display:none}.merchant-topbar .breadcrumbs>b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.merchant-topbar .top-actions{min-width:0;gap:6px}.merchant-topbar .merchant-language-select{max-width:82px}.merchant-topbar .trial-badge{max-width:86px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px;font-size:8px}}

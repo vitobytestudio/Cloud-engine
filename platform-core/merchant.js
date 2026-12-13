@@ -301,6 +301,43 @@ async function login(request, env) {
     trialEndsAt: row.trial_ends_at }, csrfToken: session.csrf }, 200, { 'Set-Cookie': session.cookie });
 }
 
+async function loadSalesTrend(env, session, range) {
+  if (!env.TENANT_DATA_DB) throw new Error('data_unavailable');
+  const periods = {
+    day: {
+      key: "strftime('%Y-%m-%d %H', s.occurred_at, '+1 hour')",
+      start: "datetime(date('now', '+1 hour', '-1 day'))",
+      end: "datetime(date('now', '+1 hour', '+1 day'))",
+    },
+    week: {
+      key: "date(s.occurred_at, '+1 hour')",
+      start: "date('now', '+1 hour', '-13 days')",
+      end: "date('now', '+1 hour', '+1 day')",
+    },
+    month: {
+      key: "date(s.occurred_at, '+1 hour')",
+      start: "date('now', '+1 hour', 'start of month', '-1 month')",
+      end: "date('now', '+1 hour', 'start of month', '+1 month')",
+    },
+    year: {
+      key: "date(s.occurred_at, '+1 hour')",
+      start: "date('now', '+1 hour', 'start of year', '-1 year')",
+      end: "date('now', '+1 hour', 'start of year', '+1 year')",
+    },
+  };
+  const period = periods[range];
+  if (!period) throw new TypeError('invalid_analytics_range');
+  const result = await env.TENANT_DATA_DB.prepare(`SELECT ${period.key} AS period_key,
+      COALESCE(SUM(i.quantity * i.unit_price_minor), 0) AS total_minor,
+      COUNT(DISTINCT s.sale_id) AS sales_count
+    FROM sales s JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id
+    WHERE s.tenant_id = ?1 AND s.status = 'completed'
+      AND datetime(s.occurred_at, '+1 hour') >= datetime(${period.start})
+      AND datetime(s.occurred_at, '+1 hour') < datetime(${period.end})
+    GROUP BY period_key ORDER BY period_key`).bind(session.store).all();
+  return { range, points: result.results || [] };
+}
+
 async function loadWorkspace(env, session) {
   if (!env.TENANT_DATA_DB) throw new Error('data_unavailable');
   const id = session.store;
@@ -797,6 +834,12 @@ async function api(request, env, pathname) {
       return json({ store: { slug: session.slug, displayName: session.storeInfo.display_name,
         theme: session.storeInfo.theme || 'orange', status: session.storeInfo.status, trialEndsAt: session.storeInfo.trial_ends_at }, ...workspace });
     } catch { return json({ error: 'workspace_unavailable' }, 503); }
+  }
+  if (pathname === '/api/merchant/analytics' && request.method === 'GET') {
+    const range = new URL(request.url).searchParams.get('range') || 'week';
+    if (!['day', 'week', 'month', 'year'].includes(range)) return json({ error: 'invalid_analytics_range' }, 400);
+    try { return json(await loadSalesTrend(env, session, range)); }
+    catch { return json({ error: 'analytics_unavailable' }, 503); }
   }
   if (pathname === '/api/merchant/products' && request.method === 'GET') {
     try { const workspace = await loadWorkspace(env, session); return json({ products: workspace.products }); }

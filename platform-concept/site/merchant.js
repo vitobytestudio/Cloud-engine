@@ -25,6 +25,11 @@ async function request(path, { method = 'GET', body, headers = {} } = {}) {
   return fetch(path, { method, headers: requestHeaders, body: body instanceof Blob ? body : body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin', cache: 'no-store' });
 }
 function algiersDateTimeToIso(value) { return new Date(`${value}:00+01:00`).toISOString(); }
+function algiersDateInputValue(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+  const part = key => parts.find(value => value.type === key)?.value || '00';
+  return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
+}
 function dashboardLocale() { return window.MerchantI18n?.tag() || 'ar-DZ-u-nu-latn'; }
 function defaultSupplierName() {
   const locale = window.MerchantI18n?.locale || 'ar';
@@ -145,15 +150,23 @@ function formatQuantity(value) {
 function productUnitLabel(value) {
   const code = String(value || '').trim();
   const key = code.toLowerCase();
-  const units = {
-    unit: 'وحدة', units: 'وحدة', each: 'قطعة', piece: 'قطعة', pieces: 'قطعة', pc: 'قطعة', pcs: 'قطعة',
-    pce: 'قطعة', kg: 'كغ', kilogram: 'كغ', kilograms: 'كغ', g: 'غ', gram: 'غ', grams: 'غ',
-    l: 'لتر', liter: 'لتر', litre: 'لتر', ml: 'مل', milliliter: 'مل', millilitre: 'مل',
-    m: 'متر', meter: 'متر', metre: 'متر', cm: 'سم', centimeter: 'سم', centimetre: 'سم',
-    box: 'صندوق', boxes: 'صندوق', carton: 'كرتون', pack: 'عبوة', package: 'عبوة', pair: 'زوج', dozen: 'دزينة',
+  const aliases = {
+    unit: 'unit', units: 'unit', each: 'piece', piece: 'piece', pieces: 'piece', pc: 'piece', pcs: 'piece', pce: 'piece',
+    kg: 'kg', kilogram: 'kg', kilograms: 'kg', g: 'g', gram: 'g', grams: 'g',
+    l: 'liter', liter: 'liter', litre: 'liter', ml: 'milliliter', milliliter: 'milliliter', millilitre: 'milliliter',
+    m: 'meter', meter: 'meter', metre: 'meter', cm: 'centimeter', centimeter: 'centimeter', centimetre: 'centimeter',
+    box: 'box', boxes: 'box', carton: 'carton', pack: 'pack', package: 'pack', pair: 'pair', dozen: 'dozen',
   };
-  if (!code) return 'وحدة';
-  return units[key] || (/\p{Script=Arabic}/u.test(code) ? code : 'وحدة');
+  const labels = {
+    unit: ['وحدة', 'unit', 'unité'], piece: ['قطعة', 'piece', 'pièce'], kg: ['كغ', 'kg', 'kg'], g: ['غ', 'g', 'g'],
+    liter: ['لتر', 'L', 'L'], milliliter: ['مل', 'ml', 'ml'], meter: ['متر', 'm', 'm'], centimeter: ['سم', 'cm', 'cm'],
+    box: ['صندوق', 'box', 'boîte'], carton: ['كرتون', 'carton', 'carton'], pack: ['عبوة', 'pack', 'lot'], pair: ['زوج', 'pair', 'paire'], dozen: ['دزينة', 'dozen', 'douzaine'],
+  };
+  const locale = window.MerchantI18n?.locale || 'ar';
+  const label = labels[aliases[key]];
+  if (label) return label[{ ar: 0, en: 1, fr: 2 }[locale] ?? 0];
+  if (!code) return locale === 'en' ? 'unit' : locale === 'fr' ? 'unité' : 'وحدة';
+  return /\p{Script=Arabic}/u.test(code) ? code : locale === 'en' ? 'unit' : locale === 'fr' ? 'unité' : 'وحدة';
 }
 function stockQuantityCell(product, showUnit = true) {
   const cell = document.createElement('td'); cell.className = 'stock-quantity-cell';
@@ -210,34 +223,166 @@ function operationTimeCell(value) {
   cell.append(time, zone);
   return cell;
 }
-function drawMerchantChart(sales) {
+let selectedAnalyticsRange = 'week';
+let analyticsReport = null;
+let analyticsRequestSequence = 0;
+function algiersDateKey(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  const part = key => parts.find(value => value.type === key)?.value || '00';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+function shiftDateKey(key, amount) {
+  const [year, month, day] = key.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + amount)).toISOString().slice(0, 10);
+}
+function analyticsBuckets(range, pointMap) {
+  const todayKey = algiersDateKey();
+  const todayParts = todayKey.split('-').map(Number);
+  let currentKeys = [], previousKeys = [], labels = [], tickIndices = [];
+  if (range === 'day') {
+    const yesterday = shiftDateKey(todayKey, -1);
+    const timeParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+    const lastHour = Number(timeParts.find(value => value.type === 'hour')?.value || 0);
+    const hoursElapsed = lastHour + 1;
+    currentKeys = Array.from({ length: hoursElapsed }, (_, hour) => `${todayKey} ${String(hour).padStart(2, '0')}`);
+    previousKeys = Array.from({ length: hoursElapsed }, (_, hour) => `${yesterday} ${String(hour).padStart(2, '0')}`);
+    labels = Array.from({ length: hoursElapsed }, (_, hour) => String(hour).padStart(2, '0'));
+    const step = Math.max(1, Math.ceil(hoursElapsed / 6));
+    tickIndices = Array.from(new Set([0, ...Array.from({ length: Math.ceil(hoursElapsed / step) }, (_, index) => index * step), hoursElapsed - 1]));
+  } else if (range === 'week') {
+    currentKeys = Array.from({ length: 7 }, (_, index) => shiftDateKey(todayKey, index - 6));
+    previousKeys = Array.from({ length: 7 }, (_, index) => shiftDateKey(todayKey, index - 13));
+    labels = currentKeys.map(key => {
+      const date = new Date(`${key}T12:00:00Z`);
+      return new Intl.DateTimeFormat(dashboardLocale(), { weekday: 'short', day: 'numeric', timeZone: 'UTC' }).format(date);
+    });
+    tickIndices = [0, 1, 2, 3, 4, 5, 6];
+  } else if (range === 'month') {
+    const currentYear = todayParts[0], currentMonth = todayParts[1];
+    const previousStart = new Date(Date.UTC(currentYear, currentMonth - 2, 1));
+    const previousYear = previousStart.getUTCFullYear(), previousMonth = previousStart.getUTCMonth() + 1;
+    const daysPreviousMonth = new Date(Date.UTC(previousYear, previousMonth, 0)).getUTCDate();
+    const daysElapsed = todayParts[2];
+    currentKeys = Array.from({ length: daysElapsed }, (_, index) => `${currentYear}-${String(currentMonth).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}`);
+    previousKeys = Array.from({ length: daysElapsed }, (_, index) => index + 1 <= daysPreviousMonth
+      ? `${previousYear}-${String(previousMonth).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}` : null);
+    labels = Array.from({ length: daysElapsed }, (_, index) => String(index + 1));
+    tickIndices = Array.from(new Set([0, 4, 9, 14, 19, 24, 29].filter(index => index < daysElapsed)));
+  } else {
+    const currentYear = todayParts[0], previousYear = currentYear - 1;
+    const current = Array(12).fill(0), previous = Array(12).fill(0);
+    const today = Date.UTC(todayParts[0], todayParts[1] - 1, todayParts[2]);
+    const firstDay = Date.UTC(currentYear, 0, 1);
+    const daysElapsed = Math.floor((today - firstDay) / 86400000) + 1;
+    for (let offset = 0; offset < daysElapsed; offset += 1) {
+      const currentDate = new Date(firstDay + offset * 86400000);
+      const month = currentDate.getUTCMonth();
+      const currentKey = currentDate.toISOString().slice(0, 10);
+      current[month] += Number(pointMap.get(currentKey)?.total_minor || 0);
+      const previousDate = new Date(Date.UTC(previousYear, month, currentDate.getUTCDate()));
+      if (previousDate.getUTCMonth() === month && previousDate.getUTCDate() === currentDate.getUTCDate()) {
+        const previousKey = previousDate.toISOString().slice(0, 10);
+        previous[month] += Number(pointMap.get(previousKey)?.total_minor || 0);
+      }
+    }
+    labels = Array.from({ length: 12 }, (_, index) => new Intl.DateTimeFormat(dashboardLocale(), { month: 'short', timeZone: 'UTC' })
+      .format(new Date(Date.UTC(currentYear, index, 15))));
+    tickIndices = [0, 2, 4, 6, 8, 10];
+    return { current, previous, labels, tickIndices };
+  }
+  const values = keys => keys.map(key => Number(pointMap.get(key)?.total_minor || 0));
+  return { current: values(currentKeys), previous: values(previousKeys), labels, tickIndices };
+}
+function drawMerchantChart(report = analyticsReport) {
   const canvas = $('#merchantSalesChart');
-  const hasCompletedSales = (sales || []).some(sale => sale.status === 'completed');
-  if ($('#analyticsChartEmpty')) $('#analyticsChartEmpty').hidden = hasCompletedSales;
-  if (!canvas) return;
-  canvas.hidden = !hasCompletedSales;
-  if (!hasCompletedSales) return;
+  if (!canvas || !report) return;
+  const points = new Map((report.points || []).map(point => [point.period_key, point]));
+  const series = analyticsBuckets(report.range || selectedAnalyticsRange, points);
+  const currentTotal = series.current.reduce((sum, value) => sum + value, 0);
+  const previousTotal = series.previous.reduce((sum, value) => sum + value, 0);
+  $('#analyticsCurrentTotal').textContent = money(currentTotal);
+  $('#analyticsPreviousTotal').textContent = money(previousTotal);
+  const difference = previousTotal ? ((currentTotal - previousTotal) / previousTotal) * 100 : null;
+  $('#analyticsDelta').textContent = difference == null ? (currentTotal ? '—' : '0%')
+    : `${difference > 0 ? '+' : ''}${new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 1 }).format(difference)}%`;
+  const hasData = currentTotal > 0 || previousTotal > 0;
+  $('#analyticsChartEmpty').hidden = hasData;
+  canvas.hidden = false;
+  if (!series.labels.length) return;
   const bounds = canvas.getBoundingClientRect();
   if (!bounds.width || !bounds.height) return;
   const ratio = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, bounds.width * ratio); canvas.height = Math.max(1, bounds.height * ratio);
-  const context = canvas.getContext('2d'); context.scale(ratio, ratio);
-  const dateKey = date => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
-  const days = Array.from({ length: 7 }, (_, index) => {
-    const day = new Date(); day.setDate(day.getDate() - (6 - index));
-    return dateKey(day);
-  });
-  const values = days.map(day => sales.filter(sale => sale.status === 'completed' && dateKey(new Date(sale.occurred_at)) === day)
-    .reduce((total, sale) => total + Number(sale.total_minor || 0), 0));
-  const width = bounds.width, height = bounds.height, pad = 22, max = Math.max(1, ...values);
-  context.clearRect(0, 0, width, height); context.strokeStyle = '#e9eeea'; context.lineWidth = 1;
-  for (let i = 0; i < 4; i++) { const y = pad + ((height - 2 * pad) * i / 3); context.beginPath(); context.moveTo(4, y); context.lineTo(width - 4, y); context.stroke(); }
-  context.beginPath(); values.forEach((value, index) => {
-    const x = pad + ((width - 2 * pad) * index / Math.max(1, values.length - 1));
-    const y = height - pad - ((height - 2 * pad) * value / max);
-    if (!index) context.moveTo(x, y); else context.lineTo(x, y);
-  });
-  context.strokeStyle = '#166b59'; context.lineWidth = 3; context.lineJoin = 'round'; context.stroke();
+  canvas.width = Math.max(1, Math.round(bounds.width * ratio));
+  canvas.height = Math.max(1, Math.round(bounds.height * ratio));
+  const context = canvas.getContext('2d');
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const width = bounds.width, height = bounds.height;
+  const left = 54, right = 14, top = 18, bottom = 34;
+  const plotWidth = Math.max(1, width - left - right), plotHeight = Math.max(1, height - top - bottom);
+  const maxValue = Math.max(1, ...series.current, ...series.previous);
+  context.clearRect(0, 0, width, height);
+  context.font = '10px IBMPlexLatin, IBMPlexArabic, sans-serif';
+  context.textBaseline = 'middle';
+  for (let index = 0; index <= 4; index += 1) {
+    const value = maxValue * (4 - index) / 4;
+    const y = top + plotHeight * index / 4;
+    context.beginPath(); context.moveTo(left, y); context.lineTo(width - right, y);
+    context.strokeStyle = '#ece8e3'; context.lineWidth = 1; context.stroke();
+    context.fillStyle = '#928980'; context.textAlign = 'right';
+    context.fillText(new Intl.NumberFormat(dashboardLocale(), { notation: 'compact', maximumFractionDigits: 1 }).format(value / 100), left - 8, y);
+  }
+  const xAt = index => left + plotWidth * index / Math.max(1, series.labels.length - 1);
+  const yAt = value => top + plotHeight * (1 - value / maxValue);
+  const drawLine = (values, color) => {
+    const coords = values.map((value, index) => ({ x: xAt(index), y: yAt(value) }));
+    if (!coords.length) return;
+    context.beginPath(); context.moveTo(coords[0].x, coords[0].y);
+    for (let index = 1; index < coords.length; index += 1) {
+      const previous = coords[index - 1], current = coords[index];
+      const middleX = (previous.x + current.x) / 2;
+      context.quadraticCurveTo(previous.x, previous.y, middleX, (previous.y + current.y) / 2);
+      if (index === coords.length - 1) context.lineTo(current.x, current.y);
+    }
+    context.strokeStyle = color; context.lineWidth = 2.8; context.lineJoin = 'round'; context.lineCap = 'round'; context.stroke();
+    for (const point of coords) {
+      context.beginPath(); context.arc(point.x, point.y, 3.2, 0, Math.PI * 2);
+      context.fillStyle = '#fff'; context.fill(); context.lineWidth = 2; context.strokeStyle = color; context.stroke();
+    }
+  };
+  drawLine(series.previous, '#e99a73');
+  drawLine(series.current, '#16745d');
+  context.fillStyle = '#817970'; context.textAlign = 'center'; context.textBaseline = 'alphabetic';
+  for (const index of series.tickIndices) {
+    const label = series.labels[index];
+    if (label != null) context.fillText(label, xAt(index), height - 8);
+  }
+}
+async function loadAnalyticsRange(range = selectedAnalyticsRange) {
+  selectedAnalyticsRange = range;
+  const sequence = ++analyticsRequestSequence;
+  for (const button of document.querySelectorAll('[data-analytics-range]')) {
+    const selected = button.dataset.analyticsRange === range;
+    button.setAttribute('aria-pressed', String(selected));
+    button.classList.toggle('active', selected);
+  }
+  $('#analyticsChartLoading').hidden = false;
+  $('#analyticsChartEmpty').hidden = true;
+  $('#merchantSalesChart').hidden = true;
+  try {
+    const response = await request(`/api/merchant/analytics?range=${encodeURIComponent(range)}`);
+    if (!response.ok) throw new Error('analytics');
+    const report = await response.json();
+    if (sequence !== analyticsRequestSequence) return;
+    analyticsReport = report;
+    $('#analyticsChartLoading').hidden = true;
+    drawMerchantChart(report);
+  } catch {
+    if (sequence !== analyticsRequestSequence) return;
+    $('#analyticsChartLoading').hidden = true;
+    $('#analyticsChartEmpty').textContent = window.MerchantI18n?.t('تعذّر تحميل بيانات هذه الفترة.') || 'تعذّر تحميل بيانات هذه الفترة.';
+    $('#analyticsChartEmpty').hidden = false;
+    $('#merchantSalesChart').hidden = true;
+  }
 }
 function posProductPrice(product, mode = posSaleMode) {
   if (!product) return null;
@@ -260,25 +405,37 @@ function renderPosProductGrid() {
     const top = document.createElement('div'); top.className = 'pos-product-card-top';
     const icon = document.createElement('span'); icon.className = 'pos-product-icon'; icon.textContent = (product.name || '؟').trim().slice(0, 1);
     const stockBadge = document.createElement('span'); stockBadge.className = `pos-stock-badge${stock <= 0 ? ' is-empty' : stock <= 5 ? ' is-low' : ''}`;
-    stockBadge.textContent = stock <= 0 ? 'نفد المخزون' : `متوفر ${stock}`;
+    stockBadge.textContent = stock <= 0 ? 'نفد المخزون' : `متوفر ${formatQuantity(stock)} ${productUnitLabel(product.unit_code)}`;
     top.append(icon, stockBadge);
     const name = document.createElement('b'); name.className = 'pos-product-name'; name.textContent = product.name;
     const detail = document.createElement('span'); detail.className = 'pos-product-detail'; detail.textContent = product.sku ? `رمز ${product.sku}` : productUnitLabel(product.unit_code);
     const footer = document.createElement('div'); footer.className = 'pos-product-card-bottom';
     const priceText = document.createElement('strong'); priceText.className = 'pos-product-price';
-    const add = document.createElement('button'); add.className = 'pos-add-product'; add.type = 'button';
-    if (price == null) {
-      priceText.textContent = posSaleMode === 'wholesale' ? 'سعر الجملة غير محدد' : 'سعر البيع غير محدد';
-      add.textContent = 'حدّد السعر أولاً'; add.disabled = true; add.title = 'أضف السعر من صفحة المنتجات';
-    } else if (stock <= 0) {
-      priceText.textContent = price == null ? '—' : money(price, product.currency);
-      add.textContent = 'غير متوفر'; add.disabled = true;
+    priceText.textContent = price == null ? (posSaleMode === 'wholesale' ? 'سعر الجملة غير محدد' : 'سعر البيع غير محدد') : money(price, product.currency);
+    const selectedQuantity = posCart.get(product.product_id)?.quantity || 0;
+    if (selectedQuantity > 0) {
+      const controls = document.createElement('div'); controls.className = 'pos-qty-controls pos-card-qty-controls';
+      const decrement = document.createElement('button'); decrement.type = 'button'; decrement.className = 'pos-qty-button'; decrement.textContent = '−';
+      decrement.setAttribute('aria-label', `إنقاص كمية ${product.name}`);
+      decrement.addEventListener('click', () => changePosQuantity(product.product_id, -1));
+      const quantity = document.createElement('b'); quantity.className = 'pos-qty-value'; quantity.textContent = String(selectedQuantity);
+      const increment = document.createElement('button'); increment.type = 'button'; increment.className = 'pos-qty-button'; increment.textContent = '+';
+      increment.disabled = selectedQuantity >= stock; increment.setAttribute('aria-label', `زيادة كمية ${product.name}`);
+      increment.addEventListener('click', () => changePosQuantity(product.product_id, 1));
+      controls.append(decrement, quantity, increment);
+      footer.append(priceText, controls);
     } else {
-      priceText.textContent = price == null ? '—' : money(price, product.currency);
-      add.innerHTML = '<span aria-hidden="true">＋</span> أضف';
-      add.addEventListener('click', () => addPosProduct(product.product_id));
+      const add = document.createElement('button'); add.className = 'pos-add-product'; add.type = 'button';
+      if (price == null) {
+        add.textContent = 'حدّد السعر أولاً'; add.disabled = true; add.title = 'أضف السعر من صفحة المنتجات';
+      } else if (stock <= 0) {
+        add.textContent = 'غير متوفر'; add.disabled = true;
+      } else {
+        add.innerHTML = '<span aria-hidden="true">＋</span> أضف';
+        add.addEventListener('click', () => addPosProduct(product.product_id));
+      }
+      footer.append(priceText, add);
     }
-    footer.append(priceText, add);
     card.append(top, name, detail, footer);
     grid.append(card);
   }
@@ -343,6 +500,7 @@ function renderPosCart() {
   $('#posCartCount').textContent = String(count);
   $('#posCartTotal').textContent = money(totalMinor);
   $('#posCompleteSale').disabled = count === 0;
+  renderPosProductGrid();
 }
 function setPosSaleMode(mode) {
   if (mode === posSaleMode) return;
@@ -401,8 +559,16 @@ function addOperationLine() {
   fillOperationProductSelect(product); productLabel.append(product);
   const quantityLabel = document.createElement('label'); quantityLabel.className = 'dialog-field'; quantityLabel.textContent = 'الكمية';
   const quantity = document.createElement('input'); quantity.type = 'number'; quantity.className = 'operation-quantity'; quantity.min = '1'; quantity.max = '100000'; quantity.step = '1'; quantity.value = '1'; quantity.required = true; quantityLabel.append(quantity);
-  const priceLabel = document.createElement('label'); priceLabel.className = 'dialog-field'; priceLabel.textContent = 'سعر الوحدة بالدينار';
-  const price = document.createElement('input'); price.type = 'number'; price.className = 'operation-price'; price.min = '0'; price.max = '1000000000'; price.step = '0.01'; price.required = true; priceLabel.append(price);
+  const priceLabel = document.createElement('label'); priceLabel.className = 'dialog-field'; priceLabel.textContent = 'تكلفة الوحدة بالدينار';
+  const price = document.createElement('input'); price.type = 'number'; price.className = 'operation-price'; price.min = '0'; price.max = '1000000000'; price.step = '0.01'; price.required = true;
+  const selectedProduct = workspaceProducts.find(item => item.product_id === product.value);
+  if (selectedProduct?.cost_price_minor != null) price.value = (Number(selectedProduct.cost_price_minor) / 100).toFixed(2);
+  priceLabel.append(price);
+  product.addEventListener('change', () => {
+    const nextProduct = workspaceProducts.find(item => item.product_id === product.value);
+    price.value = nextProduct?.cost_price_minor == null ? '' : (Number(nextProduct.cost_price_minor) / 100).toFixed(2);
+    updateOperationTotal();
+  });
   controls.append(productLabel, quantityLabel, priceLabel); wrapper.append(heading, controls);
   wrapper.querySelectorAll('input,select').forEach(input => input.addEventListener('input', updateOperationTotal));
   $('#operationLines').append(wrapper);
@@ -425,6 +591,7 @@ function setOperationType() {
 }
 function selectView(view) {
   currentView = view;
+  window.scrollTo(0, 0);
   const sectionView = view === 'products' ? 'inventory' : view;
   for (const section of document.querySelectorAll('.view-section')) section.hidden = section.id !== `${sectionView}View`;
   for (const button of document.querySelectorAll('.nav-item')) button.classList.toggle('active', button.dataset.view === view);
@@ -432,16 +599,8 @@ function selectView(view) {
   $('#crumbView').textContent = labels[view] || labels.overview;
   $('#merchantSidebar').classList.remove('open'); $('#mobileBackdrop').hidden = true;
   if (view === 'agent') $('#agentMessage').focus();
-  if (view === 'sale' && !$('#operationLines').children.length) addOperationLine();
-  if (view === 'sale') {
-    setOperationType();
-    if (!$('#operationDate').value) {
-      const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
-      const part = key => parts.find(value => value.type === key)?.value || '00';
-      $('#operationDate').value = `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
-    }
-  }
-  if (view === 'analytics') drawMerchantChart(workspaceSales);
+  if (view === 'analytics') void loadAnalyticsRange(selectedAnalyticsRange);
+  if (view === 'purchases' && !$('#posPurchaseMode').hidden) setOperationType();
 }
 let workspaceSales = [];
 async function loadOverview() {
@@ -457,14 +616,14 @@ async function loadOverview() {
     $('#metricLowStock').textContent = String(data.stats.low_stock_count || 0);
     $('#metricSales').textContent = String(data.summary.completed_sales || 0);
     const products = data.products || [];
-    workspaceProducts = products;
+    workspaceProducts = [...products].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), dashboardLocale()));
     for (const productId of posCart.keys()) if (!workspaceProducts.some(product => product.product_id === productId)) posCart.delete(productId);
     const hasProducts = products.length > 0;
     $('#operationEditor').hidden = !hasProducts;
     $('#operationEmpty').hidden = hasProducts;
     $('#posSaleMode').hidden = !hasProducts;
     $('#posModebar').hidden = !hasProducts;
-    $('#posOpenPurchase').disabled = !hasProducts;
+    $('#purchaseFormToggle').disabled = !hasProducts;
     renderPosProductGrid();
     renderPosCart();
     $('#purchaseStockEmpty').hidden = hasProducts;
@@ -554,7 +713,7 @@ async function loadOverview() {
     $('#analyticsPurchases').textContent = money(summary.purchase_total_minor || 0);
     $('#analyticsAverage').textContent = money(summary.completed_sales ? Math.round((summary.sales_total_minor || 0) / summary.completed_sales) : 0);
     $('#analyticsProducts').textContent = String(data.stats.product_count || 0);
-    drawMerchantChart(data.sales || []);
+    if (currentView === 'analytics' && analyticsReport) drawMerchantChart(analyticsReport);
   } catch { toast('تعذّر تحميل لوحة النشاط.', true); }
 }
 function addChatMessage(text, who = 'assistant') {
@@ -846,6 +1005,13 @@ async function applyAction(event) {
       renderPosSavedReceipt(completedAction, result);
       renderPosCart();
     }
+    if (completedAction.source === 'purchase_form') {
+      $('#operationLines').replaceChildren();
+      $('#operationForm').reset();
+      $('#posPurchaseMode').hidden = true;
+      $('#purchaseFormToggle').setAttribute('aria-expanded', 'false');
+      updateOperationTotal();
+    }
   } catch { $('#actionError').hidden = false; $('#actionError').textContent = 'تعذّر الاتصال. لم يتم تأكيد تنفيذ التغيير.'; }
 }
 async function startVoice() {
@@ -981,18 +1147,17 @@ window.addEventListener('pagehide', () => { for (const url of voiceObjectUrls) U
 $('#productForm').addEventListener('submit', applyAction);
 $('#posRetailMode').addEventListener('click', () => setPosSaleMode('retail'));
 $('#posWholesaleMode').addEventListener('click', () => setPosSaleMode('wholesale'));
-$('#posOpenPurchase').addEventListener('click', () => {
-  $('#posSaleMode').hidden = true; $('#posModebar').hidden = true; $('#posPurchaseMode').hidden = false;
-  $('#operationType').value = 'record_purchase'; setOperationType();
+$('#purchaseFormToggle').addEventListener('click', () => {
+  const formPanel = $('#posPurchaseMode');
+  const open = formPanel.hidden;
+  formPanel.hidden = !open;
+  $('#purchaseFormToggle').setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  $('#operationType').value = 'record_purchase';
+  setOperationType();
   if (!$('#operationLines').children.length) addOperationLine();
-  if (!$('#operationDate').value) {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
-    const part = key => parts.find(value => value.type === key)?.value || '00';
-    $('#operationDate').value = `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
-  }
-});
-$('#posBackToSale').addEventListener('click', () => {
-  $('#posPurchaseMode').hidden = true; $('#posSaleMode').hidden = false; $('#posModebar').hidden = false;
+  if (!$('#operationDate').value) $('#operationDate').value = algiersDateInputValue();
+  formPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 $('#posCompleteSale').addEventListener('click', () => {
   const items = [...posCart.entries()].map(([productId, line]) => ({
@@ -1007,7 +1172,6 @@ $('#posNewSale').addEventListener('click', () => {
   $('#posModebar').hidden = workspaceProducts.length === 0;
   renderPosCart();
 });
-$('#operationType').addEventListener('change', setOperationType);
 $('#addOperationLine').addEventListener('click', () => { addOperationLine(); setOperationType(); });
 $('#operationLines').addEventListener('input', updateOperationTotal);
 $('#operationForm').addEventListener('submit', event => {
@@ -1018,9 +1182,9 @@ $('#operationForm').addEventListener('submit', event => {
     quantity: Number(line.querySelector('.operation-quantity').value),
     unitPriceMinor: Math.round(Number(line.querySelector('.operation-price').value) * 100),
   }));
-  const action = { type, occurredAt: algiersDateTimeToIso($('#operationDate').value), items };
-  if (type === 'record_purchase') action.supplierName = $('#supplierField input').value.trim() || defaultSupplierName();
-  openActionDialog(action);
+    const action = { type, occurredAt: algiersDateTimeToIso($('#operationDate').value), items, source: 'purchase_form' };
+    if (type === 'record_purchase') action.supplierName = $('#supplierField input').value.trim() || defaultSupplierName();
+    openActionDialog(action);
 });
 $('#dialogClose').addEventListener('click', () => $('#productDialog').close());
 $('#actionCancel').addEventListener('click', () => $('#productDialog').close());
@@ -1029,10 +1193,7 @@ $('#logoutButton').addEventListener('click', async () => {
   csrfToken = ''; location.reload();
 });
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => selectView(button.dataset.view)));
-document.querySelectorAll('[data-operation-type]').forEach(button => button.addEventListener('click', () => {
-  $('#operationType').value = button.dataset.operationType;
-  setOperationType();
-}));
+document.querySelectorAll('[data-analytics-range]').forEach(button => button.addEventListener('click', () => void loadAnalyticsRange(button.dataset.analyticsRange)));
 $('#newProductButton').addEventListener('click', () => openActionDialog({ type: 'create_product', name: '', sku: '', stock: 0, retailPriceMinor: 0, wholesalePriceMinor: null }));
 $('#inventoryAddButton').addEventListener('click', () => openActionDialog({ type: 'create_product', name: '', sku: '', stock: 0, retailPriceMinor: 0, wholesalePriceMinor: null }));
 $('#merchantSettingsButton').addEventListener('click', () => openActionDialog({ type: 'update_store_settings',
