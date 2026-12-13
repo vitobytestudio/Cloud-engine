@@ -38,6 +38,7 @@ if (occupiedNames.has(workerName)) {
   console.log(`Reusing the configured Sayyer Worker name ${workerName}; deployment will update this account-owned Worker.`);
 }
 
+const resolveOnly = process.argv.includes('--resolve-only');
 const databases = [];
 for (let page = 1; page <= 20; page += 1) {
   const result = await cloudflare(`/d1/database?page=${page}&per_page=100`);
@@ -48,6 +49,7 @@ for (let page = 1; page <= 20; page += 1) {
 async function ensureDatabase(name) {
   const existing = databases.find(database => database.name === name);
   if (existing) return existing.uuid;
+  if (resolveOnly) throw new Error(`Required D1 database ${name} is missing; refusing to create it in resolve-only mode.`);
   const created = await cloudflare('/d1/database', {
     method: 'POST',
     body: JSON.stringify({ name }),
