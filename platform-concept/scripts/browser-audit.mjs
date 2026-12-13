@@ -222,11 +222,21 @@ try {
     await saleHistoryRow.waitFor({ state: 'visible' });
     assert.match(await saleHistoryRow.locator('.operation-items-cell').innerText(), /Coffee.*3/s, `${viewport.name}: sales history shows the product name and quantity`);
     assert.match(await saleHistoryRow.locator('.operation-time-cell time').innerText(), /13:34:56/, `${viewport.name}: sales history shows seconds in Algeria time`);
+    assert.equal(await merchantPage.locator('#salesRows tr').count(), demoSales.length, `${viewport.name}: sales history contains sales only`);
+    assert.match(await merchantPage.locator('#historyView').innerText(), /automatically deducted from inventory/i, `${viewport.name}: sales explain the automatic stock deduction`);
+    const salesScreenshot = path.join(screenshotDir, `sayyer-merchant-sales-${viewport.name}.png`);
+    await merchantPage.screenshot({ path: salesScreenshot, fullPage: true });
+    screenshots.push(salesScreenshot);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="purchases"]').click());
     const purchaseHistoryRow = merchantPage.locator('#purchaseRows tr').first();
     await purchaseHistoryRow.waitFor({ state: 'visible' });
     assert.match(await purchaseHistoryRow.locator('.operation-items-cell').innerText(), /Coffee beans.*3/s, `${viewport.name}: purchase history shows the product name and quantity`);
     assert.match(await purchaseHistoryRow.locator('.operation-time-cell time').innerText(), /13:34:56/, `${viewport.name}: purchase history shows seconds in Algeria time`);
+    assert.equal(await merchantPage.locator('#purchaseRows tr').count(), demoPurchases.length, `${viewport.name}: purchase history contains purchases only`);
+    assert.match(await merchantPage.locator('#purchasesView').innerText(), /automatically added to inventory/i, `${viewport.name}: purchases explain the automatic stock addition`);
+    const purchasesScreenshot = path.join(screenshotDir, `sayyer-merchant-purchases-${viewport.name}.png`);
+    await merchantPage.screenshot({ path: purchasesScreenshot, fullPage: true });
+    screenshots.push(purchasesScreenshot);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="agent"]').click());
     let audioApiCalls = 0;
     await merchantPage.route('**/api/merchant/agent/audio', async route => {

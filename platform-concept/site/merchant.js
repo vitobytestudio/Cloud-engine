@@ -400,7 +400,7 @@ function selectView(view) {
   const sectionView = view === 'products' ? 'inventory' : view;
   for (const section of document.querySelectorAll('.view-section')) section.hidden = section.id !== `${sectionView}View`;
   for (const button of document.querySelectorAll('.nav-item')) button.classList.toggle('active', button.dataset.view === view);
-  const labels = { overview: 'نظرة عامة', sale: 'تسجيل عملية', history: 'سجل العمليات', analytics: 'التقارير والتحليلات', products: 'المنتجات والأسعار', purchases: 'المشتريات والمخزون', agent: 'وكيل سير' };
+  const labels = { overview: 'نظرة عامة', sale: 'تسجيل عملية', history: 'سجل المبيعات', analytics: 'التقارير والتحليلات', products: 'المنتجات والأسعار', purchases: 'المشتريات والمخزون', agent: 'وكيل سير' };
   $('#crumbView').textContent = labels[view] || labels.overview;
   $('#merchantSidebar').classList.remove('open'); $('#mobileBackdrop').hidden = true;
   if (view === 'agent') $('#agentMessage').focus();
@@ -472,22 +472,20 @@ async function loadOverview() {
       }
     }
     $('#salesRows').replaceChildren();
-    const transactions = [...(data.sales || []).map(item => ({ ...item, kind: 'sale', id: item.sale_id })),
-      ...(data.purchases || []).map(item => ({ ...item, kind: 'purchase', id: item.purchase_id }))]
-      .sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
-    $('#salesEmpty').hidden = transactions.length > 0;
-    for (const record of transactions) {
+    const sales = [...(data.sales || [])].sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
+    $('#salesEmpty').hidden = sales.length > 0;
+    for (const sale of sales) {
       const row = document.createElement('tr');
-      const values = [record.id.slice(0, 8), record.kind === 'sale' ? 'بيع' : `شراء · ${record.supplier_name || 'مورد'}`,
-        record.status === 'completed' || record.status === 'received' ? 'مكتملة' : 'ملغاة', money(record.total_minor, record.currency)];
-      for (const value of values.slice(0, 2)) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
-      row.append(operationItemsCell(record));
-      for (const value of values.slice(2)) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
-      row.append(operationTimeCell(record.occurred_at));
+      for (const value of [sale.sale_id.slice(0, 8)]) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
+      row.append(operationItemsCell(sale));
+      for (const value of [sale.status === 'completed' ? 'مكتملة' : 'ملغاة', money(sale.total_minor, sale.currency)]) {
+        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+      }
+      row.append(operationTimeCell(sale.occurred_at));
       const actionCell = document.createElement('td');
-      if ((record.kind === 'sale' && record.status === 'completed') || (record.kind === 'purchase' && record.status === 'received')) {
+      if (sale.status === 'completed') {
         const cancel = document.createElement('button'); cancel.className = 'row-action'; cancel.type = 'button'; cancel.textContent = 'إلغاء';
-        cancel.addEventListener('click', () => openActionDialog({ type: record.kind === 'sale' ? 'void_sale' : 'void_purchase', recordId: record.id }));
+        cancel.addEventListener('click', () => openActionDialog({ type: 'void_sale', recordId: sale.sale_id }));
         actionCell.append(cancel);
       } else actionCell.textContent = '—';
       row.append(actionCell); $('#salesRows').append(row);

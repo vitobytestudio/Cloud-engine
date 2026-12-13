@@ -66,5 +66,5 @@ jobs:
         if: always()
         with:
           name: platform-ui-browser-screenshots
-          path: ${{ runner.temp }}/sayyer-public-*.png
+          path: ${{ runner.temp }}/sayyer-*.png
           if-no-files-found: ignore
