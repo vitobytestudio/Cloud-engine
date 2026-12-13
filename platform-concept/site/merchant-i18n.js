@@ -490,7 +490,7 @@
   observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: attributeNames });
   window.MerchantI18n = {
     get locale() { return locale; },
-    tag() { return locale === 'ar' ? 'ar-DZ-u-nu-latn' : locale === 'fr' ? 'fr-DZ' : 'en-DZ'; },
+    tag() { return locale === 'ar' ? 'ar-DZ-u-nu-latn' : locale === 'fr' ? 'fr-DZ-u-nu-latn' : 'en-DZ-u-nu-latn'; },
     t: translateText,
     setLocale,
   };

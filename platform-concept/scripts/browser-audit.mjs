@@ -193,6 +193,14 @@ try {
     await merchantPage.getByRole('heading', { name: 'Ravi de vous revoir' }).waitFor();
     assert.equal(await merchantPage.locator('html').getAttribute('dir'), 'ltr', `${viewport.name}: French dashboard uses LTR layout`);
     assert.equal(await merchantPage.locator('#authLanguage').inputValue(), 'fr', `${viewport.name}: French choice is selected`);
+    const frenchTypography = await merchantPage.evaluate(() => ({
+      bodyFont: getComputedStyle(document.body).fontFamily,
+      headingFont: getComputedStyle(document.querySelector('#authScreen h1')).fontFamily,
+      numberingSystem: new Intl.NumberFormat(window.MerchantI18n.tag()).resolvedOptions().numberingSystem,
+    }));
+    assert.match(frenchTypography.bodyFont, /IBMPlexLatin/, `${viewport.name}: French interface uses the local Latin UI font`);
+    assert.match(frenchTypography.headingFont, /IBMPlexLatin/, `${viewport.name}: French headings use the local Latin UI font`);
+    assert.equal(frenchTypography.numberingSystem, 'latn', `${viewport.name}: French figures use consistent Latin digits`);
     await merchantPage.locator('#authLanguage').selectOption('en');
     await merchantPage.getByRole('heading', { name: 'Welcome back' }).waitFor();
     assert.equal(await merchantPage.locator('html').getAttribute('lang'), 'en', `${viewport.name}: English dashboard is active`);
@@ -200,6 +208,16 @@ try {
     await merchantPage.locator('#merchantLoginForm button[type="submit"]').click();
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#crumbView').innerText(), 'Overview', `${viewport.name}: dashboard labels render in English after sign-in`);
+    const typography = await merchantPage.evaluate(() => ({
+      bodyFont: getComputedStyle(document.body).fontFamily,
+      headingFont: getComputedStyle(document.querySelector('#historyView h1')).fontFamily,
+      metricNumerals: getComputedStyle(document.querySelector('#metricStock')).fontVariantNumeric,
+      numberingSystem: new Intl.NumberFormat(window.MerchantI18n.tag()).resolvedOptions().numberingSystem,
+    }));
+    assert.match(typography.bodyFont, /IBMPlexLatin/, `${viewport.name}: English interface uses the local Latin UI font`);
+    assert.match(typography.headingFont, /IBMPlexLatin/, `${viewport.name}: English headings use the local Latin UI font`);
+    assert.match(typography.metricNumerals, /tabular-nums/, `${viewport.name}: dashboard figures use aligned tabular numerals`);
+    assert.equal(typography.numberingSystem, 'latn', `${viewport.name}: English figures use consistent Latin digits`);
     const merchantLayout = await merchantPage.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
     assert.ok(merchantLayout.content <= merchantLayout.viewport, `${viewport.name}: translated merchant dashboard overflows (${merchantLayout.content}px > ${merchantLayout.viewport}px)`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="sale"]').click());

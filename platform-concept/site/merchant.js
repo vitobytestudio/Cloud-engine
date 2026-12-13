@@ -425,7 +425,7 @@ async function loadOverview() {
     workspaceSales = data.sales || [];
     setStore(data.store);
     $('#metricProducts').textContent = String(data.stats.product_count || 0);
-    $('#metricStock').textContent = new Intl.NumberFormat('en-US').format(data.stats.total_stock || 0);
+    $('#metricStock').textContent = new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 0 }).format(data.stats.total_stock || 0);
     $('#metricLowStock').textContent = String(data.stats.low_stock_count || 0);
     $('#metricSales').textContent = String(data.summary.completed_sales || 0);
     const products = data.products || [];
