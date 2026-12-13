@@ -36,7 +36,7 @@ const report = {
   syntheticProbe: { status: 'not-run' },
   cleanup: { status: 'not-run' },
 };
-const generatedProductionConfig = path.join(root, 'wrangler.production.generated.toml');
+const generatedProductionConfig = path.join(tempDir, 'wrangler.production.readonly.toml');
 const dbName = `sayyer-capacity-${randomUUID().replaceAll('-', '').slice(0, 20)}`;
 let created = false;
 let failure;
@@ -69,10 +69,37 @@ async function getPlan() {
   }
 }
 
-async function infoForProductionDatabase(name) {
+async function resolveProductionD1Config() {
+  const databases = parseJson(wrangler(['d1', 'list', '--json'], 'Read D1 inventory'), 'D1 inventory');
+  const lookup = name => {
+    const matches = databases.filter(database => database?.name === name);
+    const id = matches.length === 1 ? (matches[0].uuid ?? matches[0].database_id) : null;
+    if (typeof id !== 'string' || !/^[0-9a-f-]{32,36}$/iu.test(id)) {
+      throw new Error(`Existing production D1 ${name} was not uniquely resolved; no production resource was created.`);
+    }
+    return id;
+  };
+  const controlId = lookup('sayyer-control-plane');
+  const tenantId = lookup('sayyer-tenant-shard-primary');
+  await writeFile(generatedProductionConfig, `name = "sayyer-capacity-readonly"
+compatibility_date = "2026-11-29"
+[[d1_databases]]
+binding = "CONTROL_PLANE_DB"
+database_name = "sayyer-control-plane"
+database_id = "${controlId}"
+migrations_dir = "${path.join(root, 'database/control-plane-migrations')}"
+[[d1_databases]]
+binding = "TENANT_DATA_DB"
+database_name = "sayyer-tenant-shard-primary"
+database_id = "${tenantId}"
+migrations_dir = "${path.join(root, 'database/tenant-shard-migrations')}"
+`, { mode: 0o600 });
+}
+
+async function infoForProductionDatabase(name, configPath) {
   try {
     const payload = parseJson(wrangler([
-      'd1', 'info', name, '--remote', '--config', 'wrangler.production.generated.toml', '--json',
+      'd1', 'info', name, '--remote', '--config', configPath, '--json',
     ], `Read-only D1 info for ${name}`), `D1 info for ${name}`);
     return {
       status: 'measured',
@@ -169,15 +196,15 @@ async function cleanupTemporaryDatabase() {
 
 try {
   process.chdir(root);
-  run(process.execPath, ['scripts/prepare-cloudflare-production.mjs', '--resolve-only'], 'Resolve existing production D1 bindings');
+  await resolveProductionD1Config();
   report.accountPlan = await getPlan();
-  report.production.controlPlane = await infoForProductionDatabase('sayyer-control-plane');
-  report.production.tenantShard = await infoForProductionDatabase('sayyer-tenant-shard-primary');
+  report.production.controlPlane = await infoForProductionDatabase('CONTROL_PLANE_DB', generatedProductionConfig);
+  report.production.tenantShard = await infoForProductionDatabase('TENANT_DATA_DB', generatedProductionConfig);
 
   const shardBytes = report.production.tenantShard.databaseSizeBytes;
   if (shardBytes !== null && shardBytes <= 8 * 1024 * 1024) {
     const activityPayload = parseJson(wrangler([
-      'd1', 'execute', 'sayyer-tenant-shard-primary', '--remote', '--config', 'wrangler.production.generated.toml',
+      'd1', 'execute', 'TENANT_DATA_DB', '--remote', '--config', generatedProductionConfig,
       '--command', readOnlyMerchantActivityQuery(), '--json',
     ], 'Read-only anonymized seven-day merchant activity aggregate'), 'Production activity aggregate');
     const activity = firstResult(activityPayload);
