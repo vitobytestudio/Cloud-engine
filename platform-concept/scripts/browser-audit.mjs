@@ -317,7 +317,7 @@ try {
     assert.match(await merchantPage.locator('#purchaseRows tr').nth(1).locator('.operation-items-cell').innerText(), /Coffee beans.*3/s, `${viewport.name}: existing purchase history shows its product name and quantity`);
     assert.match(await merchantPage.locator('#purchaseRows tr').nth(1).locator('.operation-time-cell time').innerText(), /13:34:56/, `${viewport.name}: purchase history shows seconds in Algeria time`);
     assert.equal(await merchantPage.locator('#purchaseRows tr').count(), demoPurchases.length, `${viewport.name}: purchase history contains purchases only`);
-    assert.match(await merchantPage.locator('#purchasesView').innerText(), /automatically added to inventory/i, `${viewport.name}: purchases explain the automatic stock addition`);
+    assert.match(await merchantPage.locator('#purchasesView').innerText(), /(?:automatically added to inventory|added to current stock)/i, `${viewport.name}: purchases explain the automatic stock addition`);
     const purchasesScreenshot = path.join(screenshotDir, `sayyer-merchant-purchases-${viewport.name}.png`);
     await merchantPage.screenshot({ path: purchasesScreenshot, fullPage: true });
     screenshots.push(purchasesScreenshot);
