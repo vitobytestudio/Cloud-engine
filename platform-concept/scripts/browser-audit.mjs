@@ -150,7 +150,7 @@ try {
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#crumbView').innerText(), 'Overview', `${viewport.name}: dashboard labels render in English after sign-in`);
     const merchantLayout = await merchantPage.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
-    assert.ok(merchantLayout.content <= merchantLayout.viewport, `${viewport.name}: translated merchant dashboard has no horizontal overflow`);
+    assert.ok(merchantLayout.content <= merchantLayout.viewport, `${viewport.name}: translated merchant dashboard overflows (${merchantLayout.content}px > ${merchantLayout.viewport}px)`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="sale"]').click());
     await merchantPage.locator('#posProductGrid .pos-add-product').click();
     await merchantPage.locator('#posProductGrid .pos-add-product').click();
