@@ -97,6 +97,77 @@ try {
       const internalAsset = await page.request.get(new URL(internalPath, previewUrl).href);
       assert.equal(internalAsset.status(), 404, `${viewport.name}: internal manager route ${internalPath} is not directly exposed`);
     }
+
+    let signedIn = false;
+    let demoProduct = { product_id: 'demo-product', name: 'Coffee', sku: 'COF-1', unit_code: 'unit', stock_on_hand: 20, retail_price_minor: 10000, wholesale_price_minor: 8000, cost_price_minor: 5000, currency: 'DZD', description: '' };
+    let demoSales = [];
+    const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'orange' };
+    const merchantPage = await context.newPage();
+    merchantPage.on('pageerror', error => errors.push(error.message));
+    merchantPage.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    merchantPage.on('response', response => {
+      const url = new URL(response.url());
+      if (url.origin === new URL(previewUrl).origin && response.status() >= 400) badResponses.push(`${url.pathname}: ${response.status()}`);
+    });
+    await merchantPage.route('**/api/merchant/session', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(signedIn ? {
+      authenticated: true, csrfToken: 'browser-audit-csrf', store: demoStore,
+      access: { allowed: true, endsAt: demoStore.trialEndsAt }, aiUsage: { used: 2, limit: 250, remaining: 248, resetsAt: new Date(Date.now() + 3600000).toISOString() },
+    } : { authenticated: false }) }));
+    await merchantPage.route('**/api/merchant/login', async route => {
+      signedIn = true;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ csrfToken: 'browser-audit-csrf' }) });
+    });
+    await merchantPage.route('**/api/merchant/overview', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      store: demoStore,
+      stats: { product_count: 1, total_stock: demoProduct.stock_on_hand, low_stock_count: 0 },
+      summary: { sales_total_minor: demoSales.reduce((sum, sale) => sum + sale.total_minor, 0), purchase_total_minor: 0, completed_sales: demoSales.length },
+      products: [demoProduct], sales: demoSales, purchases: [],
+    }) }));
+    await merchantPage.route('**/api/merchant/agent/action', async route => {
+      const payload = route.request().postDataJSON();
+      const action = payload.action;
+      const id = 'audit-sale-2026';
+      if (action.type === 'record_sale') {
+        const total = action.items.reduce((sum, item) => sum + item.quantity * item.unitPriceMinor, 0);
+        const quantity = action.items.reduce((sum, item) => sum + item.quantity, 0);
+        demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand - quantity };
+        demoSales = [{ sale_id: id, status: 'completed', occurred_at: action.occurredAt, total_minor: total, currency: 'DZD' }, ...demoSales];
+      }
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true, action: 'sale.created', recordId: id }) });
+    });
+    const merchantResponse = await merchantPage.goto(new URL('/s/qa-store', previewUrl).href, { waitUntil: 'networkidle', timeout: 45000 });
+    assert.equal(merchantResponse?.status(), 200, `${viewport.name}: private merchant workspace route loads`);
+    await merchantPage.locator('#authScreen').waitFor({ state: 'visible' });
+    await merchantPage.locator('#authLanguage').selectOption('fr');
+    await merchantPage.getByRole('heading', { name: 'Ravi de vous revoir' }).waitFor();
+    assert.equal(await merchantPage.locator('html').getAttribute('dir'), 'ltr', `${viewport.name}: French dashboard uses LTR layout`);
+    assert.equal(await merchantPage.locator('#authLanguage').inputValue(), 'fr', `${viewport.name}: French choice is selected`);
+    await merchantPage.locator('#authLanguage').selectOption('en');
+    await merchantPage.getByRole('heading', { name: 'Welcome back' }).waitFor();
+    assert.equal(await merchantPage.locator('html').getAttribute('lang'), 'en', `${viewport.name}: English dashboard is active`);
+    await merchantPage.locator('#merchantPassword').fill('AuditPassword123');
+    await merchantPage.locator('#merchantLoginForm button[type="submit"]').click();
+    await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
+    assert.equal(await merchantPage.locator('#crumbView').innerText(), 'Overview', `${viewport.name}: dashboard labels render in English after sign-in`);
+    const merchantLayout = await merchantPage.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
+    assert.ok(merchantLayout.content <= merchantLayout.viewport, `${viewport.name}: translated merchant dashboard has no horizontal overflow`);
+    await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="sale"]').click());
+    await merchantPage.locator('#posProductGrid .pos-add-product').click();
+    await merchantPage.locator('#posProductGrid .pos-add-product').click();
+    assert.equal(await merchantPage.locator('.pos-qty-value').innerText(), '2', `${viewport.name}: tapping a product adds units to the invoice`);
+    await merchantPage.locator('#posWholesaleMode').click();
+    await merchantPage.locator('.pos-qty-controls button:last-of-type').click();
+    assert.match(await merchantPage.locator('#posCartTotal').innerText(), /240/, `${viewport.name}: wholesale price and quantity update invoice total`);
+    await merchantPage.locator('#posCompleteSale').click();
+    assert.equal(await merchantPage.locator('#productDialog').isVisible(), true, `${viewport.name}: sale asks for final confirmation`);
+    assert.equal(await merchantPage.locator('#productDialog input[name="quantity_0"]').isReadOnly(), true, `${viewport.name}: checkout needs no manual quantity re-entry`);
+    await merchantPage.locator('#productForm button[type="submit"]').click();
+    await merchantPage.locator('#posReceiptSaved').waitFor({ state: 'visible' });
+    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), 'audit-sa', `${viewport.name}: saved invoice reference is shown`);
+    assert.match(await merchantPage.locator('#posReceiptTotal').innerText(), /240/, `${viewport.name}: saved invoice displays the confirmed total`);
+    assert.equal(await merchantPage.locator('#posReceiptMode').innerText(), 'Wholesale sale', `${viewport.name}: receipt identifies the wholesale sale`);
+    await merchantPage.close();
+
     assert.deepEqual(badResponses, [], `${viewport.name}: public resources load successfully`);
     assert.deepEqual(errors, [], `${viewport.name}: no browser errors`);
     await context.close();

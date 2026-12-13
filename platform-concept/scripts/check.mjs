@@ -17,6 +17,9 @@ const merchantHtml = await readFile(path.join(site, 'merchant.html'), 'utf8');
 const merchantJs = await readFile(path.join(site, 'merchant.js'), 'utf8');
 const merchantCss = await readFile(path.join(site, 'merchant.css'), 'utf8');
 const merchantTemplateCss = await readFile(path.join(site, 'merchant-template.css'), 'utf8');
+const merchantPosCss = await readFile(path.join(site, 'merchant-pos.css'), 'utf8');
+const merchantI18nJs = await readFile(path.join(site, 'merchant-i18n.js'), 'utf8');
+const merchantI18nCss = await readFile(path.join(site, 'merchant-i18n.css'), 'utf8');
 const headers = await readFile(path.join(site, '_headers'), 'utf8');
 const wrangler = await readFile(path.join(root, 'wrangler.toml'), 'utf8');
 
@@ -47,6 +50,13 @@ assert.match(merchantJs, /getUserMedia\(\{ audio: true \}\)[\s\S]*\/api\/merchan
 assert.match(merchantJs, /showActionDialog|openActionDialog/, 'agent mutations require explicit merchant review');
 assert.match(merchantCss, /--merchant-orange|#ff681d/, 'merchant dashboard shares the Sayyer orange palette');
 assert.match(merchantHtml, /merchant-template\.css/, 'merchant dashboard loads the shared multi-page template styles');
+assert.match(merchantHtml, /merchant-pos\.css/, 'merchant dashboard loads the button-first point-of-sale styles');
+assert.match(merchantHtml, /merchant-i18n\.js[\s\S]*merchant\.js/, 'merchant localization runs before dashboard rendering');
+assert.match(merchantHtml, /data-merchant-language[\s\S]*value="en"[\s\S]*value="fr"/, 'Arabic, English, and French are available in the dashboard language switcher');
+assert.match(merchantI18nJs, /localStorage\.setItem\('sayyer-merchant-locale'/, 'merchant language choice persists between visits');
+assert.match(merchantI18nJs, /document\.documentElement\.dir = locale === 'ar' \? 'rtl' : 'ltr'/, 'merchant language choice switches page direction');
+assert.match(merchantI18nJs, /'نظرة عامة': \['Overview', 'Vue d’ensemble'\]/, 'merchant language dictionary contains English and French translations');
+assert.match(merchantI18nCss, /html\[dir="ltr"\]/, 'merchant dashboard styles adjust text alignment for left-to-right languages');
 assert.match(merchantTemplateCss, /--ink:#172a27[\s\S]*\.sidebar\{position:fixed/, 'merchant dashboard inherits the reference template palette and shell');
 assert.match(merchantTemplateCss, /\.panel\.agent-teaser\{background:#151311/, 'the merchant dashboard keeps the agent entry card dark');
 assert.match(merchantTemplateCss, /\.operation-line-head[\s\S]*\.operation-line-fields/, 'operation items use grouped and responsive form cards');
@@ -59,7 +69,13 @@ for (const [stylesheet, css] of [['merchant.css', merchantCss], ['merchant-templ
 for (const view of ['overview', 'sale', 'history', 'analytics', 'products', 'purchases', 'agent']) {
   assert.match(merchantHtml, new RegExp(`data-view="${view}"`), `merchant navigation includes the ${view} page`);
 }
-assert.match(merchantHtml, /id="operationForm"[\s\S]*id="operationLines"[\s\S]*id="operationTotal"/, 'merchant dashboard supports multi-item sales and purchase entry');
+assert.match(merchantHtml, /id="operationForm"[\s\S]*id="operationLines"[\s\S]*id="operationTotal"/, 'merchant dashboard supports multi-item purchase entry');
+assert.match(merchantHtml, /id="posRetailMode"[\s\S]*id="posWholesaleMode"[\s\S]*id="posProductGrid"[\s\S]*id="posCartItems"[\s\S]*id="posCompleteSale"/, 'point of sale supports retail and wholesale modes, tap-to-add catalog, invoice, and checkout');
+assert.match(merchantHtml, /id="posReceiptSaved"[\s\S]*id="posReceiptLines"[\s\S]*id="posNewSale"/, 'successful checkout displays a saved invoice and starts the next sale');
+assert.match(merchantJs, /function addPosProduct[\s\S]*function changePosQuantity[\s\S]*posCart\.set\(productId, \{ quantity: next \}\)/, 'point of sale uses add and plus/minus quantity controls');
+assert.match(merchantJs, /source: 'pos_sale'/, 'point-of-sale actions are distinguished from other sale flows');
+assert.match(merchantJs, /completedAction\.source === 'pos_sale'[\s\S]*renderPosSavedReceipt\(completedAction, result\)/, 'the saved point-of-sale invoice is shown only after a successful sale response');
+assert.match(merchantPosCss, /\.pos-modebar[\s\S]*\.pos-product-grid[\s\S]*\.pos-invoice/, 'point-of-sale styles include sale modes, product selection, and invoice layout');
 assert.match(merchantHtml, /id="operationEmpty"[\s\S]*id="analyticsChartEmpty"[\s\S]*id="purchaseStockEmpty"/, 'empty operation, analytics, and stock views offer clear guidance');
 assert.match(merchantHtml, /id="merchantSalesChart"[\s\S]*id="purchaseRows"/, 'merchant dashboard includes analytics and purchase history pages');
 assert.match(merchantHtml, /data-view="sale" data-operation-type="record_purchase"/, 'purchase shortcut opens the form in purchase mode');

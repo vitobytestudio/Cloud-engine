@@ -1,6 +1,6 @@
 # Platform database foundations
 
-**Status: implementation foundation with local tests; production provisioning and deployment still require a successful Actions run.** Sayyer includes a public site, merchant signup/session flows, an authenticated tenant workspace, an operations-agent API, and shared D1 control-plane/tenant-shard schemas. It is not a complete SaaS operation: payment activation, trial-expiry enforcement, backups/recovery, capacity planning, and multi-shard placement remain unfinished.
+**Status: production deployment pipeline and core merchant flows exist, but this is not yet a complete, operationally mature SaaS.** A previous production Actions run succeeded; the current local POS and Arabic/English/French dashboard changes are not included in that deployment. Sayyer includes a public site, merchant signup/session flows, an authenticated tenant workspace, an operations-agent API, and shared D1 control-plane/tenant-shard schemas. Trial-expiry enforcement and manually verified subscription activation are implemented. Backups/recovery, production monitoring, measured capacity, security recovery procedures, and multi-shard placement remain unfinished.
 
 ## Safety boundary
 
@@ -31,7 +31,7 @@ npm run apply:both-local
 
 The first command creates fresh in-memory SQLite databases and checks schemas, tenant constraints, payment/subscription linkage, encryption helpers, and the admin API flow. The second applies tracked migrations to isolated local Wrangler D1 databases and seeds one synthetic logical shard. It is safe to rerun; reset only the local Wrangler state when needed.
 
-## Admin and merchant API foundations (production deployment not yet verified)
+## Admin and merchant API foundations (deployed baseline; production readiness gaps remain)
 
 `worker.js` adds a deliberately small API surface:
 
