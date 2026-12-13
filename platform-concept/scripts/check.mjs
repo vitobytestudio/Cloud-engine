@@ -62,6 +62,9 @@ assert.match(merchantI18nJs, /'إرسال الرسالة الصوتية': \['Sen
 assert.match(merchantJs, /showActionDialog|openActionDialog/, 'agent mutations require explicit merchant review');
 assert.match(merchantCss, /--merchant-orange|#ff681d/, 'merchant dashboard shares the Sayyer orange palette');
 assert.match(merchantHtml, /merchant-template\.css/, 'merchant dashboard loads the shared multi-page template styles');
+assert.equal((merchantHtml.match(/class="record-pager"/g) || []).length, 4, 'merchant table views provide pagers for bounded on-screen row rendering');
+assert.match(merchantJs, /const tablePageSize = 50[\s\S]*function renderTablePage\([\s\S]*records\.slice\(start, start \+ tablePageSize\)/, 'merchant tables render at most 50 rows at once to keep long workspace scrolling responsive');
+assert.match(merchantTemplateCss, /\.record-pager\[hidden\]\{display:none!important\}/, 'inactive merchant table pagers stay out of layout');
 assert.match(merchantHtml, /merchant-pos\.css/, 'merchant dashboard loads the button-first point-of-sale styles');
 assert.match(merchantHtml, /voice-preview\.css/, 'merchant dashboard loads inline voice message preview styles');
 assert.match(merchantHtml, /merchant-i18n\.js[\s\S]*merchant\.js/, 'merchant localization runs before dashboard rendering');

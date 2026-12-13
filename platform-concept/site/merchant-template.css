@@ -212,3 +212,9 @@ h1{font-size:25px;font-weight:700;letter-spacing:0;color:#18342e}
 }
 
 @media(max-width:700px){.merchant-topbar.topbar{height:auto;min-height:62px;gap:6px;padding:6px 0}.merchant-topbar .mobile-menu{flex:none}.merchant-topbar .breadcrumbs{min-width:0;flex:1;overflow:hidden;white-space:nowrap}.merchant-topbar .breadcrumbs>span,.merchant-topbar .breadcrumbs>i{display:none}.merchant-topbar .breadcrumbs>b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.merchant-topbar .top-actions{min-width:0;gap:6px}.merchant-topbar .merchant-language-select{max-width:82px}.merchant-topbar .trial-badge{max-width:86px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px;font-size:8px}}
+
+.record-pager[hidden]{display:none!important}
+.record-pager{min-height:58px;gap:12px;border-top:1px solid var(--line);color:var(--muted)}
+.record-pager .record-page-status{min-width:150px;text-align:center;font-size:10px;font-variant-numeric:tabular-nums}
+.record-pager .secondary-btn{min-height:34px;padding:7px 12px;font-size:10px;box-shadow:none}
+@media(max-width:600px){.record-pager{min-height:54px;gap:8px}.record-pager .record-page-status{min-width:0;flex:1;font-size:9px}.record-pager .secondary-btn{padding:7px 9px}}

@@ -11,6 +11,9 @@ let audioChunks = [];
 let pendingAudioDraft = null;
 let currentView = 'overview';
 let workspaceProducts = [];
+const tablePageSize = 50;
+const tablePages = { inventory: 0, sales: 0, purchases: 0, stock: 0 };
+const tableRecords = { inventory: [], sales: [], purchases: [], stock: [] };
 let posSaleMode = 'retail';
 const posCart = new Map();
 let recordingStartedAt = 0;
@@ -193,7 +196,7 @@ function productRow(product) {
   return row;
 }
 function money(minor, currency = 'DZD') {
-  return new Intl.NumberFormat(dashboardLocale(), { style: 'currency', currency, maximumFractionDigits: 2 }).format((Number(minor) || 0) / 100);
+  return new Intl.NumberFormat(dashboardLocale(), { style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 2 }).format((Number(minor) || 0) / 100);
 }
 function operationItemsCell(record) {
   const cell = document.createElement('td'); cell.className = 'operation-items-cell';
@@ -222,6 +225,80 @@ function operationTimeCell(value) {
   const zone = document.createElement('small'); zone.textContent = 'توقيت الجزائر';
   cell.append(time, zone);
   return cell;
+}
+function createTableRow(table, record) {
+  const row = document.createElement('tr');
+  const addTextCell = value => { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); };
+  if (table === 'inventory') {
+    for (const value of [record.name, record.description || '—', record.sku || '—', productUnitLabel(record.unit_code)]) addTextCell(value);
+    row.append(stockQuantityCell(record));
+    for (const value of [money(record.retail_price_minor, record.currency), money(record.wholesale_price_minor, record.currency),
+      record.cost_price_minor == null ? '—' : money(record.cost_price_minor, record.currency)]) addTextCell(value);
+    const status = document.createElement('td'); status.innerHTML = '<span class="status-dot">نشط</span>'; row.append(status);
+    const actions = document.createElement('td');
+    const edit = document.createElement('button'); edit.className = 'row-action'; edit.type = 'button'; edit.textContent = 'تعديل';
+    edit.addEventListener('click', () => openActionDialog({ type: 'update_product', productId: record.product_id,
+      name: record.name, description: record.description || '', sku: record.sku || '', unitCode: record.unit_code || 'unit',
+      retailPriceMinor: record.retail_price_minor, wholesalePriceMinor: record.wholesale_price_minor,
+      costPriceMinor: record.cost_price_minor }));
+    const adjust = document.createElement('button'); adjust.className = 'row-action'; adjust.type = 'button'; adjust.textContent = 'تعديل المخزون';
+    adjust.addEventListener('click', () => openActionDialog({ type: 'adjust_stock', productId: record.product_id, delta: 0, note: '' }));
+    const archive = document.createElement('button'); archive.className = 'row-action'; archive.type = 'button'; archive.textContent = 'أرشفة';
+    archive.addEventListener('click', () => openActionDialog({ type: 'archive_product', productId: record.product_id }));
+    actions.append(edit, adjust, archive); row.append(actions);
+  } else if (table === 'sales') {
+    addTextCell(record.sale_id.slice(0, 8));
+    row.append(operationItemsCell(record));
+    addTextCell(record.status === 'completed' ? 'مكتملة' : 'ملغاة');
+    addTextCell(money(record.total_minor, record.currency));
+    row.append(operationTimeCell(record.occurred_at));
+    const actionCell = document.createElement('td');
+    if (record.status === 'completed') {
+      const cancel = document.createElement('button'); cancel.className = 'row-action'; cancel.type = 'button'; cancel.textContent = 'إلغاء';
+      cancel.addEventListener('click', () => openActionDialog({ type: 'void_sale', recordId: record.sale_id }));
+      actionCell.append(cancel);
+    } else actionCell.textContent = '—';
+    row.append(actionCell);
+  } else if (table === 'purchases') {
+    addTextCell(record.purchase_id.slice(0, 8)); addTextCell(record.supplier_name || '—');
+    row.append(operationItemsCell(record));
+    addTextCell(record.status === 'received' ? 'مستلمة' : 'ملغاة');
+    addTextCell(money(record.total_minor, record.currency));
+    row.append(operationTimeCell(record.occurred_at));
+    const action = document.createElement('td');
+    if (record.status === 'received') {
+      const cancel = document.createElement('button'); cancel.className = 'row-action'; cancel.type = 'button'; cancel.textContent = 'إلغاء';
+      cancel.addEventListener('click', () => openActionDialog({ type: 'void_purchase', recordId: record.purchase_id })); action.append(cancel);
+    } else action.textContent = '—';
+    row.append(action);
+  } else {
+    addTextCell(record.name); row.append(stockQuantityCell(record));
+    addTextCell(money(record.cost_price_minor ?? 0, record.currency));
+    addTextCell(record.stock_on_hand <= 5 ? 'منخفض' : 'متوفر');
+  }
+  return row;
+}
+function renderTablePage(table) {
+  const records = tableRecords[table];
+  const pages = Math.max(1, Math.ceil(records.length / tablePageSize));
+  tablePages[table] = Math.min(tablePages[table], pages - 1);
+  const start = tablePages[table] * tablePageSize;
+  const bodyIds = { inventory: 'inventoryRows', sales: 'salesRows', purchases: 'purchaseRows', stock: 'purchaseStockRows' };
+  const tableBody = document.getElementById(bodyIds[table]);
+  tableBody.replaceChildren(...records.slice(start, start + tablePageSize).map(record => createTableRow(table, record)));
+  const pager = document.getElementById(`${table}Pager`);
+  pager.hidden = pages <= 1;
+  const locale = window.MerchantI18n?.locale || 'ar';
+  const labels = locale === 'en'
+    ? [`Page ${tablePages[table] + 1} of ${pages} · ${records.length} records`, 'Previous', 'Next']
+    : locale === 'fr'
+      ? [`Page ${tablePages[table] + 1} sur ${pages} · ${records.length} opérations`, 'Précédent', 'Suivant']
+      : [`صفحة ${tablePages[table] + 1} من ${pages} · ${records.length} سجل`, 'السابق', 'التالي'];
+  pager.querySelector('.record-page-status').textContent = labels[0];
+  pager.querySelector('[data-page-direction="previous"]').textContent = labels[1];
+  pager.querySelector('[data-page-direction="next"]').textContent = labels[2];
+  pager.querySelector('[data-page-direction="previous"]').disabled = tablePages[table] === 0;
+  pager.querySelector('[data-page-direction="next"]').disabled = tablePages[table] >= pages - 1;
 }
 let selectedAnalyticsRange = 'week';
 let analyticsReport = null;
@@ -629,91 +706,23 @@ async function loadOverview() {
     $('#purchaseStockEmpty').hidden = hasProducts;
     document.querySelectorAll('.operation-product').forEach(fillOperationProductSelect);
     $('#productList').replaceChildren();
-    $('#inventoryRows').replaceChildren();
     if (!products.length) {
       $('#productList').innerHTML = '<div class="empty-dashboard">لا توجد منتجات بعد. اطلب من وكيل سير إضافة أول منتج.</div>';
       $('#inventoryEmpty').hidden = false;
     } else {
       $('#inventoryEmpty').hidden = true;
       for (const product of products.slice(0, 6)) $('#productList').append(productRow(product));
-      for (const product of products) {
-        const row = document.createElement('tr');
-        for (const value of [product.name, product.description || '—', product.sku || '—', productUnitLabel(product.unit_code)]) {
-          const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
-        }
-        row.append(stockQuantityCell(product));
-        for (const value of [money(product.retail_price_minor, product.currency), money(product.wholesale_price_minor, product.currency),
-          product.cost_price_minor == null ? '—' : money(product.cost_price_minor, product.currency)]) {
-          const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
-        }
-        const status = document.createElement('td'); status.innerHTML = '<span class="status-dot">نشط</span>'; row.append(status);
-        const actions = document.createElement('td');
-        const edit = document.createElement('button'); edit.className = 'row-action'; edit.type = 'button'; edit.textContent = 'تعديل';
-        edit.addEventListener('click', () => openActionDialog({ type: 'update_product', productId: product.product_id,
-          name: product.name, description: product.description || '', sku: product.sku || '', unitCode: product.unit_code || 'unit',
-          retailPriceMinor: product.retail_price_minor, wholesalePriceMinor: product.wholesale_price_minor,
-          costPriceMinor: product.cost_price_minor }));
-        const adjust = document.createElement('button'); adjust.className = 'row-action'; adjust.type = 'button'; adjust.textContent = 'تعديل المخزون';
-        adjust.addEventListener('click', () => openActionDialog({ type: 'adjust_stock', productId: product.product_id, delta: 0, note: '' }));
-        const archive = document.createElement('button'); archive.className = 'row-action'; archive.type = 'button'; archive.textContent = 'أرشفة';
-        archive.addEventListener('click', () => openActionDialog({ type: 'archive_product', productId: product.product_id }));
-        actions.append(edit, adjust, archive); row.append(actions);
-        $('#inventoryRows').append(row);
-      }
     }
-    $('#salesRows').replaceChildren();
-    const sales = [...(data.sales || [])].sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
-    $('#salesEmpty').hidden = sales.length > 0;
-    for (const sale of sales) {
-      const row = document.createElement('tr');
-      for (const value of [sale.sale_id.slice(0, 8)]) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
-      row.append(operationItemsCell(sale));
-      for (const value of [sale.status === 'completed' ? 'مكتملة' : 'ملغاة', money(sale.total_minor, sale.currency)]) {
-        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
-      }
-      row.append(operationTimeCell(sale.occurred_at));
-      const actionCell = document.createElement('td');
-      if (sale.status === 'completed') {
-        const cancel = document.createElement('button'); cancel.className = 'row-action'; cancel.type = 'button'; cancel.textContent = 'إلغاء';
-        cancel.addEventListener('click', () => openActionDialog({ type: 'void_sale', recordId: sale.sale_id }));
-        actionCell.append(cancel);
-      } else actionCell.textContent = '—';
-      row.append(actionCell); $('#salesRows').append(row);
-    }
-    $('#purchaseRows').replaceChildren();
-    $('#purchaseEmpty').hidden = (data.purchases || []).length > 0;
-    for (const purchase of data.purchases || []) {
-      const row = document.createElement('tr');
-      for (const value of [purchase.purchase_id.slice(0, 8), purchase.supplier_name || '—']) {
-        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
-      }
-      row.append(operationItemsCell(purchase));
-      for (const value of [purchase.status === 'received' ? 'مستلمة' : 'ملغاة', money(purchase.total_minor, purchase.currency)]) {
-        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
-      }
-      row.append(operationTimeCell(purchase.occurred_at));
-      const action = document.createElement('td');
-      if (purchase.status === 'received') { const cancel = document.createElement('button'); cancel.className = 'row-action'; cancel.type = 'button'; cancel.textContent = 'إلغاء';
-        cancel.addEventListener('click', () => openActionDialog({ type: 'void_purchase', recordId: purchase.purchase_id })); action.append(cancel); }
-      else action.textContent = '—';
-      row.append(action); $('#purchaseRows').append(row);
-    }
-    $('#purchaseStockRows').replaceChildren();
-    for (const product of products) {
-      const row = document.createElement('tr');
-      for (const value of [product.name]) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
-      row.append(stockQuantityCell(product));
-      for (const value of [money(product.cost_price_minor ?? 0, product.currency), product.stock_on_hand <= 5 ? 'منخفض' : 'متوفر']) {
-        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
-      }
-      $('#purchaseStockRows').append(row);
-    }
-    const summary = data.summary || {};
-    $('#analyticsRevenue').textContent = money(summary.sales_total_minor || 0);
-    $('#analyticsPurchases').textContent = money(summary.purchase_total_minor || 0);
-    $('#analyticsAverage').textContent = money(summary.completed_sales ? Math.round((summary.sales_total_minor || 0) / summary.completed_sales) : 0);
-    $('#analyticsProducts').textContent = String(data.stats.product_count || 0);
-    if (currentView === 'analytics' && analyticsReport) drawMerchantChart(analyticsReport);
+    tableRecords.inventory = products;
+    tableRecords.stock = products;
+    renderTablePage('inventory');
+    renderTablePage('stock');
+    tableRecords.sales = [...(data.sales || [])].sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
+    $('#salesEmpty').hidden = tableRecords.sales.length > 0;
+    renderTablePage('sales');
+    tableRecords.purchases = data.purchases || [];
+    $('#purchaseEmpty').hidden = tableRecords.purchases.length > 0;
+    renderTablePage('purchases');
   } catch { toast('تعذّر تحميل لوحة النشاط.', true); }
 }
 function addChatMessage(text, who = 'assistant') {
@@ -1193,6 +1202,13 @@ $('#logoutButton').addEventListener('click', async () => {
   csrfToken = ''; location.reload();
 });
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => selectView(button.dataset.view)));
+document.querySelectorAll('.record-pager [data-page-direction]').forEach(button => button.addEventListener('click', () => {
+  const pager = button.closest('.record-pager');
+  const table = pager.dataset.table;
+  const direction = button.dataset.pageDirection === 'next' ? 1 : -1;
+  tablePages[table] = Math.max(0, tablePages[table] + direction);
+  renderTablePage(table);
+}));
 window.addEventListener('merchant:languagechange', () => {
   if (!$('#merchantApp').hidden) void loadOverview();
 });

@@ -68,7 +68,6 @@ try {
       return dashboard.top - scene.top;
     });
     assert.ok(sceneSpace >= 140, `${viewport.name}: the 3D planet has visible room above the dashboard (${sceneSpace}px)`);
-
     for (const locale of ['en', 'fr', 'ar']) {
       await page.locator('#languageToggle').click();
       await page.evaluate(() => document.fonts.ready);
@@ -122,6 +121,11 @@ try {
 
     let signedIn = false;
     let demoProduct = { product_id: 'demo-product', name: 'Coffee', sku: 'COF-1', unit_code: 'unit', stock_on_hand: 20, retail_price_minor: 10000, wholesale_price_minor: 8000, cost_price_minor: 5000, currency: 'DZD', description: '' };
+    const auditProducts = Array.from({ length: 60 }, (_, index) => ({
+      product_id: `audit-product-${index + 1}`, name: `ZZ Audit product ${String(index + 1).padStart(3, '0')}`,
+      sku: `AUD-${index + 1}`, unit_code: 'unit', stock_on_hand: 4, retail_price_minor: 2500,
+      wholesale_price_minor: 2000, cost_price_minor: 1500, currency: 'DZD', description: 'Pagination fixture',
+    }));
     let demoSales = [];
     const demoPurchases = [{ purchase_id: 'audit-purchase-2026', supplier_name: 'QA supplier', status: 'received', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: 5000, currency: 'DZD', items: [{ name: 'Coffee beans', quantity: 3 }] }];
     const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'orange' };
@@ -171,7 +175,7 @@ try {
       store: demoStore,
       stats: { product_count: 1, total_stock: demoProduct.stock_on_hand, low_stock_count: 0 },
       summary: { sales_total_minor: demoSales.reduce((sum, sale) => sum + sale.total_minor, 0), purchase_total_minor: demoPurchases.reduce((sum, purchase) => sum + purchase.total_minor, 0), completed_sales: demoSales.length },
-      products: [demoProduct], sales: demoSales, purchases: demoPurchases,
+      products: [demoProduct, ...auditProducts], sales: demoSales, purchases: demoPurchases,
     }) }));
     await merchantPage.route('**/api/merchant/analytics**', async route => {
       const range = new URL(route.request().url()).searchParams.get('range') || 'week';
@@ -247,6 +251,9 @@ try {
     }));
     assert.match(typography.bodyFont, /IBMPlexLatin/, `${viewport.name}: English interface uses the local Latin UI font`);
     assert.match(typography.headingFont, /IBMPlexLatin/, `${viewport.name}: English headings use the local Latin UI font`);
+    const currencyPrecision = await merchantPage.evaluate(() => [money(200000), money(200050)]);
+    assert.doesNotMatch(currencyPrecision[0], /[.,]00(?:\D|$)/u, `${viewport.name}: whole dinar amounts omit unnecessary decimal zeros`);
+    assert.match(currencyPrecision[1], /[.,]5(?:\D|$)/u, `${viewport.name}: meaningful fractional dinars remain visible`);
     assert.match(typography.metricNumerals, /tabular-nums/, `${viewport.name}: dashboard figures use aligned tabular numerals`);
     assert.equal(typography.numberingSystem, 'latn', `${viewport.name}: English figures use consistent Latin digits`);
     await merchantPage.locator('#dashboardLanguage').selectOption('ar');
@@ -274,7 +281,7 @@ try {
       return invoice.top >= catalog.bottom - 1;
     });
     assert.equal(catalogInvoiceOrder, true, `${viewport.name}: sale invoice is arranged below the product catalog`);
-    await merchantPage.locator('#posProductGrid .pos-add-product').click();
+    await merchantPage.locator('#posProductGrid .pos-add-product').first().click();
     await merchantPage.locator('#posProductGrid .pos-card-qty-controls button:last-of-type').click();
     assert.equal(await merchantPage.locator('#posCartItems .pos-qty-value').innerText(), '2', `${viewport.name}: tapping a product and its plus control updates the invoice quantity`);
     assert.equal(await merchantPage.locator('#posProductGrid .pos-card-qty-controls button').count(), 2, `${viewport.name}: each selected product exposes plus and minus controls`);
@@ -322,15 +329,28 @@ try {
     await merchantPage.screenshot({ path: purchasesScreenshot, fullPage: true });
     screenshots.push(purchasesScreenshot);
     const purchaseStockQuantity = merchantPage.locator('#purchaseStockRows tr').first().locator('.stock-quantity-cell');
+    assert.equal(await merchantPage.locator('#purchaseStockRows tr').count(), 50, `${viewport.name}: purchase stock renders only one light page of products at a time`);
+    await merchantPage.locator('#stockPager [data-page-direction="next"]').click();
+    assert.equal(await merchantPage.locator('#purchaseStockRows tr').count(), 11, `${viewport.name}: purchase stock pagination renders the remaining products on demand`);
+    await merchantPage.locator('#stockPager [data-page-direction="previous"]').click();
     assert.equal(await purchaseStockQuantity.locator('.stock-quantity-value').innerText(), String(demoProduct.stock_on_hand), `${viewport.name}: purchases show the available stock as a clear quantity`);
     assert.equal(await purchaseStockQuantity.locator('.stock-quantity-unit').innerText(), 'unit', `${viewport.name}: purchases show a readable unit label instead of the stored unit code`);
     await merchantPage.locator('#dashboardLanguage').selectOption('ar');
     await merchantPage.waitForFunction(() => document.querySelector('#purchaseStockRows .stock-quantity-unit')?.textContent === 'وحدة');
     assert.equal(await purchaseStockQuantity.locator('.stock-quantity-unit').innerText(), 'وحدة', `${viewport.name}: Arabic purchases localize the unit label`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="products"]').click());
+    assert.equal(await merchantPage.locator('#inventoryRows tr').count(), 50, `${viewport.name}: inventory renders only one light page of products at a time`);
+    await merchantPage.locator('#inventoryPager [data-page-direction="next"]').click();
+    assert.equal(await merchantPage.locator('#inventoryRows tr').count(), 11, `${viewport.name}: inventory pagination renders remaining products on demand`);
+    await merchantPage.locator('#inventoryPager [data-page-direction="previous"]').click();
     const inventoryQuantity = merchantPage.locator('#inventoryRows tr').first().locator('.stock-quantity-cell');
     assert.equal(await inventoryQuantity.locator('.stock-quantity-value').innerText(), String(demoProduct.stock_on_hand), `${viewport.name}: inventory shows the available count as a quantity, not a code`);
     assert.equal(await merchantPage.locator('#inventoryRows tr').first().locator('td').nth(3).innerText(), 'وحدة', `${viewport.name}: inventory shows a readable unit name`);
+    const scrollStart = await merchantPage.evaluate(() => window.scrollY);
+    await merchantPage.mouse.wheel(0, Math.max(900, viewport.height));
+    await merchantPage.waitForFunction(start => window.scrollY > start + 100, scrollStart, { timeout: 5000 });
+    await merchantPage.mouse.wheel(0, -Math.max(1800, viewport.height * 3));
+    await merchantPage.waitForFunction(start => window.scrollY <= start + 2, scrollStart, { timeout: 5000 });
     await merchantPage.locator('#dashboardLanguage').selectOption('en');
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="analytics"]').click());
     const salesChart = merchantPage.locator('#merchantSalesChart');
