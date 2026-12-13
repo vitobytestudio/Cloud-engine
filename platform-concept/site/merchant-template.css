@@ -218,3 +218,8 @@ h1{font-size:25px;font-weight:700;letter-spacing:0;color:#18342e}
 .record-pager .record-page-status{min-width:150px;text-align:center;font-size:10px;font-variant-numeric:tabular-nums}
 .record-pager .secondary-btn{min-height:34px;padding:7px 12px;font-size:10px;box-shadow:none}
 @media(max-width:600px){.record-pager{min-height:54px;gap:8px}.record-pager .record-page-status{min-width:0;flex:1;font-size:9px}.record-pager .secondary-btn{padding:7px 9px}}
+
+.merchant-app button,.merchant-app a,.merchant-app [role="button"]{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.merchant-app button:not(:disabled){transition-duration:.16s;transition-timing-function:cubic-bezier(.2,.75,.25,1)}
+.merchant-app button:not(:disabled):active{transform:scale(.98)}
+@media(prefers-reduced-motion:reduce){.merchant-app button:not(:disabled){transition:none!important}}

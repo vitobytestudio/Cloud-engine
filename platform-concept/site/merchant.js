@@ -725,13 +725,17 @@ async function loadOverview() {
     renderTablePage('purchases');
   } catch { toast('تعذّر تحميل لوحة النشاط.', true); }
 }
+function scrollAgentConversationToLatest() {
+  const conversation = $('#agentConversation');
+  if (conversation) conversation.scrollTop = conversation.scrollHeight;
+}
 function addChatMessage(text, who = 'assistant') {
   const welcome = $('#agentWelcome');
   if (welcome) welcome.hidden = true;
   const wrapper = document.createElement('div'); wrapper.className = `agent-message agent-${who}`;
   if (who === 'assistant') { const avatar = document.createElement('span'); avatar.className = 'agent-avatar'; avatar.textContent = '✳'; wrapper.append(avatar); }
   const bubble = document.createElement('p'); bubble.textContent = text; wrapper.append(bubble);
-  $('#agentConversation').append(wrapper); wrapper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  $('#agentConversation').append(wrapper); scrollAgentConversationToLatest();
   return wrapper;
 }
 function addThinkingMessage() {
@@ -740,7 +744,7 @@ function addThinkingMessage() {
   const bubble = document.createElement('p'); bubble.className = 'agent-thinking'; bubble.setAttribute('aria-label', 'وكيل سير يُعِدّ الرد');
   bubble.innerHTML = '<span class="thinking-dot"></span><span class="thinking-dot"></span><span class="thinking-dot"></span><span class="visually-hidden">وكيل سير يُعِدّ الرد</span>';
   wrapper.append(avatar, bubble); $('#agentConversation').append(wrapper);
-  wrapper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  scrollAgentConversationToLatest();
   return wrapper;
 }
 function addAudioMessage(blob, draft = false) {
@@ -764,7 +768,7 @@ function addAudioMessage(blob, draft = false) {
     discard.addEventListener('click', discardAudioDraft);
   }
   wrapper.append(bubble); $('#agentConversation').append(wrapper); audio.load();
-  wrapper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  scrollAgentConversationToLatest();
   return { wrapper, audio, url, actions, blob };
 }
 function discardAudioDraft() {
@@ -958,7 +962,7 @@ function addCompletionMessage(message) {
   node.setAttribute('role', 'status');
   node.textContent = message;
   $('#agentConversation').append(node);
-  node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  scrollAgentConversationToLatest();
 }
 async function applyAction(event) {
   event.preventDefault();

@@ -92,6 +92,7 @@
     'المنتجات والأسعار': ['Products & pricing', 'Produits et tarifs'],
     'المشتريات والمخزون': ['Purchases & inventory', 'Achats et stock'],
     'وكيل سير': ['Sayyer assistant', 'Assistant Sayyer'],
+    'شعار الشركة': ['Company logo', 'Logo de l’entreprise'],
     'جلسة محمية': ['Protected session', 'Session protégée'],
     'بيانات نشاطك معزولة': ['Your business data is isolated', 'Vos données sont isolées'],
     'تجربة سير': ['Sayyer trial', 'Essai Sayyer'],

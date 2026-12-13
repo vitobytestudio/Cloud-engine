@@ -367,6 +367,36 @@ try {
       assert.equal(await button.getAttribute('aria-pressed'), 'true', `${viewport.name}: ${range} analytics comparison is selectable`);
     }
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="agent"]').click());
+    const producerLogo = merchantPage.locator('.agent-company-mark');
+    await producerLogo.evaluate(image => image.decode());
+    assert.ok(await producerLogo.evaluate(image => image.naturalWidth > 0), `${viewport.name}: company logo loads alongside the agent heading`);
+    assert.equal(await producerLogo.getAttribute('alt'), 'Company logo', `${viewport.name}: company logo has an accessible description without a visible label`);
+    const agentScrollMetrics = await merchantPage.evaluate(() => {
+      const before = { pageHeight: document.documentElement.scrollHeight, scrollY: window.scrollY };
+      for (let index = 0; index < 40; index += 1) addChatMessage(`Synthetic chat entry ${index + 1} with enough text to exercise the conversation viewport instead of growing the entire page.`, index % 2 ? 'assistant' : 'user');
+      const panel = document.querySelector('.agent-view .agent-panel');
+      const conversation = document.querySelector('#agentConversation');
+      return {
+        pageHeight: document.documentElement.scrollHeight,
+        scrollY: window.scrollY,
+        panelHeight: panel.getBoundingClientRect().height,
+        conversationHeight: conversation.clientHeight,
+        conversationScrollHeight: conversation.scrollHeight,
+        tapHighlight: getComputedStyle(document.querySelector('#agentNewConversation')).webkitTapHighlightColor,
+      };
+    });
+    assert.ok(agentScrollMetrics.panelHeight <= 721, `${viewport.name}: long agent conversations stay in a bounded panel`);
+    assert.ok(agentScrollMetrics.conversationScrollHeight > agentScrollMetrics.conversationHeight, `${viewport.name}: long agent conversations scroll inside their own pane`);
+    assert.equal(agentScrollMetrics.pageHeight, await merchantPage.evaluate(() => document.documentElement.scrollHeight), `${viewport.name}: appending agent messages does not keep extending the page`);
+    assert.equal(agentScrollMetrics.scrollY, await merchantPage.evaluate(() => window.scrollY), `${viewport.name}: agent auto-follow does not move the outer page`);
+    assert.match(agentScrollMetrics.tapHighlight, /rgba\(0, 0, 0, 0\)|transparent/u, `${viewport.name}: dashboard buttons do not flash blue on tap`);
+    if (viewport.name === 'mobile') {
+      const agentScreenshot = path.join(screenshotDir, 'sayyer-agent-scroll-mobile.png');
+      await merchantPage.screenshot({ path: agentScreenshot, fullPage: true });
+      screenshots.push(agentScreenshot);
+    }
+    await merchantPage.locator('#agentNewConversation').click();
+    await merchantPage.locator('#agentWelcome').waitFor({ state: 'visible' });
     let audioApiCalls = 0;
     await merchantPage.route('**/api/merchant/agent/audio', async route => {
       audioApiCalls += 1;
