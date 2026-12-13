@@ -160,7 +160,7 @@ try {
     assert.match(await merchantPage.locator('#posCartTotal').innerText(), /240/, `${viewport.name}: wholesale price and quantity update invoice total`);
     await merchantPage.locator('#posCompleteSale').click();
     assert.equal(await merchantPage.locator('#productDialog').isVisible(), true, `${viewport.name}: sale asks for final confirmation`);
-    assert.equal(await merchantPage.locator('#productDialog input[name="quantity_0"]').isReadOnly(), true, `${viewport.name}: checkout needs no manual quantity re-entry`);
+    assert.equal(await merchantPage.locator('#productDialog input[name="quantity_0"]').evaluate(input => input.readOnly), true, `${viewport.name}: checkout needs no manual quantity re-entry`);
     await merchantPage.locator('#productForm button[type="submit"]').click();
     await merchantPage.locator('#posReceiptSaved').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#posReceiptId').innerText(), 'audit-sa', `${viewport.name}: saved invoice reference is shown`);
