@@ -275,8 +275,8 @@ try {
     });
     assert.equal(catalogInvoiceOrder, true, `${viewport.name}: sale invoice is arranged below the product catalog`);
     await merchantPage.locator('#posProductGrid .pos-add-product').click();
-    await merchantPage.locator('#posProductGrid .pos-add-product').click();
-    assert.equal(await merchantPage.locator('#posCartItems .pos-qty-value').innerText(), '2', `${viewport.name}: tapping a product adds units to the invoice`);
+    await merchantPage.locator('#posProductGrid .pos-card-qty-controls button:last-of-type').click();
+    assert.equal(await merchantPage.locator('#posCartItems .pos-qty-value').innerText(), '2', `${viewport.name}: tapping a product and its plus control updates the invoice quantity`);
     assert.equal(await merchantPage.locator('#posProductGrid .pos-card-qty-controls button').count(), 2, `${viewport.name}: each selected product exposes plus and minus controls`);
     await merchantPage.locator('#posWholesaleMode').click();
     await merchantPage.locator('#posCartItems .pos-qty-controls button:last-of-type').click();
