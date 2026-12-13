@@ -8,6 +8,15 @@ const site = path.join(root, 'site');
 const publicHtml = await readFile(path.join(site, 'index.html'), 'utf8');
 const publicCss = await readFile(path.join(site, 'landing.css'), 'utf8');
 const publicJs = await readFile(path.join(site, 'landing.js'), 'utf8');
+const companyCss = await readFile(path.join(site, 'company-pages.css'), 'utf8');
+const companyJs = await readFile(path.join(site, 'company-pages.js'), 'utf8');
+const aboutHtml = await readFile(path.join(site, 'about.html'), 'utf8');
+const termsHtml = await readFile(path.join(site, 'terms.html'), 'utf8');
+const privacyHtml = await readFile(path.join(site, 'privacy.html'), 'utf8');
+const aboutCopy = await readFile(path.join(site, 'about-copy.js'), 'utf8');
+const termsCopy = await readFile(path.join(site, 'terms-copy.js'), 'utf8');
+const privacyCopy = await readFile(path.join(site, 'privacy-copy.js'), 'utf8');
+const workerJs = await readFile(path.join(root, '..', 'platform-core', 'worker.js'), 'utf8');
 const adminHtml = await readFile(path.join(site, 'admin.html'), 'utf8');
 const adminCss = await readFile(path.join(site, 'styles.css'), 'utf8');
 const adminJs = await readFile(path.join(site, 'app.js'), 'utf8');
@@ -45,6 +54,22 @@ assert.match(adminCss, /--orange:#ff681d/, 'the manager UI shares the orange and
 assert.match(publicHtml, /7 أيام|7 days|7 jours/u, 'public site explains the seven-day free trial');
 assert.match(publicHtml, /href="#plans"/, 'public navigation can reach the trial and plans');
 assert.match(publicHtml, /href="\/join"/, 'public calls to action lead to merchant registration');
+assert.match(publicHtml, /studio-brand[\s\S]*producer-company-logo\.jpg[\s\S]*VITO BYTE STUDIO/, 'public home page features the supplied company logo and name');
+assert.match(publicHtml, /href="\/about"[\s\S]*href="\/terms"[\s\S]*href="\/privacy"/, 'public footer links to company, terms, and privacy pages');
+for (const [name, html] of [['about', aboutHtml], ['terms', termsHtml], ['privacy', privacyHtml]]) {
+  assert.match(html, /company-pages\.css[\s\S]*company-pages\.js/, `${name} page loads the responsive company-page design and language switcher`);
+  assert.match(html, /data-language="ar"[\s\S]*data-language="en"[\s\S]*data-language="fr"/, `${name} page offers Arabic, English, and French`);
+  assert.match(html, /VITO BYTE STUDIO/, `${name} page identifies the company`);
+}
+assert.match(aboutHtml, /سير من مشاريع VITO BYTE STUDIO/, 'about page credits Sayyer as a VITO BYTE STUDIO project');
+assert.match(aboutCopy, /one of VITO BYTE STUDIO’s projects[\s\S]*l’un des projets de VITO BYTE STUDIO/, 'about page credits Sayyer as a project in English and French too');
+assert.match(aboutHtml, /من VITO BYTE STUDIO/, 'company branding uses the requested “from VITO BYTE STUDIO” wording');
+assert.match(termsHtml, /VITO BYTE STUDIO لم يُسجل رسمياً بعد/, 'terms disclose that VITO BYTE STUDIO is not formally registered');
+assert.match(termsCopy, /not formally registered yet[\s\S]*n’est pas encore enregistré officiellement/, 'registration status is localized to English and French');
+assert.match(privacyHtml, /لا تسرد هذه المسودة أسماء مزوّدين/, 'privacy page does not invent data providers or processing details');
+assert.match(privacyCopy, /does not list unverified provider names[\s\S]*ne cite aucun prestataire/, 'privacy disclosure is available in English and French');
+assert.match(companyJs, /localStorage\.setItem\('sayyer-public-language'/, 'company pages persist language selection');
+assert.match(workerJs, /const companyPages = \{[\s\S]*'\/about': '\/about\.html'[\s\S]*'\/terms': '\/terms\.html'[\s\S]*'\/privacy': '\/privacy\.html'/, 'Worker routes clean company page URLs to static assets');
 assert.match(signupHtml, /id="signupForm"[\s\S]*name="password"/, 'signup page captures credentials without embedding them in the public landing');
 assert.match(signupHtml, /id="loginLink" href="\/login"/, 'existing merchants go to the dedicated workspace login selector, not the public homepage');
 assert.match(signupJs, /\/api\/merchant\/register/, 'signup posts only to the merchant registration API');

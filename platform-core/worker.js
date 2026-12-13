@@ -586,6 +586,12 @@ export default {
       if (url.pathname.startsWith('/api/')) return await route(request, env);
       if (!env.ASSETS) return json({ error: 'not_found' }, 404);
       if (['/admin.html', '/admin', '/admin/', '/merchant.html', '/merchant-signup.html', '/merchant-login.html'].includes(url.pathname)) return json({ error: 'not_found' }, 404);
+      const companyPages = { '/about': '/about.html', '/about/': '/about.html', '/terms': '/terms.html', '/terms/': '/terms.html', '/privacy': '/privacy.html', '/privacy/': '/privacy.html' };
+      if (Object.hasOwn(companyPages, url.pathname)) {
+        if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'not_found' }, 404);
+        const pageUrl = new URL(request.url); pageUrl.pathname = companyPages[url.pathname];
+        return await env.ASSETS.fetch(new Request(pageUrl, { method: request.method, headers: request.headers }));
+      }
       if (!['GET', 'HEAD'].includes(request.method) && (['/signup', '/signup/', '/join', '/join/', '/login', '/login/'].includes(url.pathname) || isMerchantWorkspacePath(url.pathname))) return json({ error: 'not_found' }, 404);
       if (['/login', '/login/'].includes(url.pathname)) {
         const loginUrl = new URL(request.url); loginUrl.pathname = '/merchant-login.html';
