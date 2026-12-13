@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Deploy, check production health, run an isolated D1 restore drill or AI probe, or explicitly retire sayyer-platform
+        description: Deploy, inspect read-only production D1 usage, run isolated D1 probes or AI checks, or explicitly retire sayyer-platform
         type: choice
         required: true
         default: deploy
@@ -24,6 +24,7 @@ on:
           - capacity-probe
           - database-health
           - backup-restore-drill
+          - d1-capacity-probe
           - retire-legacy-worker
           - admin-route-check
       manager_path:
@@ -206,6 +207,21 @@ jobs:
       - name: Exercise D1 Time Travel recovery on isolated databases seeded with synthetic data, then delete them
         run: bash platform-core/scripts/d1-backup-restore-drill.sh
 
+  d1-capacity-probe:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-capacity-probe' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read production D1 usage, run a small synthetic managed-D1 probe, and clean up
+        run: node platform-core/scripts/d1-managed-capacity-probe.mjs
+
   retire-legacy-worker:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'retire-legacy-worker' }}
     runs-on: ubuntu-latest
@@ -262,7 +278,7 @@ jobs:
           NODE
 
   deploy:
-    if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health' && inputs.mode != 'backup-restore-drill' && inputs.mode != 'retire-legacy-worker' && inputs.mode != 'admin-route-check')) }}
+    if: ${{ (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ai-smoke-only]')) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health' && inputs.mode != 'backup-restore-drill' && inputs.mode != 'd1-capacity-probe' && inputs.mode != 'retire-legacy-worker' && inputs.mode != 'admin-route-check')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
