@@ -269,6 +269,16 @@ try {
     const purchasesScreenshot = path.join(screenshotDir, `sayyer-merchant-purchases-${viewport.name}.png`);
     await merchantPage.screenshot({ path: purchasesScreenshot, fullPage: true });
     screenshots.push(purchasesScreenshot);
+    const purchaseStockQuantity = merchantPage.locator('#purchaseStockRows tr').first().locator('.stock-quantity-cell');
+    assert.equal(await purchaseStockQuantity.locator('.stock-quantity-value').innerText(), String(demoProduct.stock_on_hand), `${viewport.name}: purchases show the available stock as a clear quantity`);
+    assert.equal(await purchaseStockQuantity.locator('.stock-quantity-unit').innerText(), 'unit', `${viewport.name}: purchases show a readable unit label instead of the stored unit code`);
+    await merchantPage.locator('#dashboardLanguage').selectOption('ar');
+    assert.equal(await purchaseStockQuantity.locator('.stock-quantity-unit').innerText(), 'وحدة', `${viewport.name}: Arabic purchases localize the unit label`);
+    await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="products"]').click());
+    const inventoryQuantity = merchantPage.locator('#inventoryRows tr').first().locator('.stock-quantity-cell');
+    assert.equal(await inventoryQuantity.locator('.stock-quantity-value').innerText(), String(demoProduct.stock_on_hand), `${viewport.name}: inventory shows the available count as a quantity, not a code`);
+    assert.equal(await merchantPage.locator('#inventoryRows tr').first().locator('td').nth(3).innerText(), 'وحدة', `${viewport.name}: inventory shows a readable unit name`);
+    await merchantPage.locator('#dashboardLanguage').selectOption('en');
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="agent"]').click());
     let audioApiCalls = 0;
     await merchantPage.route('**/api/merchant/agent/audio', async route => {

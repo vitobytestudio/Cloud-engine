@@ -36,3 +36,24 @@ html[dir="ltr"] :is(.merchant-brand b, .auth-heading h1, .auth-art-copy h2, .sig
 .operation-time-cell time {
   letter-spacing: 0;
 }
+
+.stock-quantity-cell {
+  min-width: 104px;
+  white-space: nowrap;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.stock-quantity-value {
+  display: block;
+  color: #302923;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.stock-quantity-unit {
+  display: block;
+  margin-top: 2px;
+  color: #83796f;
+  font-size: 9px;
+}

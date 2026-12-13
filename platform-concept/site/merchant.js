@@ -139,6 +139,34 @@ async function restoreSession() {
     await loadOverview();
   } catch { showLogin('تعذّر الاتصال الآن. حاول مجدداً.'); }
 }
+function formatQuantity(value) {
+  return new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 0 }).format(Number(value) || 0);
+}
+function productUnitLabel(value) {
+  const code = String(value || '').trim();
+  const key = code.toLowerCase();
+  const units = {
+    unit: 'وحدة', units: 'وحدة', each: 'قطعة', piece: 'قطعة', pieces: 'قطعة', pc: 'قطعة', pcs: 'قطعة',
+    pce: 'قطعة', kg: 'كغ', kilogram: 'كغ', kilograms: 'كغ', g: 'غ', gram: 'غ', grams: 'غ',
+    l: 'لتر', liter: 'لتر', litre: 'لتر', ml: 'مل', milliliter: 'مل', millilitre: 'مل',
+    m: 'متر', meter: 'متر', metre: 'متر', cm: 'سم', centimeter: 'سم', centimetre: 'سم',
+    box: 'صندوق', boxes: 'صندوق', carton: 'كرتون', pack: 'عبوة', package: 'عبوة', pair: 'زوج', dozen: 'دزينة',
+  };
+  if (!code) return 'وحدة';
+  return units[key] || (/\p{Script=Arabic}/u.test(code) ? code : 'وحدة');
+}
+function stockQuantityCell(product, showUnit = true) {
+  const cell = document.createElement('td'); cell.className = 'stock-quantity-cell';
+  const amount = document.createElement('strong'); amount.className = 'stock-quantity-value';
+  amount.textContent = formatQuantity(product.stock_on_hand);
+  cell.append(amount);
+  if (showUnit) {
+    const unit = document.createElement('small'); unit.className = 'stock-quantity-unit';
+    unit.textContent = productUnitLabel(product.unit_code);
+    cell.append(unit);
+  }
+  return cell;
+}
 function productRow(product) {
   const row = document.createElement('div');
   row.className = 'product-row';
@@ -146,7 +174,7 @@ function productRow(product) {
   const name = document.createElement('b'); name.textContent = product.name;
   const sku = document.createElement('small'); sku.textContent = product.sku || 'بدون معرّف';
   identity.append(name, sku);
-  const stock = document.createElement('span'); stock.className = `stock-pill${product.stock_on_hand <= 5 ? ' low' : ''}`; stock.textContent = `${product.stock_on_hand} ${product.unit_code || 'وحدة'}`;
+  const stock = document.createElement('span'); stock.className = `stock-pill${product.stock_on_hand <= 5 ? ' low' : ''}`; stock.textContent = `${formatQuantity(product.stock_on_hand)} ${productUnitLabel(product.unit_code)}`;
   const price = document.createElement('small'); price.textContent = money(product.wholesale_price_minor ?? product.retail_price_minor, product.currency);
   row.append(identity, stock, price);
   return row;
@@ -235,7 +263,7 @@ function renderPosProductGrid() {
     stockBadge.textContent = stock <= 0 ? 'نفد المخزون' : `متوفر ${stock}`;
     top.append(icon, stockBadge);
     const name = document.createElement('b'); name.className = 'pos-product-name'; name.textContent = product.name;
-    const detail = document.createElement('span'); detail.className = 'pos-product-detail'; detail.textContent = product.sku ? `رمز ${product.sku}` : (product.unit_code || 'وحدة');
+    const detail = document.createElement('span'); detail.className = 'pos-product-detail'; detail.textContent = product.sku ? `رمز ${product.sku}` : productUnitLabel(product.unit_code);
     const footer = document.createElement('div'); footer.className = 'pos-product-card-bottom';
     const priceText = document.createElement('strong'); priceText.className = 'pos-product-price';
     const add = document.createElement('button'); add.className = 'pos-add-product'; add.type = 'button';
@@ -451,9 +479,12 @@ async function loadOverview() {
       for (const product of products.slice(0, 6)) $('#productList').append(productRow(product));
       for (const product of products) {
         const row = document.createElement('tr');
-        for (const value of [product.name, product.description || '—', product.sku || '—', product.unit_code || 'وحدة',
-          `${product.stock_on_hand} ${product.unit_code || 'وحدة'}`, money(product.retail_price_minor, product.currency),
-          money(product.wholesale_price_minor, product.currency), product.cost_price_minor == null ? '—' : money(product.cost_price_minor, product.currency)]) {
+        for (const value of [product.name, product.description || '—', product.sku || '—', productUnitLabel(product.unit_code)]) {
+          const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+        }
+        row.append(stockQuantityCell(product));
+        for (const value of [money(product.retail_price_minor, product.currency), money(product.wholesale_price_minor, product.currency),
+          product.cost_price_minor == null ? '—' : money(product.cost_price_minor, product.currency)]) {
           const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
         }
         const status = document.createElement('td'); status.innerHTML = '<span class="status-dot">نشط</span>'; row.append(status);
@@ -511,8 +542,9 @@ async function loadOverview() {
     $('#purchaseStockRows').replaceChildren();
     for (const product of products) {
       const row = document.createElement('tr');
-      for (const value of [product.name, `${product.stock_on_hand} ${product.unit_code || 'وحدة'}`,
-        money(product.cost_price_minor ?? 0, product.currency), product.stock_on_hand <= 5 ? 'منخفض' : 'متوفر']) {
+      for (const value of [product.name]) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
+      row.append(stockQuantityCell(product));
+      for (const value of [money(product.cost_price_minor ?? 0, product.currency), product.stock_on_hand <= 5 ? 'منخفض' : 'متوفر']) {
         const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
       }
       $('#purchaseStockRows').append(row);
