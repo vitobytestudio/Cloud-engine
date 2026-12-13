@@ -218,6 +218,20 @@ try {
     assert.match(typography.headingFont, /IBMPlexLatin/, `${viewport.name}: English headings use the local Latin UI font`);
     assert.match(typography.metricNumerals, /tabular-nums/, `${viewport.name}: dashboard figures use aligned tabular numerals`);
     assert.equal(typography.numberingSystem, 'latn', `${viewport.name}: English figures use consistent Latin digits`);
+    await merchantPage.locator('#dashboardLanguage').selectOption('ar');
+    const arabicNumerals = await merchantPage.evaluate(() => ({
+      direction: document.documentElement.dir,
+      metricFont: getComputedStyle(document.querySelector('#metricStock')).fontFamily,
+      metricNumerals: getComputedStyle(document.querySelector('#metricStock')).fontVariantNumeric,
+      numberingSystem: new Intl.NumberFormat(window.MerchantI18n.tag()).resolvedOptions().numberingSystem,
+      stockDisplay: document.querySelector('#metricStock').textContent,
+    }));
+    assert.equal(arabicNumerals.direction, 'rtl', `${viewport.name}: Arabic dashboard keeps RTL layout`);
+    assert.match(arabicNumerals.metricFont, /IBMPlexLatin/, `${viewport.name}: Arabic dashboard uses the polished Latin face for figures`);
+    assert.match(arabicNumerals.metricNumerals, /tabular-nums/, `${viewport.name}: Arabic dashboard figures use aligned tabular numerals`);
+    assert.equal(arabicNumerals.numberingSystem, 'latn', `${viewport.name}: Arabic figures keep consistent Latin digits`);
+    assert.match(arabicNumerals.stockDisplay, /20/, `${viewport.name}: Arabic stock figure remains readable`);
+    await merchantPage.locator('#dashboardLanguage').selectOption('en');
     const merchantLayout = await merchantPage.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
     assert.ok(merchantLayout.content <= merchantLayout.viewport, `${viewport.name}: translated merchant dashboard overflows (${merchantLayout.content}px > ${merchantLayout.viewport}px)`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="sale"]').click());

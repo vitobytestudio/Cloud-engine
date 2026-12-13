@@ -16,22 +16,23 @@ html[dir="ltr"] :is(.merchant-brand b, .auth-heading h1, .auth-art-copy h2, .sig
   letter-spacing: -0.025em;
 }
 
-html[dir="ltr"] .metric-card > b {
+.metric-card > b {
   font-family: IBMPlexLatin, IBMPlexArabic, Arial, sans-serif;
   font-variant-numeric: lining-nums tabular-nums;
   font-feature-settings: "kern" 1, "lnum" 1, "tnum" 1;
   letter-spacing: -0.035em;
 }
 
-html[dir="ltr"] :is(.data-table td, .stock-pill, .operation-item-quantity,
-  .operation-time-cell time, .trial-badge, .topbar-avatar, .pos-qty-value,
-  #posCartTotal, #posReceiptTotal, .operation-total b, .payment-term strong) {
+:is(.data-table td, .stock-pill, .operation-item-quantity, .operation-time-cell time,
+  .trial-badge, .topbar-avatar, .pos-qty-value, #posCartTotal, #posReceiptTotal,
+  .operation-total b, .payment-term strong) {
+  font-family: IBMPlexLatin, IBMPlexArabic, Arial, sans-serif;
   font-variant-numeric: lining-nums tabular-nums;
   font-feature-settings: "lnum" 1, "tnum" 1;
 }
 
-html[dir="ltr"] .data-table td,
-html[dir="ltr"] .operation-item-quantity,
-html[dir="ltr"] .operation-time-cell time {
+.data-table td,
+.operation-item-quantity,
+.operation-time-cell time {
   letter-spacing: 0;
 }
