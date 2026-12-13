@@ -6,6 +6,9 @@ const decoder = new TextDecoder();
 const COOKIE = '__Host-sayyer_merchant';
 const SESSION_TTL = 8 * 60 * 60;
 const PASSWORD_ITERATIONS = 100_000;
+const MERCHANT_LOGIN_MAX_ATTEMPTS = 5;
+const MERCHANT_LOGIN_WINDOW_SECONDS = 15 * 60;
+const MERCHANT_LOGIN_BLOCK_SECONDS = 30 * 60;
 const MAX_JSON_BYTES = 12_000;
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 const DAILY_AI_MESSAGE_LIMIT = 250;
@@ -171,7 +174,7 @@ async function ipFingerprint(request, env, scope) {
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
   return encode(await mac(env.SESSION_SECRET, `merchant:${scope}:${ip}`));
 }
-async function allowAttempt(db, key, now) {
+async function allowAttempt(db, key, now, maxAttempts = 8) {
   const old = await db.prepare('SELECT blocked_until FROM merchant_login_attempts WHERE attempt_key = ?1').bind(key).first();
   if (old?.blocked_until && old.blocked_until > now) return false;
   const result = await db.prepare(`
@@ -180,10 +183,10 @@ async function allowAttempt(db, key, now) {
     ON CONFLICT(attempt_key) DO UPDATE SET
       attempts = CASE WHEN merchant_login_attempts.window_started_at <= ?3 THEN 1 ELSE merchant_login_attempts.attempts + 1 END,
       window_started_at = CASE WHEN merchant_login_attempts.window_started_at <= ?3 THEN ?2 ELSE merchant_login_attempts.window_started_at END,
-      blocked_until = CASE WHEN (CASE WHEN merchant_login_attempts.window_started_at <= ?3 THEN 1 ELSE merchant_login_attempts.attempts + 1 END) >= 8 THEN ?2 + 1800 ELSE NULL END
+      blocked_until = CASE WHEN (CASE WHEN merchant_login_attempts.window_started_at <= ?3 THEN 1 ELSE merchant_login_attempts.attempts + 1 END) >= ?4 THEN ?2 + ?5 ELSE NULL END
     RETURNING attempts, blocked_until
-  `).bind(key, now, now - 900).first();
-  return Boolean(result && result.attempts <= 8);
+  `).bind(key, now, now - MERCHANT_LOGIN_WINDOW_SECONDS, maxAttempts, MERCHANT_LOGIN_BLOCK_SECONDS).first();
+  return Boolean(result && result.attempts <= maxAttempts);
 }
 function cleanText(value, min, max) {
   return typeof value === 'string' && [...value.trim()].length >= min && [...value.trim()].length <= max
@@ -278,7 +281,9 @@ async function login(request, env) {
   if (!validSlug(slug) || !passwordValid(body?.password)) return json({ error: 'invalid_credentials' }, 401);
   const now = Math.floor(Date.now() / 1000);
   const key = await ipFingerprint(request, env, `login:${slug}`);
-  if (!await allowAttempt(env.CONTROL_PLANE_DB, key, now)) return json({ error: 'too_many_attempts' }, 429, { 'Retry-After': '1800' });
+  if (!await allowAttempt(env.CONTROL_PLANE_DB, key, now, MERCHANT_LOGIN_MAX_ATTEMPTS)) {
+    return json({ error: 'too_many_attempts' }, 429, { 'Retry-After': String(MERCHANT_LOGIN_BLOCK_SECONDS) });
+  }
   const row = await env.CONTROL_PLANE_DB.prepare(`
     SELECT a.merchant_id, a.store_id, a.password_salt, a.password_hash, a.password_iterations, a.session_version, a.active,
       s.slug, s.display_name, s.status, s.trial_ends_at
@@ -294,6 +299,7 @@ async function login(request, env) {
       && !['suspended', 'cancelled'].includes(row.status));
   } catch { valid = false; }
   if (!valid) return json({ error: 'invalid_credentials' }, 401);
+  await env.CONTROL_PLANE_DB.prepare('DELETE FROM merchant_login_attempts WHERE attempt_key = ?1').bind(key).run();
   await env.CONTROL_PLANE_DB.prepare("UPDATE merchant_accounts SET last_login_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE merchant_id = ?1")
     .bind(row.merchant_id).run();
   const session = await issueSession(row, row, env, now);

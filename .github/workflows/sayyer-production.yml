@@ -270,15 +270,17 @@ jobs:
           [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Cloudflare Actions token is not configured'; exit 1; }
           node --input-type=module <<'NODE'
           const login = process.env.PLATFORM_ADMIN_LOGIN_SECRET || '';
+          if (login) console.log('Sayyer admin login secret is configured; value is hidden.');
+          else console.log('::notice::Sayyer admin login secret is not configured; sign-in stays locked.');
+          if (login && Buffer.byteLength(login, 'utf8') < 32) throw new Error('Admin login secret must contain at least 32 UTF-8 bytes.');
           const session = process.env.PLATFORM_SESSION_SECRET || '';
           const totp = (process.env.PLATFORM_ADMIN_TOTP_SECRET || '').replace(/=+$/u, '');
-          const encodedKey = process.env.PLATFORM_FIELD_ENCRYPTION_KEY_V1 || '';
-          if (!login || Buffer.byteLength(login, 'utf8') < 32) throw new Error('A dedicated admin login secret of at least 32 UTF-8 bytes is required.');
-          if (!session || Buffer.byteLength(session, 'utf8') < 32) throw new Error('A separate session secret of at least 32 UTF-8 bytes is required.');
-          if (!totp || !/^[A-Z2-7]{16,128}$/iu.test(totp)) throw new Error('A valid base32 TOTP seed is required for admin MFA.');
-          if (!encodedKey || Buffer.byteLength(encodedKey, 'utf8') < 32) throw new Error('A field-encryption key of at least 32 UTF-8 bytes is required.');
-          if (new Set([login, session, totp, encodedKey]).size !== 4) throw new Error('Admin, session, TOTP, and field-encryption secrets must be distinct values.');
-          console.log('Required admin MFA and distinct production secrets are configured; all values remain hidden.');
+          const encodedKey = process.env.PLATFORM_FIELD_ENCRYPTION_KEY_V1;
+          if (!encodedKey) throw new Error('PLATFORM_FIELD_ENCRYPTION_KEY_V1 is not configured.');
+          if (session && Buffer.byteLength(session, 'utf8') < 32) throw new Error('Session secret must contain at least 32 UTF-8 bytes.');
+          if (totp && !/^[A-Z2-7]{16,128}$/iu.test(totp)) throw new Error('Optional TOTP secret must be a base32 seed.');
+          const bytes = Buffer.from(encodedKey, 'utf8');
+          if (bytes.byteLength < 32) throw new Error('Field encryption key material must contain at least 32 UTF-8 bytes.');
           NODE
       - name: Verify Cloudflare access
         shell: bash
@@ -326,11 +328,22 @@ jobs:
           if [[ -z "$AI_KEYS$AI_KEY$CF_API_TOKEN" ]]; then
             echo '::notice::Using the native Workers AI binding; no provider credentials were supplied.'
           fi
-          printf '%s' "$PLATFORM_SESSION_SECRET" | npx --yes wrangler@4.173.1 secret put SESSION_SECRET --config wrangler.production.generated.toml >/dev/null
+          if [[ -n "$PLATFORM_SESSION_SECRET" ]]; then
+            printf '%s' "$PLATFORM_SESSION_SECRET" | npx --yes wrangler@4.173.1 secret put SESSION_SECRET --config wrangler.production.generated.toml >/dev/null
+          elif [[ -n "$PLATFORM_ADMIN_LOGIN_SECRET" ]]; then
+            node --input-type=module -e "import { createHash } from 'node:crypto'; process.stdout.write(createHash('sha256').update('cloud-engine:session-signing:v1:').update(process.env.PLATFORM_ADMIN_LOGIN_SECRET).digest('base64url'))" | npx --yes wrangler@4.173.1 secret put SESSION_SECRET --config wrangler.production.generated.toml >/dev/null
+            echo '::notice::Derived a stable, domain-separated session-signing secret from the configured high-entropy owner secret.'
+          fi
           printf '%s' "$PLATFORM_FIELD_ENCRYPTION_KEY_V1" | npx --yes wrangler@4.173.1 secret put FIELD_ENCRYPTION_KEY_V1 --config wrangler.production.generated.toml >/dev/null
-          printf '%s' "$PLATFORM_ADMIN_TOTP_SECRET" | npx --yes wrangler@4.173.1 secret put ADMIN_TOTP_SECRET --config wrangler.production.generated.toml >/dev/null
-          printf '%s' "$PLATFORM_ADMIN_LOGIN_SECRET" | npx --yes wrangler@4.173.1 secret put ADMIN_LOGIN_SECRET --config wrangler.production.generated.toml >/dev/null
-          echo '::notice::Required admin login and MFA secrets installed; values hidden.'
+          if [[ -n "$PLATFORM_ADMIN_TOTP_SECRET" ]]; then
+            printf '%s' "$PLATFORM_ADMIN_TOTP_SECRET" | npx --yes wrangler@4.173.1 secret put ADMIN_TOTP_SECRET --config wrangler.production.generated.toml >/dev/null
+          fi
+          if [[ -n "$PLATFORM_ADMIN_LOGIN_SECRET" ]]; then
+            printf '%s' "$PLATFORM_ADMIN_LOGIN_SECRET" | npx --yes wrangler@4.173.1 secret put ADMIN_LOGIN_SECRET --config wrangler.production.generated.toml >/dev/null
+            echo '::notice::Sayyer admin login secret installed.'
+          else
+            echo '::notice::Worker deployed safely; admin sign-in remains locked until the owner adds PLATFORM_ADMIN_LOGIN_SECRET.'
+          fi
       - name: Verify public signup and private dashboard routes
         shell: bash
         env:

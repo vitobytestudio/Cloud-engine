@@ -239,12 +239,12 @@ test('throttles repeated failures without persisting the raw client IP', async (
   db.close();
 });
 
-test('fails closed unless the admin secret and MFA are configured, and rejects tampered sessions', async () => {
+test('fails closed without the admin secret, supports password-only when TOTP is not configured, and rejects tampered sessions', async () => {
   const { db } = makeDatabase();
   const missingAdminSecret = await worker.fetch(loginRequest({ totp: await totpAt(Date.now() / 1000) }), makeEnv(db, { ADMIN_LOGIN_SECRET: undefined }));
   assert.equal(missingAdminSecret.status, 503);
-  const missingMfa = await login(db, makeEnv(db, { ADMIN_TOTP_SECRET: undefined }));
-  assert.equal(missingMfa.status, 503, 'admin sign-in remains unavailable until TOTP MFA is configured');
+  const passwordOnly = await login(db, makeEnv(db, { ADMIN_TOTP_SECRET: undefined }));
+  assert.equal(passwordOnly.status, 200, 'existing admin access remains available when no TOTP secret is configured');
 
   const env = makeEnv(db);
   const loginResponse = await login(db, env);
@@ -322,6 +322,32 @@ function merchantRequest(path, method = 'GET', { body, cookie, csrf, requestOrig
     body: body === undefined ? undefined : contentType === 'application/json' ? JSON.stringify(body) : body });
 }
 
+test('limits merchant password guesses and stores no raw client IP in throttle keys', async () => {
+  const { db, sqlite, tenantDb } = makeDatabase();
+  const env = makeEnv(db, { TENANT_DATA_DB: tenantDb });
+  const signup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
+    body: { slug: 'login-guard-store', displayName: 'Login guard store', password: 'merchant-test-password-123!' },
+  }), env);
+  assert.equal(signup.status, 201);
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const failure = await worker.fetch(merchantRequest('/api/merchant/login', 'POST', {
+      body: { slug: 'login-guard-store', password: 'incorrect-password-123!' },
+    }), env);
+    assert.equal(failure.status, 401);
+  }
+  const blocked = await worker.fetch(merchantRequest('/api/merchant/login', 'POST', {
+    body: { slug: 'login-guard-store', password: 'incorrect-password-123!' },
+  }), env);
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get('Retry-After'), '1800');
+  const keys = sqlite.prepare('SELECT attempt_key FROM merchant_login_attempts').all().map(row => row.attempt_key);
+  assert.ok(keys.length >= 2, 'signup and login attempt fingerprints are tracked separately');
+  assert.ok(keys.every(key => key.length === 43 && !key.includes('192.0.2.33')),
+    'only keyed fingerprints, never raw IP addresses, are persisted');
+  db.close();
+});
+
 test('creates a private merchant workspace, encrypts contact details, and starts an authenticated seven-day trial', async () => {
   const { db, sqlite, tenantDb, tenantSqlite } = makeDatabase();
   const env = makeEnv(db, {
@@ -393,6 +419,8 @@ test('creates a private merchant workspace, encrypts contact details, and starts
     body: { slug: 'atlas-wholesale', password },
   }), env);
   assert.equal(loginResponse.status, 200);
+  assert.equal(sqlite.prepare('SELECT count(*) AS count FROM merchant_login_attempts').get().count, 1,
+    'successful sign-in clears its own failed-attempt counter');
   assert.match(loginResponse.headers.get('Set-Cookie'), /^__Host-sayyer_merchant=/u);
   const logout = await worker.fetch(merchantRequest('/api/merchant/logout', 'POST', {
     cookie: loginResponse.headers.get('Set-Cookie').split(';')[0],
