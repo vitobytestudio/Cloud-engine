@@ -33,6 +33,17 @@ try {
     await existingMerchantPage.locator('#loginLink').click();
     assert.equal(new URL(existingMerchantPage.url()).pathname, '/login', `${viewport.name}: existing merchant link opens the dedicated login selector`);
     await existingMerchantPage.locator('#workspaceSlug').fill('qa-store');
+    const workspacePassword = existingMerchantPage.locator('#workspacePassword');
+    assert.equal(await workspacePassword.isVisible(), true, `${viewport.name}: workspace login explicitly asks for a password`);
+    await existingMerchantPage.locator('#workspaceLoginForm button[type="submit"]').click();
+    assert.equal(new URL(existingMerchantPage.url()).pathname, '/login', `${viewport.name}: workspace identifier alone cannot submit login`);
+    await existingMerchantPage.route('**/api/merchant/login', async route => {
+      const body = route.request().postDataJSON();
+      assert.equal(body.slug, 'qa-store');
+      assert.equal(body.password, 'AuditPassword123');
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ csrfToken: 'audit-csrf-token' }) });
+    });
+    await workspacePassword.fill('AuditPassword123');
     await existingMerchantPage.locator('#workspaceLoginForm button[type="submit"]').click();
     await existingMerchantPage.waitForURL(url => url.pathname === '/s/qa-store');
     await existingMerchantPage.locator('#authScreen').waitFor({ state: 'visible' });

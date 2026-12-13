@@ -46,8 +46,9 @@ assert.match(signupHtml, /id="signupForm"[\s\S]*name="password"/, 'signup page c
 assert.match(signupHtml, /id="loginLink" href="\/login"/, 'existing merchants go to the dedicated workspace login selector, not the public homepage');
 assert.match(signupJs, /\/api\/merchant\/register/, 'signup posts only to the merchant registration API');
 assert.match(signupJs, /location\.assign[\s\S]*result\.store\.slug/, 'successful signup opens the trader-specific workspace');
-assert.match(merchantLoginHtml, /id="workspaceLoginForm"[\s\S]*id="workspaceSlug"/, 'existing merchants can identify their workspace before entering credentials');
-assert.match(merchantLoginJs, /location\.assign\(`\/s\/\$\{encodeURIComponent\(slug\)\}`\)/, 'workspace login selector routes to the same-origin private workspace path');
+assert.match(merchantLoginHtml, /id="workspaceLoginForm"[\s\S]*id="workspaceSlug"[\s\S]*id="workspacePassword"[^>]*required/, 'existing merchants must provide both their workspace identifier and password');
+assert.match(merchantLoginJs, /fetch\('\/api\/merchant\/login'/, 'workspace login verifies credentials with the authenticated merchant API');
+assert.match(merchantLoginJs, /location\.assign\(`\/s\/\$\{encodeURIComponent\(slug\)\}`\)/, 'successful workspace login routes to the same-origin private workspace');
 assert.match(merchantHtml, /id="authScreen"[\s\S]*id="merchantApp"/, 'merchant dashboard separates authentication from private business data');
 assert.match(merchantJs, /\/api\/merchant\/session[\s\S]*\/api\/merchant\/overview/, 'merchant dashboard restores an authenticated tenant session');
 assert.match(merchantJs, /X-CSRF-Token/, 'merchant mutations carry CSRF protection');

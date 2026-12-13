@@ -356,7 +356,11 @@ jobs:
           login_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-login.html" -w '%{http_code}' "$SAYYER_URL/login")
           [[ "$login_status" == 200 ]] || { echo "::error::Merchant login route returned HTTP $login_status"; exit 1; }
           grep -q 'id="workspaceLoginForm"' "$RUNNER_TEMP/sayyer-login.html"
+          grep -q 'id="workspacePassword"' "$RUNNER_TEMP/sayyer-login.html"
           grep -q 'id="loginLink" href="/login"' "$RUNNER_TEMP/sayyer-signup.html"
+          login_script_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-login.js" -w '%{http_code}' "$SAYYER_URL/merchant-login.js")
+          [[ "$login_script_status" == 200 ]] || { echo "::error::Merchant login script returned HTTP $login_script_status"; exit 1; }
+          grep -q "fetch('/api/merchant/login'" "$RUNNER_TEMP/sayyer-login.js"
           direct_asset_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/merchant-signup.html")
           [[ "$direct_asset_status" == 404 ]] || { echo "::error::Direct signup asset returned HTTP $direct_asset_status"; exit 1; }
           direct_login_asset_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/merchant-login.html")

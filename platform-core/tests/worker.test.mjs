@@ -379,6 +379,11 @@ test('creates a private merchant workspace, encrypts contact details, and starts
     resetsAt: `${new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)}T00:00:00.000Z`,
   } });
 
+  const missingPassword = await worker.fetch(merchantRequest('/api/merchant/login', 'POST', {
+    body: { slug: 'atlas-wholesale' },
+  }), env);
+  assert.equal(missingPassword.status, 401, 'knowing the workspace identifier alone never authenticates a merchant');
+  assert.deepEqual(await missingPassword.json(), { error: 'invalid_credentials' });
   const wrongPassword = await worker.fetch(merchantRequest('/api/merchant/login', 'POST', {
     body: { slug: 'atlas-wholesale', password: 'incorrect-password-123!' },
   }), env);
