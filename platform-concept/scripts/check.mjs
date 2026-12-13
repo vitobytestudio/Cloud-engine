@@ -56,6 +56,7 @@ assert.match(publicHtml, /href="#plans"/, 'public navigation can reach the trial
 assert.match(publicHtml, /href="\/join"/, 'public calls to action lead to merchant registration');
 assert.match(publicHtml, /studio-brand[\s\S]*producer-company-logo\.jpg[\s\S]*VITO BYTE STUDIO/, 'public home page features the supplied company logo and name');
 assert.match(publicHtml, /href="\/about"[\s\S]*href="\/terms"[\s\S]*href="\/privacy"/, 'public footer links to company, terms, and privacy pages');
+assert.match(companyCss, /\.site-footer:not\(\.company-footer\) \.footer-links\{flex-wrap:wrap/, 'expanded public footer links wrap on mobile instead of causing horizontal overflow');
 for (const [name, html] of [['about', aboutHtml], ['terms', termsHtml], ['privacy', privacyHtml]]) {
   assert.match(html, /company-pages\.css[\s\S]*company-pages\.js/, `${name} page loads the responsive company-page design and language switcher`);
   assert.match(html, /data-language="ar"[\s\S]*data-language="en"[\s\S]*data-language="fr"/, `${name} page offers Arabic, English, and French`);
