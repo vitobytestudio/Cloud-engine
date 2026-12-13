@@ -12,19 +12,19 @@ temp_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/sayyer-d1-drill.XXXXXX")"
 drill_id="$(tr -d '-' </proc/sys/kernel/random/uuid)"
 control_name="sayyer-drill-control-${drill_id}"
 tenant_name="sayyer-drill-tenant-${drill_id}"
-control_created=false
-tenant_created=false
+control_created="$temp_dir/control-created"
+tenant_created="$temp_dir/tenant-created"
 
 cleanup() {
   local original_status=$?
   local control_delete_status=0
   local tenant_delete_status=0
   set +e
-  if [[ "$control_created" == true ]]; then
+  if [[ -f "$control_created" ]]; then
     npx --yes wrangler@4.173.1 d1 delete "$control_name" --skip-confirmation >/dev/null 2>&1
     control_delete_status=$?
   fi
-  if [[ "$tenant_created" == true ]]; then
+  if [[ -f "$tenant_created" ]]; then
     npx --yes wrangler@4.173.1 d1 delete "$tenant_name" --skip-confirmation >/dev/null 2>&1
     tenant_delete_status=$?
   fi
@@ -56,26 +56,34 @@ create_database() {
   local name="$1"
   local binding="$2"
   local logfile="$3"
-  local output
-  local id
-  if ! output="$(npx --yes wrangler@4.173.1 d1 create "$name" --binding "$binding" 2>"$logfile")"; then
+  local created_marker="$4"
+  local list_json="$temp_dir/${name}-database-list.json"
+  local list_log="$temp_dir/${name}-database-list.log"
+  if ! npx --yes wrangler@4.173.1 d1 create "$name" --binding "$binding" >"$temp_dir/${name}-create.out" 2>"$logfile"; then
     echo '::error::Could not create an isolated D1 database for the restore drill.' >&2
     return 1
   fi
-  id="$(printf '%s\n' "$output" | sed -nE 's/.*database_id = "([0-9a-fA-F-]{36})".*/\1/p' | tail -n 1)"
-  if [[ ! "$id" =~ ^[0-9a-fA-F-]{36}$ ]]; then
-    echo '::error::Cloudflare did not return a parseable temporary D1 identifier; refusing to continue.' >&2
+  touch "$created_marker"
+  if ! npx --yes wrangler@4.173.1 d1 list --json >"$list_json" 2>"$list_log"; then
+    echo '::error::Could not identify the newly created isolated D1 database.' >&2
     return 1
   fi
-  printf '%s' "$id"
+  node --input-type=module - "$list_json" "$name" <<'NODE'
+import { readFileSync } from 'node:fs';
+const databases = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const matches = databases.filter(db => db?.name === process.argv[3]);
+const id = matches.length === 1 ? (matches[0].uuid ?? matches[0].database_id) : undefined;
+if (typeof id !== 'string' || !/^[0-9a-f-]{32,36}$/iu.test(id)) {
+  throw new Error('Could not uniquely identify the temporary D1 database.');
+}
+process.stdout.write(id);
+NODE
 }
 
 # This drill deliberately uses only synthetic data. Production databases are not exported,
 # read, migrated, restored, or modified by this workflow.
-control_id="$(create_database "$control_name" SAYYER_DRILL_CONTROL "$temp_dir/control-create.log")"
-control_created=true
-tenant_id="$(create_database "$tenant_name" SAYYER_DRILL_TENANT "$temp_dir/tenant-create.log")"
-tenant_created=true
+control_id="$(create_database "$control_name" SAYYER_DRILL_CONTROL "$temp_dir/control-create.log" "$control_created")"
+tenant_id="$(create_database "$tenant_name" SAYYER_DRILL_TENANT "$temp_dir/tenant-create.log" "$tenant_created")"
 
 cat >"$temp_dir/control.toml" <<EOF
 name = "sayyer-d1-drill-control"
