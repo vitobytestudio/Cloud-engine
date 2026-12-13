@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -29,6 +29,9 @@ const parseJson = (text, label) => {
 };
 const firstResult = payload => payload?.[0]?.results?.[0] ?? null;
 const finiteNumber = value => Number.isFinite(Number(value)) ? Number(value) : null;
+const safeLabel = value => typeof value === 'string'
+  ? value.replace(/[^\p{L}\p{N} ._+-]/gu, '').slice(0, 60)
+  : null;
 const report = {
   production: {},
   accountPlan: { status: 'unavailable' },
@@ -53,15 +56,14 @@ async function getPlan() {
     const payload = await response.json();
     const subscriptions = Array.isArray(payload?.result) ? payload.result : [];
     const plans = subscriptions.map(subscription => ({
-      plan: subscription?.rate_plan?.public_name
+      plan: safeLabel(subscription?.rate_plan?.public_name
         ?? subscription?.rate_plan?.name
         ?? subscription?.rate_plan?.id
-        ?? subscription?.app?.name
-        ?? null,
-      state: subscription?.state ?? null,
-      frequency: subscription?.frequency ?? null,
+        ?? subscription?.app?.name),
+      state: safeLabel(subscription?.state),
+      frequency: safeLabel(subscription?.frequency),
       price: finiteNumber(subscription?.rate_plan?.price ?? subscription?.price),
-      currency: subscription?.rate_plan?.currency ?? subscription?.currency ?? null,
+      currency: safeLabel(subscription?.rate_plan?.currency ?? subscription?.currency),
     })).filter(item => item.plan || item.state || item.price !== null);
     return plans.length ? { status: 'available', plans } : { status: 'no-plan-details-returned' };
   } catch {
@@ -329,9 +331,16 @@ migrations_dir = "${path.join(root, 'database/tenant-shard-migrations')}"
     || Number(row.movements) !== 260 || Number(row.revisions) !== samples.length) {
     throw new Error('Synthetic D1 integrity verification failed; result values were withheld.');
   }
-  const databaseInfo = parseJson(wrangler([
-    'd1', 'info', 'CAPACITY_PROBE_DB', '--remote', '--config', configPath, '--json',
-  ], 'Read isolated synthetic D1 size and usage'), 'Synthetic D1 info');
+  let finalDatabaseSizeBytes = null;
+  try {
+    const databaseInfo = parseJson(wrangler([
+      'd1', 'info', 'CAPACITY_PROBE_DB', '--remote', '--config', configPath, '--json',
+    ], 'Read isolated synthetic D1 size and usage'), 'Synthetic D1 info');
+    finalDatabaseSizeBytes = finiteNumber(databaseInfo?.database_size ?? databaseInfo?.file_size);
+  } catch {
+    // The D1 info/analytics endpoint may lag a newly created database; write-path
+    // durations and operation counts are already measured directly per request.
+  }
   report.syntheticProbe = {
     status: 'passed',
     syntheticMerchants: tenantCount,
@@ -343,7 +352,7 @@ migrations_dir = "${path.join(root, 'database/tenant-shard-migrations')}"
     rowsReadReportedByD1: totalRowsRead,
     ordinary3Line: summaries(measurements.filter(item => item.lines === 3)),
     heavy40Line: summaries(measurements.filter(item => item.lines === 40)),
-    finalDatabaseSizeBytes: finiteNumber(databaseInfo?.database_size ?? databaseInfo?.file_size),
+    finalDatabaseSizeBytes,
     scenarioProjection: {
       syntheticMerchants: 20,
       operationsPerMerchantPerDay: 20,
@@ -367,8 +376,21 @@ migrations_dir = "${path.join(root, 'database/tenant-shard-migrations')}"
   await rm(generatedProductionConfig, { force: true });
 }
 
-console.log(JSON.stringify(report, null, 2));
-if (failure) {
+const serializedReport = JSON.stringify(report, null, 2);
+console.log(serializedReport);
+if (process.env.GITHUB_STEP_SUMMARY) {
+  await appendFile(process.env.GITHUB_STEP_SUMMARY, `## Sayyer managed D1 capacity probe\n\n\`\`\`json\n${serializedReport}\n\`\`\`\n`, { mode: 0o600 });
+}
+if (!failure) {
+  const brief = {
+    production: report.production,
+    accountPlanStatus: report.accountPlan.status,
+    anonymizedMerchantActivity7d: report.anonymizedMerchantActivity7d,
+    syntheticProbe: report.syntheticProbe,
+    cleanup: report.cleanup,
+  };
+  console.log(`::notice title=Managed D1 probe summary::${JSON.stringify(brief)}`);
+} else {
   console.error(`::error::${failure}`);
   process.exitCode = 1;
 }
