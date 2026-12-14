@@ -13,105 +13,161 @@ permissions:
 jobs:
   configure-nonprod-hyperdrive:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
       SAYYER_NONPROD_DATABASE_URL: ${{ secrets.SAYYER_NONPROD_DATABASE_URL }}
+      SUPABASE_NONPROD_PROJECT_REF: ufozzxbzzkhbktrxuiok
     steps:
-      - name: Validate private connection secret and create or reuse the isolated Hyperdrive config
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the temporary PostgreSQL client
+        run: npm install --no-save --package-lock=false postgres@3.4.11
+        working-directory: platform-core
+      - name: Bootstrap least-privilege login, verify the database, and configure Hyperdrive
         id: hyperdrive
         shell: bash
+        working-directory: platform-core
         run: |
           node --input-type=module <<'NODE'
+          import { randomBytes } from 'node:crypto';
+          import { appendFile } from 'node:fs/promises';
+          import postgres from 'postgres';
+
+          const fail = (stage, status = '') => {
+            console.error(`Non-production setup stopped at ${stage}${status ? ` (HTTP ${status})` : ''}; credentials and response bodies were suppressed.`);
+            process.exit(1);
+          };
           const token = process.env.CLOUDFLARE_API_TOKEN;
           const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
           const rawConnectionString = process.env.SAYYER_NONPROD_DATABASE_URL;
-          if (!token || !rawConnectionString) {
-            console.error('Required Cloudflare token or non-production PostgreSQL URL secret is missing; values were not printed.');
-            process.exit(11);
-          }
+          const projectRef = process.env.SUPABASE_NONPROD_PROJECT_REF;
+          if (!token || !rawConnectionString) fail('secret-presence-check');
 
-          let connection;
-          try { connection = new URL(rawConnectionString); } catch {
-            console.error('The database secret is not a valid PostgreSQL URL; its value was not printed.');
-            process.exit(12);
-          }
-          if (!['postgres:', 'postgresql:'].includes(connection.protocol)
-            || !connection.hostname || !connection.username) {
-            console.error('The secret is not a complete PostgreSQL connection URL; protocol/host/user fields are missing. Its value was not printed.');
-            process.exit(13);
-          }
-          if (!connection.password) {
-            console.error('The PostgreSQL connection URL has no password component; its value was not printed.');
-            process.exit(14);
-          }
-          if (!connection.pathname || connection.pathname === '/') {
-            console.error('The PostgreSQL connection URL has no database name; its value was not printed.');
-            process.exit(15);
-          }
-          const expectedHost = 'db.ufozzxbzzkhbktrxuiok.supabase.co';
-          if (connection.hostname !== expectedHost && !connection.hostname.endsWith('.pooler.supabase.com')) {
-            console.error('The database URL does not target the dedicated non-production Supabase project; details were suppressed.');
-            process.exit(17);
-          }
-          const role = decodeURIComponent(connection.username).split('.')[0];
-          if (role === 'postgres' || !role.startsWith('sayyer_')) {
-            console.error('Use a dedicated least-privilege sayyer_* database login, not the postgres owner; URL details were suppressed.');
-            process.exit(16);
-          }
+          let adminUrl;
+          try { adminUrl = new URL(rawConnectionString); } catch { fail('postgres-url-parse'); }
+          if (!['postgres:', 'postgresql:'].includes(adminUrl.protocol)
+            || !adminUrl.hostname || !adminUrl.username || !adminUrl.password
+            || !adminUrl.pathname || adminUrl.pathname === '/') fail('postgres-url-shape');
+          if (adminUrl.hostname !== `db.${projectRef}.supabase.co`
+            && !adminUrl.hostname.endsWith('.pooler.supabase.com')) fail('nonprod-host-check');
+          const initialUser = decodeURIComponent(adminUrl.username);
+          const initialRole = initialUser.split('.')[0];
+          if (initialRole !== 'postgres' && !initialRole.startsWith('sayyer_')) fail('least-privilege-role-check');
 
           const api = `https://api.cloudflare.com/client/v4/accounts/${accountId}/hyperdrive/configs`;
           const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
           const listResponse = await fetch(api, { headers });
           const listed = await listResponse.json().catch(() => ({}));
           if (!listResponse.ok || listed.success !== true || !Array.isArray(listed.result)) {
-            console.error(`Could not inspect Hyperdrive configurations (HTTP ${listResponse.status}); response details suppressed.`);
-            process.exit(listResponse.status === 403 ? 16 : 17);
+            fail('hyperdrive-list-permission', listResponse.status);
           }
-
-          const name = 'sayyer-nonprod-pg';
-          const existing = listed.result.find(item => item.name === name);
-          let hyperdriveId;
+          const configName = 'sayyer-nonprod-pg';
+          const existing = listed.result.find(item => item.name === configName);
           if (existing) {
-            const sameOrigin = existing.origin
-              && existing.origin.host === connection.hostname
-              && String(existing.origin.user || '') === decodeURIComponent(connection.username)
-              && existing.origin.database === decodeURIComponent(connection.pathname.slice(1));
-            if (!sameOrigin || typeof existing.id !== 'string') {
-              console.error('A Hyperdrive config with the staging name exists but could not be safely verified; it was not modified.');
-              process.exit(18);
-            }
-            hyperdriveId = existing.id;
-            console.log('Reusing the verified non-production Hyperdrive config; no resource was changed.');
-          } else {
-            const body = {
-              name,
-              origin: {
-                host: connection.hostname,
-                port: Number(connection.port || 5432),
-                database: decodeURIComponent(connection.pathname.slice(1)),
-                scheme: 'postgres',
-                user: decodeURIComponent(connection.username),
-                password: decodeURIComponent(connection.password),
-              },
-            };
-            const createdResponse = await fetch(api, { method: 'POST', headers, body: JSON.stringify(body) });
-            const created = await createdResponse.json().catch(() => ({}));
-            if (!createdResponse.ok || created.success !== true
-              || typeof (created.result?.id || created.result?.uuid) !== 'string') {
-              console.error(`Hyperdrive creation failed (HTTP ${createdResponse.status}); response details suppressed.`);
-              process.exit(createdResponse.status === 403 ? 19 : createdResponse.status === 400 ? 20 : 21);
-            }
-            hyperdriveId = created.result.id || created.result.uuid;
-            console.log('Created the non-production Hyperdrive config; the database URL and API response were not printed.');
+            const origin = existing.origin;
+            const same = origin
+              && origin.host === adminUrl.hostname
+              && origin.database === decodeURIComponent(adminUrl.pathname.slice(1))
+              && String(origin.user || '').split('.')[0] === (initialRole === 'postgres' ? 'sayyer_runtime' : initialRole);
+            if (!same || typeof existing.id !== 'string') fail('existing-hyperdrive-safety-check');
+            await appendFile(process.env.GITHUB_OUTPUT, `hyperdrive_id=${existing.id}\n`);
+            await appendFile(process.env.GITHUB_STEP_SUMMARY,
+              `Reused existing non-production Hyperdrive config \`${existing.id}\`; no credentials were logged.\n`);
+            console.log('Existing non-production Hyperdrive config verified and reused.');
+            process.exit(0);
           }
 
-          if (!/^[0-9a-f-]{36}$/iu.test(hyperdriveId)) {
-            console.error('Cloudflare returned an unexpected Hyperdrive ID format.');
-            process.exit(22);
+          let runtimeUrl = new URL(adminUrl.href);
+          if (initialRole === 'postgres') {
+            const admin = postgres(adminUrl.href, { max: 1, connect_timeout: 15, idle_timeout: 5, ssl: 'require', prepare: false });
+            const runtimePassword = randomBytes(36).toString('base64url');
+            const sqlLiteral = `'${runtimePassword}'`;
+            try {
+              const group = await admin`SELECT 1 FROM pg_roles WHERE rolname = 'sayyer_app'`;
+              if (!group.length) fail('runtime-group-role-missing');
+              const role = await admin`SELECT 1 FROM pg_roles WHERE rolname = 'sayyer_runtime'`;
+              if (role.length) {
+                await admin.unsafe(`ALTER ROLE sayyer_runtime LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD ${sqlLiteral}`);
+              } else {
+                await admin.unsafe(`CREATE ROLE sayyer_runtime LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD ${sqlLiteral}`);
+              }
+              const memberships = await admin`SELECT parent.rolname FROM pg_auth_members m JOIN pg_roles parent ON parent.oid=m.roleid JOIN pg_roles member ON member.oid=m.member WHERE member.rolname='sayyer_runtime'`;
+              for (const membership of memberships) {
+                if (membership.rolname !== 'sayyer_app') {
+                  const identifier = `"${String(membership.rolname).replaceAll('"', '""')}"`;
+                  await admin.unsafe(`REVOKE ${identifier} FROM sayyer_runtime`);
+                }
+              }
+              await admin`GRANT sayyer_app TO sayyer_runtime`;
+              const suffix = initialUser.includes('.') ? initialUser.slice(initialUser.indexOf('.')) : '';
+              runtimeUrl.username = `sayyer_runtime${suffix}`;
+              runtimeUrl.password = runtimePassword;
+            } catch {
+              fail('least-privilege-role-bootstrap');
+            } finally {
+              await admin.end({ timeout: 5 }).catch(() => {});
+            }
           }
-          await import('node:fs/promises').then(({ appendFile }) => appendFile(process.env.GITHUB_OUTPUT, `hyperdrive_id=${hyperdriveId}\n`));
-          await import('node:fs/promises').then(({ appendFile }) => appendFile(process.env.GITHUB_STEP_SUMMARY,
-            'Non-production Hyperdrive config is ready. The ID is available as a workflow output; connection credentials were not logged.\n'));
+
+          // Exercise tenant RLS and transactional inventory writes as the runtime login.
+          const runtime = postgres(runtimeUrl.href, { max: 1, connect_timeout: 15, idle_timeout: 5, ssl: 'require', prepare: false });
+          try {
+            const smokeTenant = `smoke-${process.env.GITHUB_RUN_ID || Date.now()}`;
+            const smokeProduct = `${smokeTenant}-product`;
+            const smokeSale = `${smokeTenant}-sale`;
+            const smokeKey = `${smokeTenant}-idempotency`;
+            await runtime.begin(async tx => {
+              await tx`SELECT set_config('app.tenant_id', ${smokeTenant}, true)`;
+              await tx`INSERT INTO tenant_state (tenant_id) VALUES (${smokeTenant})`;
+              await tx`INSERT INTO products (tenant_id, product_id, name, retail_price_minor, stock_on_hand)
+                VALUES (${smokeTenant}, ${smokeProduct}, 'Synthetic Hyperdrive smoke test', 125, 9)`;
+              await tx`INSERT INTO sales (tenant_id, sale_id, occurred_at, idempotency_key)
+                VALUES (${smokeTenant}, ${smokeSale}, now(), ${smokeKey})`;
+              await tx`INSERT INTO sale_items (tenant_id, sale_id, line_number, product_id, product_name_snapshot, quantity, unit_price_minor)
+                VALUES (${smokeTenant}, ${smokeSale}, 0, ${smokeProduct}, 'Synthetic Hyperdrive smoke test', 2, 125)`;
+              await tx`UPDATE products SET stock_on_hand = stock_on_hand - 2
+                WHERE tenant_id = ${smokeTenant} AND product_id = ${smokeProduct} AND stock_on_hand >= 2`;
+              const own = await tx`SELECT stock_on_hand FROM products WHERE tenant_id=${smokeTenant} AND product_id=${smokeProduct}`;
+              const foreign = await tx`SELECT count(*)::int AS count FROM products WHERE tenant_id=${`${smokeTenant}-other`}`;
+              if (Number(own[0]?.stock_on_hand) !== 7 || Number(foreign[0]?.count) !== 0) {
+                throw new Error('tenant-smoke-assertion');
+              }
+              await tx`DELETE FROM sale_items WHERE tenant_id=${smokeTenant} AND sale_id=${smokeSale}`;
+              await tx`DELETE FROM sales WHERE tenant_id=${smokeTenant} AND sale_id=${smokeSale}`;
+              await tx`DELETE FROM products WHERE tenant_id=${smokeTenant} AND product_id=${smokeProduct}`;
+              await tx`DELETE FROM tenant_state WHERE tenant_id=${smokeTenant}`;
+            });
+          } catch {
+            fail('postgres-login-or-rls-smoke');
+          } finally {
+            await runtime.end({ timeout: 5 }).catch(() => {});
+          }
+
+          const originUser = decodeURIComponent(runtimeUrl.username);
+          const config = {
+            name: configName,
+            origin: {
+              host: runtimeUrl.hostname,
+              port: Number(runtimeUrl.port || 5432),
+              database: decodeURIComponent(runtimeUrl.pathname.slice(1)),
+              scheme: 'postgres',
+              user: originUser,
+              password: decodeURIComponent(runtimeUrl.password),
+            },
+          };
+          const createdResponse = await fetch(api, { method: 'POST', headers, body: JSON.stringify(config) });
+          const created = await createdResponse.json().catch(() => ({}));
+          const hyperdriveId = created.result?.id || created.result?.uuid;
+          if (!createdResponse.ok || created.success !== true || typeof hyperdriveId !== 'string') {
+            fail('hyperdrive-create', createdResponse.status);
+          }
+          if (!/^[0-9a-f-]{36}$/iu.test(hyperdriveId)) fail('hyperdrive-id-validation');
+          await appendFile(process.env.GITHUB_OUTPUT, `hyperdrive_id=${hyperdriveId}\n`);
+          await appendFile(process.env.GITHUB_STEP_SUMMARY,
+            `Non-production PostgreSQL login and transactional RLS smoke test succeeded; Hyperdrive config \`${hyperdriveId}\` created. Credentials were not logged.\n`);
+          console.log(`Non-production database smoke test and Hyperdrive setup succeeded (config ${hyperdriveId}); no secret values were printed.`);
           NODE
