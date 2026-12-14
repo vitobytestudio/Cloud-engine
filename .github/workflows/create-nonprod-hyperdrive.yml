@@ -304,6 +304,7 @@ jobs:
                     throw new Error('repository_void_assertion');
                   }
                 });
+                failureStage = null;
               } catch {
                 // Only fixed stage labels may leave this short-lived non-production worker.
               }
@@ -350,7 +351,10 @@ jobs:
             echo 'The isolated remote Worker preview did not become ready; runtime logs suppressed.'
             exit 1
           fi
-          response=$(curl --silent --show-error --fail-with-body --request POST http://127.0.0.1:8787/run)
+          if ! response=$(curl --silent --show-error --fail-with-body --max-time 45 --request POST http://127.0.0.1:8787/run); then
+            echo 'The Hyperdrive repository request failed or exceeded 45 seconds; response details suppressed.'
+            exit 1
+          fi
           if [[ "$response" != *'"ok":true'* || "$response" != *'"repository":true'* || "$response" != *'"tenantIsolation":true'* || "$response" != *'"salesAndVoid":true'* ]]; then
             echo 'The Hyperdrive Worker smoke response was not successful; response body suppressed.'
             exit 1
