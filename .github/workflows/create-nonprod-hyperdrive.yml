@@ -261,7 +261,8 @@ jobs:
             async fetch(request, env) {
               const url = new URL(request.url);
               if (url.pathname === '/health' && request.method === 'GET') return new Response('ok');
-              if (url.pathname !== '/run' || request.method !== 'POST') return new Response('not_found', { status: 404 });
+              if (url.pathname === '/health') return new Response('not_found', { status: 404 });
+              if (request.method !== 'POST') return new Response('not_found', { status: 404 });
               const tenant = `remote-smoke-${crypto.randomUUID()}`;
               const productId = `${tenant}-product`;
               const saleId = `${tenant}-sale`;
@@ -359,7 +360,7 @@ jobs:
             exit 1
           fi
           response_file="$RUNNER_TEMP/sayyer-hyperdrive-smoke-response.json"
-          response_status=$(curl --silent --show-error --max-time 40 --output "$response_file" --write-out '%{http_code}' --request POST --data-binary '' "${worker_url}/run") || {
+          response_status=$(curl --silent --show-error --max-time 40 --output "$response_file" --write-out '%{http_code}' --request POST --data-binary '' "${worker_url}/") || {
             echo "::error title=Hyperdrive smoke::Request transport to ${worker_host} failed; response details suppressed."
             exit 1
           }
