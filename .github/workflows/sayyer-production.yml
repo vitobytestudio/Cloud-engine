@@ -378,22 +378,34 @@ jobs:
         run: |
           set -euo pipefail
           deploy_log="$RUNNER_TEMP/sayyer-wrangler-deploy.log"
-          if ! npx --yes wrangler@4.173.1 deploy --config wrangler.production.generated.toml >"$deploy_log" 2>&1; then
-            safe_reason=$(node --input-type=module -e '
+          classify_failure() {
+            node --input-type=module -e '
               import { readFileSync } from "node:fs";
               const text = readFileSync(process.argv[1], "utf8");
-              const code = text.match(/(?:error code|code).{0,12}([0-9]{3,6})/iu)?.[1];
-              const reason = /permission|unauthori[sz]ed|authentication|token/iu.test(text)
+              const errors = text.split(String.fromCharCode(10)).filter(line => /error|failed|failure/iu.test(line)).join(" ");
+              const source = errors || text;
+              const code = source.match(/(?:error code|code).{0,12}([0-9]{3,6})/iu)?.[1];
+              const reason = /permission|unauthori[sz]ed|authentication|token/iu.test(source)
                 ? "Cloudflare rejected deployment authorization"
-                : /size limit|too large|exceeds.*size/iu.test(text)
+                : /size limit|too large|exceeds.*size/iu.test(source)
                   ? "Worker package exceeded a deployment size limit"
-                  : /asset|static content/iu.test(text)
+                  : /asset|static content/iu.test(source)
                     ? "Static asset upload failed"
-                    : /compatibility|configuration|toml/iu.test(text)
-                      ? "Worker configuration was rejected"
-                      : "Wrangler deployment failed";
+                    : /binding.*(missing|invalid)|missing.*binding/iu.test(source)
+                      ? "A Worker binding was rejected"
+                      : /compatibility|invalid.*config|invalid.*toml/iu.test(source)
+                        ? "Worker compatibility/configuration was rejected"
+                        : "Wrangler reported a deployment error";
               process.stdout.write(code ? reason + " (Cloudflare code " + code + ")" : reason);
-            ' "$deploy_log")
+            ' "$1"
+          }
+          if ! npx --yes wrangler@4.173.1 deploy --dry-run --config wrangler.production.generated.toml >"$deploy_log" 2>&1; then
+            safe_reason=$(classify_failure "$deploy_log")
+            echo "::error title=Production bundle preflight::$safe_reason; detailed output suppressed."
+            exit 1
+          fi
+          if ! npx --yes wrangler@4.173.1 deploy --config wrangler.production.generated.toml >"$deploy_log" 2>&1; then
+            safe_reason=$(classify_failure "$deploy_log")
             echo "::error title=Production deploy::$safe_reason; detailed output suppressed."
             exit 1
           fi
