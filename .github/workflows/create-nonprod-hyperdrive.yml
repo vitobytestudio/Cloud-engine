@@ -212,3 +212,91 @@ jobs:
             `Non-production PostgreSQL login and transactional RLS smoke test succeeded; Hyperdrive config \`${hyperdriveId}\` created. Credentials were not logged.\n`);
           console.log(`Non-production database smoke test and Hyperdrive setup succeeded (config ${hyperdriveId}); no secret values were printed.`);
           NODE
+      - name: Exercise Hyperdrive from an isolated remote Worker preview
+        env:
+          HYPERDRIVE_ID: ${{ steps.hyperdrive.outputs.hyperdrive_id }}
+        shell: bash
+        working-directory: platform-core
+        run: |
+          set -euo pipefail
+          if [[ ! "$HYPERDRIVE_ID" =~ ^[A-Za-z0-9_-]{8,64}$ ]]; then
+            echo 'No safe Hyperdrive ID was returned; refusing to start the remote preview.'
+            exit 1
+          fi
+          cat > tests/.hyperdrive-smoke-worker.mjs <<'WORKER'
+          import postgres from 'postgres';
+          let pool;
+          export default {
+            async fetch(request, env) {
+              const url = new URL(request.url);
+              if (url.pathname === '/health' && request.method === 'GET') return new Response('ok');
+              if (url.pathname !== '/run' || request.method !== 'POST') return new Response('not_found', { status: 404 });
+              try {
+                pool ||= postgres(env.TENANT_POSTGRES.connectionString, {
+                  max: 1, idle_timeout: 10, connect_timeout: 10, prepare: false, fetch_types: false,
+                });
+                const tenant = `remote-smoke-${crypto.randomUUID()}`;
+                const product = `${tenant}-product`;
+                const sale = `${tenant}-sale`;
+                const key = `${tenant}-idempotency`;
+                await pool.begin(async tx => {
+                  await tx`SELECT set_config('app.tenant_id', ${tenant}, true)`;
+                  await tx`INSERT INTO tenant_state (tenant_id) VALUES (${tenant})`;
+                  await tx`INSERT INTO products (tenant_id, product_id, name, retail_price_minor, stock_on_hand)
+                    VALUES (${tenant}, ${product}, 'Synthetic Hyperdrive worker smoke test', 200, 5)`;
+                  await tx`INSERT INTO sales (tenant_id, sale_id, occurred_at, idempotency_key)
+                    VALUES (${tenant}, ${sale}, now(), ${key})`;
+                  await tx`INSERT INTO sale_items (tenant_id, sale_id, line_number, product_id, product_name_snapshot, quantity, unit_price_minor)
+                    VALUES (${tenant}, ${sale}, 0, ${product}, 'Synthetic Hyperdrive worker smoke test', 2, 200)`;
+                  await tx`UPDATE products SET stock_on_hand = stock_on_hand - 2
+                    WHERE tenant_id = ${tenant} AND product_id = ${product} AND stock_on_hand >= 2`;
+                  const own = await tx`SELECT stock_on_hand FROM products WHERE tenant_id=${tenant} AND product_id=${product}`;
+                  const foreign = await tx`SELECT count(*)::int AS count FROM products WHERE tenant_id=${`${tenant}-foreign`}`;
+                  if (Number(own[0]?.stock_on_hand) !== 3 || Number(foreign[0]?.count) !== 0) throw new Error('smoke_assertion');
+                  await tx`DELETE FROM sale_items WHERE tenant_id=${tenant} AND sale_id=${sale}`;
+                  await tx`DELETE FROM sales WHERE tenant_id=${tenant} AND sale_id=${sale}`;
+                  await tx`DELETE FROM products WHERE tenant_id=${tenant} AND product_id=${product}`;
+                  await tx`DELETE FROM tenant_state WHERE tenant_id=${tenant}`;
+                });
+                return Response.json({ ok: true, tenantIsolation: true, transactionRollbackSafeCleanup: true });
+              } catch {
+                return Response.json({ error: 'database_smoke_failed' }, { status: 503 });
+              }
+            },
+          };
+          WORKER
+          cat > wrangler.hyperdrive-smoke.generated.toml <<EOF
+          name = "sayyer-nonprod-hyperdrive-smoke"
+          main = "tests/.hyperdrive-smoke-worker.mjs"
+          compatibility_date = "2026-11-29"
+          compatibility_flags = ["nodejs_compat"]
+          workers_dev = true
+
+          [[hyperdrive]]
+          binding = "TENANT_POSTGRES"
+          id = "$HYPERDRIVE_ID"
+          EOF
+          npx --yes wrangler@4.173.1 dev --remote --config wrangler.hyperdrive-smoke.generated.toml --ip 127.0.0.1 --port 8787 > /tmp/sayyer-hyperdrive-smoke.log 2>&1 &
+          wrangler_pid=$!
+          cleanup() {
+            kill "$wrangler_pid" 2>/dev/null || true
+            wait "$wrangler_pid" 2>/dev/null || true
+            rm -f tests/.hyperdrive-smoke-worker.mjs wrangler.hyperdrive-smoke.generated.toml
+          }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 45); do
+            if curl --silent --fail http://127.0.0.1:8787/health >/dev/null; then ready=1; break; fi
+            if ! kill -0 "$wrangler_pid" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          if [[ "$ready" != 1 ]]; then
+            echo 'The isolated remote Worker preview did not become ready; runtime logs suppressed.'
+            exit 1
+          fi
+          response=$(curl --silent --show-error --fail-with-body --request POST http://127.0.0.1:8787/run)
+          if [[ "$response" != *'"ok":true'* || "$response" != *'"tenantIsolation":true'* ]]; then
+            echo 'The Hyperdrive Worker smoke response was not successful; response body suppressed.'
+            exit 1
+          fi
+          echo 'Hyperdrive connection, tenant RLS, and transactional inventory smoke test passed in the isolated remote preview.'
