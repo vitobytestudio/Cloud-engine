@@ -221,7 +221,7 @@ jobs:
             `Non-production PostgreSQL login and transactional RLS smoke test succeeded; Hyperdrive config \`${hyperdriveId}\` created. Credentials were not logged.\n`);
           console.log(`Non-production database smoke test and Hyperdrive setup succeeded (config ${hyperdriveId}); no secret values were printed.`);
           NODE
-      - name: Exercise Hyperdrive from an isolated remote Worker preview
+      - name: Test Hyperdrive through a disposable non-production Worker
         env:
           HYPERDRIVE_ID: ${{ steps.hyperdrive.outputs.hyperdrive_id }}
         shell: bash
@@ -265,44 +265,58 @@ jobs:
               const tenant = `remote-smoke-${crypto.randomUUID()}`;
               const productId = `${tenant}-product`;
               const saleId = `${tenant}-sale`;
-              let failure = false;
+              let failureStage = null;
               try {
                 await withHyperdriveClient(env, async client => {
+                  failureStage = 'tenant-init';
                   await ensureTenantState(client, tenant);
+                  failureStage = 'product-create';
                   await createTenantProduct(client, tenant, {
                     productId, sku: null, name: 'Synthetic Hyperdrive repository smoke test',
                     description: '', unitCode: 'unit', price: 200, wholesale: null, cost: null, stock: 5,
                     auditId: crypto.randomUUID(), actorId: 'ci-smoke', requestId: crypto.randomUUID(),
                     movementId: crypto.randomUUID(),
                   });
+                  failureStage = 'sale-create';
                   await recordTenantInvoiceAction(client, tenant, {
                     type: 'sale', recordId: saleId, idempotencyKey: `${tenant}-idempotency-key`,
                     occurredAt: new Date().toISOString(), actorId: 'ci-smoke',
                     items: [{ productId, quantity: 2, unitPrice: 200 }],
                   });
+                  failureStage = 'workspace-load-after-sale';
                   const afterSale = await loadTenantWorkspace(client, tenant);
                   if (afterSale.products[0]?.stock_on_hand !== 3 || afterSale.summary.sales_total_minor !== 400) {
                     throw new Error('repository_sale_assertion');
                   }
+                  failureStage = 'sale-void';
                   await voidTenantInvoice(client, tenant, {
                     type: 'sale', recordId: saleId, auditId: crypto.randomUUID(),
                     actorId: 'ci-smoke', requestId: crypto.randomUUID(), occurredAt: new Date().toISOString(),
                   });
+                  failureStage = 'workspace-load-after-void';
                   const afterVoid = await loadTenantWorkspace(client, tenant);
                   if (afterVoid.products[0]?.stock_on_hand !== 5 || afterVoid.summary.sales_total_minor !== 0) {
                     throw new Error('repository_void_assertion');
                   }
+                  failureStage = 'cross-tenant-read';
                   const otherTenant = await loadTenantWorkspace(client, `${tenant}-other`);
                   if (otherTenant.products.length !== 0 || otherTenant.sales.length !== 0) {
                     throw new Error('repository_tenant_isolation_assertion');
                   }
                 });
-              } catch { failure = true; }
+              } catch {
+                // Keep only a fixed phase label; never expose database or connection errors.
+              }
+              const repositoryFailure = failureStage;
+              let cleanupFailed = false;
               try {
                 await withHyperdriveClient(env, client => removeSyntheticTenant(client, tenant));
-              } catch { failure = true; }
-              return failure
-                ? Response.json({ error: 'database_smoke_failed' }, { status: 503 })
+              } catch {
+                cleanupFailed = true;
+              }
+              const finalFailure = cleanupFailed ? 'cleanup' : repositoryFailure;
+              return finalFailure
+                ? Response.json({ error: `database_smoke_failed_${finalFailure}` }, { status: 503 })
                 : Response.json({ ok: true, repository: true, tenantIsolation: true, salesAndVoid: true });
             },
           };
@@ -340,9 +354,19 @@ jobs:
           process.stdout.write(value);
           NODE
           )
-          response=$(curl --silent --show-error --fail-with-body --max-time 40 --request POST "https://${smoke_name}.${subdomain}.workers.dev/run")
+          response_file="$RUNNER_TEMP/sayyer-hyperdrive-smoke-response.json"
+          response_status=$(curl --silent --show-error --max-time 40 --output "$response_file" --write-out '%{http_code}' --request POST "https://${smoke_name}.${subdomain}.workers.dev/run") || {
+            echo '::error title=Hyperdrive smoke::Request transport failed; response details suppressed.'
+            exit 1
+          }
+          if [[ "$response_status" != 200 ]]; then
+            safe_stage=$(node --input-type=module -e 'import fs from "node:fs"; const body=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); const stage=String(body?.error||"").match(/^database_smoke_failed_(tenant-init|product-create|sale-create|workspace-load-after-sale|sale-void|workspace-load-after-void|cross-tenant-read|cleanup)$/u)?.[1]||"unclassified"; process.stdout.write(stage)' "$response_file" 2>/dev/null || echo 'unclassified')
+            echo "::error title=Hyperdrive smoke::Worker returned HTTP $response_status; safe_stage=$safe_stage; body suppressed."
+            exit 1
+          fi
+          response=$(cat "$response_file")
           if [[ "$response" != *'"ok":true'* || "$response" != *'"tenantIsolation":true'* || "$response" != *'"salesAndVoid":true'* ]]; then
-            echo 'The Hyperdrive repository smoke response was not successful; response body suppressed.'
+            echo '::error title=Hyperdrive smoke::Success response contract was not met; body suppressed.'
             exit 1
           fi
           echo 'Actual tenant repository operations through Hyperdrive passed; the unique non-production Worker will now be deleted.'
