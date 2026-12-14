@@ -42,9 +42,10 @@ jobs:
               'secret-presence-check': 31, 'postgres-url-parse': 32, 'postgres-url-shape': 33,
               'nonprod-host-check': 34, 'least-privilege-role-check': 35,
               'hyperdrive-list-permission': 36, 'existing-hyperdrive-safety-check': 37,
-              'runtime-group-role-missing': 38, 'least-privilege-role-bootstrap': 39,
-              'postgres-login-or-rls-smoke': 40, 'hyperdrive-create': 41,
-              'hyperdrive-id-validation': 42,
+              'runtime-group-role-missing': 38, 'bootstrap-admin-connect': 39,
+              'bootstrap-runtime-role': 40, 'bootstrap-membership-cleanup': 41,
+              'bootstrap-role-grant': 42, 'postgres-login-or-rls-smoke': 43,
+              'hyperdrive-create': 44, 'hyperdrive-id-validation': 45,
             };
             console.error(`Non-production setup stopped at ${stage}${status ? ` (HTTP ${status})` : ''}; credentials and response bodies were suppressed.`);
             process.exit(codes[stage] || 99);
@@ -95,27 +96,32 @@ jobs:
             const runtimePassword = randomBytes(36).toString('base64url');
             const sqlLiteral = `'${runtimePassword}'`;
             try {
-              const group = await admin`SELECT 1 FROM pg_roles WHERE rolname = 'sayyer_app'`;
+              let group;
+              try { group = await admin`SELECT 1 FROM pg_roles WHERE rolname = 'sayyer_app'`; }
+              catch { fail('bootstrap-admin-connect'); }
               if (!group.length) fail('runtime-group-role-missing');
-              const role = await admin`SELECT 1 FROM pg_roles WHERE rolname = 'sayyer_runtime'`;
-              if (role.length) {
-                await admin.unsafe(`ALTER ROLE sayyer_runtime LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD ${sqlLiteral}`);
-              } else {
-                await admin.unsafe(`CREATE ROLE sayyer_runtime LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD ${sqlLiteral}`);
-              }
-              const memberships = await admin`SELECT parent.rolname FROM pg_auth_members m JOIN pg_roles parent ON parent.oid=m.roleid JOIN pg_roles member ON member.oid=m.member WHERE member.rolname='sayyer_runtime'`;
-              for (const membership of memberships) {
-                if (membership.rolname !== 'sayyer_app') {
-                  const identifier = `"${String(membership.rolname).replaceAll('"', '""')}"`;
-                  await admin.unsafe(`REVOKE ${identifier} FROM sayyer_runtime`);
+              try {
+                const role = await admin`SELECT 1 FROM pg_roles WHERE rolname = 'sayyer_runtime'`;
+                if (role.length) {
+                  await admin.unsafe(`ALTER ROLE sayyer_runtime LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD ${sqlLiteral}`);
+                } else {
+                  await admin.unsafe(`CREATE ROLE sayyer_runtime LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD ${sqlLiteral}`);
                 }
-              }
-              await admin`GRANT sayyer_app TO sayyer_runtime`;
+              } catch { fail('bootstrap-runtime-role'); }
+              try {
+                const memberships = await admin`SELECT parent.rolname FROM pg_auth_members m JOIN pg_roles parent ON parent.oid=m.roleid JOIN pg_roles member ON member.oid=m.member WHERE member.rolname='sayyer_runtime'`;
+                for (const membership of memberships) {
+                  if (membership.rolname !== 'sayyer_app') {
+                    const identifier = `"${String(membership.rolname).replaceAll('"', '""')}"`;
+                    await admin.unsafe(`REVOKE ${identifier} FROM sayyer_runtime`);
+                  }
+                }
+              } catch { fail('bootstrap-membership-cleanup'); }
+              try { await admin`GRANT sayyer_app TO sayyer_runtime`; }
+              catch { fail('bootstrap-role-grant'); }
               const suffix = initialUser.includes('.') ? initialUser.slice(initialUser.indexOf('.')) : '';
               runtimeUrl.username = `sayyer_runtime${suffix}`;
               runtimeUrl.password = runtimePassword;
-            } catch {
-              fail('least-privilege-role-bootstrap');
             } finally {
               await admin.end({ timeout: 5 }).catch(() => {});
             }
