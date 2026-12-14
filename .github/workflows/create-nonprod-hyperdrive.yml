@@ -67,6 +67,8 @@ jobs:
           const initialRole = initialUser.split('.')[0];
           if (initialRole !== 'postgres' && !initialRole.startsWith('sayyer_')) fail('least-privilege-role-check');
 
+          const poolerHost = 'aws-0-eu-west-1.pooler.supabase.com';
+          const expectedOriginHosts = new Set([adminUrl.hostname, poolerHost]);
           const api = `https://api.cloudflare.com/client/v4/accounts/${accountId}/hyperdrive/configs`;
           const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
           const listResponse = await fetch(api, { headers });
@@ -79,7 +81,7 @@ jobs:
           if (existing) {
             const origin = existing.origin;
             const same = origin
-              && origin.host === adminUrl.hostname
+              && expectedOriginHosts.has(origin.host)
               && origin.database === decodeURIComponent(adminUrl.pathname.slice(1))
               && String(origin.user || '').split('.')[0] === (initialRole === 'postgres' ? 'sayyer_runtime' : initialRole);
             if (!same || typeof existing.id !== 'string') fail('existing-hyperdrive-safety-check');
@@ -92,7 +94,29 @@ jobs:
 
           let runtimeUrl = new URL(adminUrl.href);
           if (initialRole === 'postgres') {
-            const admin = postgres(adminUrl.href, { max: 1, connect_timeout: 15, idle_timeout: 5, ssl: 'require', prepare: false });
+            const adminCandidates = [new URL(adminUrl.href)];
+            if (adminUrl.hostname === `db.${projectRef}.supabase.co`) {
+              const pooled = new URL(adminUrl.href);
+              pooled.hostname = poolerHost;
+              pooled.port = '5432';
+              pooled.username = `postgres.${projectRef}`;
+              adminCandidates.push(pooled);
+            }
+            let admin;
+            let connectedAdminUrl;
+            for (const candidate of adminCandidates) {
+              const attempt = postgres(candidate.href, { max: 1, connect_timeout: 10, idle_timeout: 5, ssl: 'require', prepare: false });
+              try {
+                await attempt`SELECT 1`;
+                admin = attempt;
+                connectedAdminUrl = candidate;
+                break;
+              } catch {
+                await attempt.end({ timeout: 2 }).catch(() => {});
+              }
+            }
+            if (!admin) fail('bootstrap-admin-connect');
+            runtimeUrl = new URL(connectedAdminUrl.href);
             const runtimePassword = randomBytes(36).toString('base64url');
             const sqlLiteral = `'${runtimePassword}'`;
             try {
@@ -119,7 +143,10 @@ jobs:
               } catch { fail('bootstrap-membership-cleanup'); }
               try { await admin`GRANT sayyer_app TO sayyer_runtime`; }
               catch { fail('bootstrap-role-grant'); }
-              const suffix = initialUser.includes('.') ? initialUser.slice(initialUser.indexOf('.')) : '';
+              const adminUsername = decodeURIComponent(connectedAdminUrl.username);
+              const suffix = connectedAdminUrl.hostname.endsWith('.pooler.supabase.com')
+                ? `.${projectRef}`
+                : (adminUsername.includes('.') ? adminUsername.slice(adminUsername.indexOf('.')) : '');
               runtimeUrl.username = `sayyer_runtime${suffix}`;
               runtimeUrl.password = runtimePassword;
             } finally {
