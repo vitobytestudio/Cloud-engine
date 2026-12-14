@@ -1,5 +1,19 @@
 import { encryptField, fieldKeyringFromEnv } from './field-crypto.js';
 import { hasConfiguredAiProvider, merchantAgentAudioReply, merchantAgentReply } from './merchant-agent.js';
+import { postgresTenantBackendEnabled, withHyperdriveClient } from './database/postgres/hyperdrive-client.js';
+import { initializeTenantData, removeTenantDataRegistry, tenantDataBackendConfigured } from './database/tenant-data-backend.js';
+import {
+  archiveTenantProduct,
+  adjustTenantStock,
+  createTenantProduct,
+  createTenantProductAndPurchase,
+  loadTenantSalesTrend,
+  loadTenantWorkspace,
+  recordTenantInvoiceAction,
+  TenantDataError,
+  updateTenantProduct,
+  voidTenantInvoice,
+} from './database/postgres/tenant-repository.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -202,7 +216,7 @@ function inputCookie(response, cookie) {
 
 async function register(request, env) {
   if (!originAllowed(request, env)) return json({ error: 'forbidden_origin' }, 403);
-  if (!env.CONTROL_PLANE_DB || !env.TENANT_DATA_DB || !env.SESSION_SECRET || !env.INITIAL_TENANT_SHARD_KEY) return json({ error: 'registration_unavailable' }, 503);
+  if (!env.CONTROL_PLANE_DB || !tenantDataBackendConfigured(env) || !env.SESSION_SECRET || !env.INITIAL_TENANT_SHARD_KEY) return json({ error: 'registration_unavailable' }, 503);
   const now = Math.floor(Date.now() / 1000);
   const attemptKey = await ipFingerprint(request, env, 'register');
   if (!await allowAttempt(env.CONTROL_PLANE_DB, attemptKey, now)) return json({ error: 'too_many_attempts' }, 429, { 'Retry-After': '1800' });
@@ -244,7 +258,7 @@ async function register(request, env) {
   const started = new Date().toISOString();
   const ends = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
   try {
-    await env.TENANT_DATA_DB.prepare('INSERT INTO tenant_state (tenant_id) VALUES (?1)').bind(storeId).run();
+    await initializeTenantData(env, storeId);
     await env.CONTROL_PLANE_DB.batch([
       env.CONTROL_PLANE_DB.prepare(`INSERT INTO stores
         (store_id, slug, display_name, owner_name_ciphertext, owner_contact_ciphertext, encryption_key_version,
@@ -263,7 +277,7 @@ async function register(request, env) {
         .bind(crypto.randomUUID(), storeId, `signup-${crypto.randomUUID()}`),
     ]);
   } catch {
-    try { await env.TENANT_DATA_DB.prepare('DELETE FROM tenant_state WHERE tenant_id = ?1').bind(storeId).run(); } catch {}
+    try { await removeTenantDataRegistry(env, storeId); } catch {}
     return json({ error: 'registration_failed' }, 503);
   }
   const account = { merchant_id: merchantId, store_id: storeId, session_version: 1 };
@@ -308,6 +322,9 @@ async function login(request, env) {
 }
 
 async function loadSalesTrend(env, session, range) {
+  if (postgresTenantBackendEnabled(env)) {
+    return withHyperdriveClient(env, client => loadTenantSalesTrend(client, session.store, range));
+  }
   if (!env.TENANT_DATA_DB) throw new Error('data_unavailable');
   const periods = {
     day: {
@@ -345,6 +362,9 @@ async function loadSalesTrend(env, session, range) {
 }
 
 async function loadWorkspace(env, session) {
+  if (postgresTenantBackendEnabled(env)) {
+    return withHyperdriveClient(env, client => loadTenantWorkspace(client, session.store));
+  }
   if (!env.TENANT_DATA_DB) throw new Error('data_unavailable');
   const id = session.store;
   const [stats, products, sales, purchases] = await Promise.all([
@@ -529,6 +549,76 @@ async function requestWhatsAppPayment(request, env, session) {
   return json({ paymentPending: true });
 }
 
+async function applyPostgresTenantAction(request, env, session, action) {
+  const tenantId = session.store;
+  const requestId = crypto.randomUUID();
+  const auditId = crypto.randomUUID();
+  try {
+    return await withHyperdriveClient(env, async client => {
+      if (action.type === 'create_product_and_purchase') {
+        const productId = crypto.randomUUID();
+        const purchaseId = crypto.randomUUID();
+        const idempotencyKey = crypto.randomUUID();
+        await createTenantProductAndPurchase(client, tenantId, {
+          ...action, productId, purchaseId, idempotencyKey, actorId: session.sub,
+          requestId, productAuditId: auditId, purchaseAuditId: crypto.randomUUID(), movementId: crypto.randomUUID(),
+        });
+        return json({ ok: true, action: 'product.created_and_purchased', productId, purchaseId }, 201);
+      }
+      if (action.type === 'create_product') {
+        const productId = crypto.randomUUID();
+        await createTenantProduct(client, tenantId, {
+          ...action, productId, actorId: session.sub, requestId, auditId, movementId: crypto.randomUUID(),
+        });
+        return json({ ok: true, action: 'product.created', productId }, 201);
+      }
+      if (action.type === 'update_product') {
+        await updateTenantProduct(client, tenantId, {
+          ...action, auditId, actorId: session.sub, requestId,
+        });
+        return json({ ok: true, action: 'product.updated' });
+      }
+      if (action.type === 'archive_product') {
+        await archiveTenantProduct(client, tenantId, {
+          productId: action.productId, auditId, actorId: session.sub, requestId,
+        });
+        return json({ ok: true, action: 'product.archived' });
+      }
+      if (action.type === 'void_sale' || action.type === 'void_purchase') {
+        await voidTenantInvoice(client, tenantId, {
+          type: action.type === 'void_sale' ? 'sale' : 'purchase', recordId: action.recordId,
+          auditId, actorId: session.sub, requestId, occurredAt: new Date().toISOString(),
+        });
+        return json({ ok: true, action: action.type === 'void_sale' ? 'sale.voided' : 'purchase.voided', recordId: action.recordId });
+      }
+      if (action.type === 'record_sale' || action.type === 'record_purchase') {
+        const recordId = crypto.randomUUID();
+        await recordTenantInvoiceAction(client, tenantId, {
+          type: action.type === 'record_sale' ? 'sale' : 'purchase',
+          recordId, idempotencyKey: crypto.randomUUID(), occurredAt: action.occurredAt,
+          actorId: session.sub, supplierName: action.supplierName, items: action.items,
+        });
+        return json({ ok: true, action: action.type === 'record_sale' ? 'sale.created' : 'purchase.created', recordId });
+      }
+      if (action.type === 'adjust_stock') {
+        const result = await adjustTenantStock(client, tenantId, {
+          productId: action.productId, delta: action.delta, auditId, actorId: session.sub,
+          requestId, movementId: crypto.randomUUID(), occurredAt: new Date().toISOString(),
+        });
+        return json({ ok: true, action: 'inventory.adjusted', stock: result.stock });
+      }
+      return json({ error: 'invalid_action' }, 400);
+    });
+  } catch (error) {
+    if (error instanceof TenantDataError) {
+      if (error.code === 'product_not_found') return json({ error: 'product_not_found' }, 404);
+      if (error.code === 'record_not_found_or_already_voided') return json({ error: 'record_not_found_or_already_voided' }, 404);
+      if (error.code === 'stock_conflict') return json({ error: 'stock_conflict' }, 409);
+    }
+    return json({ error: 'action_failed' }, 409);
+  }
+}
+
 async function applyAgentAction(request, env, session) {
   if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
   const body = await readJson(request, 4096);
@@ -548,6 +638,7 @@ async function applyAgentAction(request, env, session) {
       displayName: action.displayName ?? session.storeInfo.display_name,
       theme: action.theme ?? session.storeInfo.theme ?? 'orange' } });
   }
+  if (postgresTenantBackendEnabled(env)) return applyPostgresTenantAction(request, env, session, action);
   if (action.type === 'create_product_and_purchase') {
     const productId = crypto.randomUUID();
     const purchaseId = crypto.randomUUID();

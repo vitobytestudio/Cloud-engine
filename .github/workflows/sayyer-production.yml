@@ -277,8 +277,24 @@ jobs:
           }
           NODE
 
+  postgres-integration-check:
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[postgres-integration-only]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run deterministic schema, tenant, security, and Worker tests
+        working-directory: platform-core
+        run: npm ci --no-audit --no-fund && npm run check
+      - name: Compile Worker without deploying
+        working-directory: platform-core
+        run: npx --yes wrangler@4.173.1 deploy --dry-run --config wrangler.worker.local.toml
+
   deploy:
-    if: ${{ (github.event_name != 'push' || (!contains(github.event.head_commit.message, '[ai-smoke-only]') && !contains(github.event.head_commit.message, '[d1-capacity-probe-only]'))) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health' && inputs.mode != 'backup-restore-drill' && inputs.mode != 'd1-capacity-probe' && inputs.mode != 'retire-legacy-worker' && inputs.mode != 'admin-route-check')) }}
+    if: ${{ (github.event_name != 'push' || (!contains(github.event.head_commit.message, '[ai-smoke-only]') && !contains(github.event.head_commit.message, '[d1-capacity-probe-only]') && !contains(github.event.head_commit.message, '[postgres-integration-only]'))) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health' && inputs.mode != 'backup-restore-drill' && inputs.mode != 'd1-capacity-probe' && inputs.mode != 'retire-legacy-worker' && inputs.mode != 'admin-route-check')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

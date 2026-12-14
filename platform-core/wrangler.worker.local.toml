@@ -2,6 +2,7 @@
 name = "cloud-engine-admin-api-local-test"
 main = "worker.js"
 compatibility_date = "2026-11-29"
+compatibility_flags = ["nodejs_compat"]
 
 [assets]
 directory = "../platform-concept/site"

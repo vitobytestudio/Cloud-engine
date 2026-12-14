@@ -5,6 +5,15 @@ on:
     branches: [arena/0c157bc6-cloud-engine]
     paths:
       - '.github/workflows/create-nonprod-hyperdrive.yml'
+      - 'platform-core/database/postgres/**'
+      - 'platform-core/database/tenant-data-backend.js'
+      - 'platform-core/merchant.js'
+      - 'platform-core/worker.js'
+      - 'platform-core/package.json'
+      - 'platform-core/package-lock.json'
+      - 'platform-core/tests/postgres-tenant-repository.test.mjs'
+      - 'platform-core/tests/hyperdrive-client.test.mjs'
+      - 'platform-core/scripts/prepare-cloudflare-production.mjs'
   workflow_dispatch:
 
 permissions:
@@ -224,44 +233,77 @@ jobs:
             exit 1
           fi
           cat > tests/.hyperdrive-smoke-worker.mjs <<'WORKER'
-          import postgres from 'postgres';
-          let pool;
+          import { withHyperdriveClient } from '../database/postgres/hyperdrive-client.js';
+          import {
+            createTenantProduct,
+            ensureTenantState,
+            loadTenantWorkspace,
+            recordTenantInvoiceAction,
+            voidTenantInvoice,
+          } from '../database/postgres/tenant-repository.js';
+
+          async function removeSyntheticTenant(client, tenantId) {
+            await client.query('BEGIN');
+            try {
+              await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+              for (const table of ['tenant_audit_events', 'inventory_movements', 'sale_items', 'sales',
+                'purchase_items', 'purchases', 'sync_receipts', 'products', 'tenant_state']) {
+                await client.query(`DELETE FROM ${table} WHERE tenant_id = $1`, [tenantId]);
+              }
+              await client.query('COMMIT');
+            } catch (error) {
+              try { await client.query('ROLLBACK'); } catch { /* preserve original failure */ }
+              throw error;
+            }
+          }
+
           export default {
             async fetch(request, env) {
               const url = new URL(request.url);
               if (url.pathname === '/health' && request.method === 'GET') return new Response('ok');
               if (url.pathname !== '/run' || request.method !== 'POST') return new Response('not_found', { status: 404 });
+              const tenant = `remote-smoke-${crypto.randomUUID()}`;
+              const productId = `${tenant}-product`;
+              const saleId = `${tenant}-sale`;
+              let failure = false;
               try {
-                pool ||= postgres(env.TENANT_POSTGRES.connectionString, {
-                  max: 1, idle_timeout: 10, connect_timeout: 10, prepare: false, fetch_types: false,
+                await withHyperdriveClient(env, async client => {
+                  await ensureTenantState(client, tenant);
+                  await createTenantProduct(client, tenant, {
+                    productId, sku: null, name: 'Synthetic Hyperdrive repository smoke test',
+                    description: '', unitCode: 'unit', price: 200, wholesale: null, cost: null, stock: 5,
+                    auditId: crypto.randomUUID(), actorId: 'ci-smoke', requestId: crypto.randomUUID(),
+                    movementId: crypto.randomUUID(),
+                  });
+                  await recordTenantInvoiceAction(client, tenant, {
+                    type: 'sale', recordId: saleId, idempotencyKey: `${tenant}-idempotency-key`,
+                    occurredAt: new Date().toISOString(), actorId: 'ci-smoke',
+                    items: [{ productId, quantity: 2, unitPrice: 200 }],
+                  });
+                  const afterSale = await loadTenantWorkspace(client, tenant);
+                  if (afterSale.products[0]?.stock_on_hand !== 3 || afterSale.summary.sales_total_minor !== 400) {
+                    throw new Error('repository_sale_assertion');
+                  }
+                  await voidTenantInvoice(client, tenant, {
+                    type: 'sale', recordId: saleId, auditId: crypto.randomUUID(),
+                    actorId: 'ci-smoke', requestId: crypto.randomUUID(), occurredAt: new Date().toISOString(),
+                  });
+                  const afterVoid = await loadTenantWorkspace(client, tenant);
+                  if (afterVoid.products[0]?.stock_on_hand !== 5 || afterVoid.summary.sales_total_minor !== 0) {
+                    throw new Error('repository_void_assertion');
+                  }
+                  const otherTenant = await loadTenantWorkspace(client, `${tenant}-other`);
+                  if (otherTenant.products.length !== 0 || otherTenant.sales.length !== 0) {
+                    throw new Error('repository_tenant_isolation_assertion');
+                  }
                 });
-                const tenant = `remote-smoke-${crypto.randomUUID()}`;
-                const product = `${tenant}-product`;
-                const sale = `${tenant}-sale`;
-                const key = `${tenant}-idempotency`;
-                await pool.begin(async tx => {
-                  await tx`SELECT set_config('app.tenant_id', ${tenant}, true)`;
-                  await tx`INSERT INTO tenant_state (tenant_id) VALUES (${tenant})`;
-                  await tx`INSERT INTO products (tenant_id, product_id, name, retail_price_minor, stock_on_hand)
-                    VALUES (${tenant}, ${product}, 'Synthetic Hyperdrive worker smoke test', 200, 5)`;
-                  await tx`INSERT INTO sales (tenant_id, sale_id, occurred_at, idempotency_key)
-                    VALUES (${tenant}, ${sale}, now(), ${key})`;
-                  await tx`INSERT INTO sale_items (tenant_id, sale_id, line_number, product_id, product_name_snapshot, quantity, unit_price_minor)
-                    VALUES (${tenant}, ${sale}, 0, ${product}, 'Synthetic Hyperdrive worker smoke test', 2, 200)`;
-                  await tx`UPDATE products SET stock_on_hand = stock_on_hand - 2
-                    WHERE tenant_id = ${tenant} AND product_id = ${product} AND stock_on_hand >= 2`;
-                  const own = await tx`SELECT stock_on_hand FROM products WHERE tenant_id=${tenant} AND product_id=${product}`;
-                  const foreign = await tx`SELECT count(*)::int AS count FROM products WHERE tenant_id=${`${tenant}-foreign`}`;
-                  if (Number(own[0]?.stock_on_hand) !== 3 || Number(foreign[0]?.count) !== 0) throw new Error('smoke_assertion');
-                  await tx`DELETE FROM sale_items WHERE tenant_id=${tenant} AND sale_id=${sale}`;
-                  await tx`DELETE FROM sales WHERE tenant_id=${tenant} AND sale_id=${sale}`;
-                  await tx`DELETE FROM products WHERE tenant_id=${tenant} AND product_id=${product}`;
-                  await tx`DELETE FROM tenant_state WHERE tenant_id=${tenant}`;
-                });
-                return Response.json({ ok: true, tenantIsolation: true, transactionRollbackSafeCleanup: true });
-              } catch {
-                return Response.json({ error: 'database_smoke_failed' }, { status: 503 });
-              }
+              } catch { failure = true; }
+              try {
+                await withHyperdriveClient(env, client => removeSyntheticTenant(client, tenant));
+              } catch { failure = true; }
+              return failure
+                ? Response.json({ error: 'database_smoke_failed' }, { status: 503 })
+                : Response.json({ ok: true, repository: true, tenantIsolation: true, salesAndVoid: true });
             },
           };
           WORKER

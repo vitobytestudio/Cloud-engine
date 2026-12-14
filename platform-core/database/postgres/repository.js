@@ -1,3 +1,5 @@
+import { withHyperdriveClient } from './hyperdrive-client.js';
+
 const MAX_LINES_PER_INVOICE = 40;
 
 export class TenantInvoiceError extends Error {
@@ -21,6 +23,10 @@ function buildValues(rows, width) {
  * Persist a sale or purchase and every stock/ledger effect atomically.
  * The database RLS context is transaction-local and always server-supplied.
  */
+export async function recordTenantInvoiceThroughHyperdrive(env, input) {
+  return withHyperdriveClient(env, client => recordTenantInvoice(client, input));
+}
+
 export async function recordTenantInvoice(client, input) {
   const { tenantId, type, recordId, idempotencyKey, occurredAt, createdBy, items } = input || {};
   if (typeof tenantId !== 'string' || tenantId.length < 8 || tenantId.length > 64

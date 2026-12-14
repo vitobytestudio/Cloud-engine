@@ -59,12 +59,23 @@ async function ensureDatabase(name) {
   return id;
 }
 
+const tenantBackend = process.env.SAYYER_TENANT_DATA_BACKEND || 'd1';
+if (!['d1', 'postgres'].includes(tenantBackend)) throw new Error('SAYYER_TENANT_DATA_BACKEND must be d1 or postgres.');
+const hyperdriveId = process.env.CLOUDFLARE_HYPERDRIVE_ID;
+if (tenantBackend === 'postgres' && (!hyperdriveId || !/^[A-Za-z0-9_-]{8,64}$/u.test(hyperdriveId))) {
+  throw new Error('PostgreSQL mode requires the Hyperdrive configuration ID; never provide a database URI here.');
+}
 const controlPlaneId = await ensureDatabase('sayyer-control-plane');
 const tenantShardId = await ensureDatabase('sayyer-tenant-shard-primary');
 const origin = `https://${workerName}.${subdomain}.workers.dev`;
+const tenantBackendVar = tenantBackend === 'postgres' ? 'TENANT_DATA_BACKEND = "postgres"\n' : '';
+const hyperdriveBinding = tenantBackend === 'postgres'
+  ? `\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`
+  : '';
 const config = `name = "${workerName}"
 main = "worker.js"
 compatibility_date = "2026-11-29"
+compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 [assets]
@@ -74,7 +85,7 @@ run_worker_first = true
 
 [vars]
 ADMIN_ORIGIN = "${origin}"
-CLOUDFLARE_ACCOUNT_ID = "${accountId}"
+${tenantBackendVar}CLOUDFLARE_ACCOUNT_ID = "${accountId}"
 INITIAL_TENANT_SHARD_KEY = "sayyer-primary"
 FIELD_ENCRYPTION_ACTIVE_VERSION = "1"
 
@@ -92,7 +103,7 @@ binding = "TENANT_DATA_DB"
 database_name = "sayyer-tenant-shard-primary"
 database_id = "${tenantShardId}"
 migrations_dir = "database/tenant-shard-migrations"
-`;
+${hyperdriveBinding}`;
 const root = path.resolve('platform-core');
 await writeFile(path.join(root, 'wrangler.production.generated.toml'), config, { mode: 0o600 });
 if (process.env.GITHUB_OUTPUT) {

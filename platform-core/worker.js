@@ -1,5 +1,6 @@
 import { encryptField, fieldKeyringFromEnv } from './field-crypto.js';
 import { handleMerchantApi, isMerchantWorkspacePath } from './merchant.js';
+import { initializeTenantData, removeTenantDataRegistry, tenantDataBackendConfigured } from './database/tenant-data-backend.js';
 
 const SESSION_COOKIE = '__Host-platform_admin';
 const SESSION_TTL_SECONDS = 8 * 60 * 60;
@@ -290,7 +291,7 @@ async function handleLogin(request, env, nowSeconds) {
 
 async function createTrialStore(request, env, session) {
   if (!validCsrf(request, session, env)) return json({ error: 'csrf_failed' }, 403);
-  if (!env.CONTROL_PLANE_DB || !env.TENANT_DATA_DB || !env.INITIAL_TENANT_SHARD_KEY) {
+  if (!env.CONTROL_PLANE_DB || !tenantDataBackendConfigured(env) || !env.INITIAL_TENANT_SHARD_KEY) {
     return json({ error: 'provisioning_unavailable' }, 503);
   }
   if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) {
@@ -354,7 +355,7 @@ async function createTrialStore(request, env, session) {
   const eventId = crypto.randomUUID();
   const requestId = crypto.randomUUID();
   try {
-    await env.TENANT_DATA_DB.prepare('INSERT INTO tenant_state (tenant_id) VALUES (?1)').bind(storeId).run();
+    await initializeTenantData(env, storeId);
     await env.CONTROL_PLANE_DB.batch([
       env.CONTROL_PLANE_DB.prepare(`
         INSERT INTO stores (
@@ -374,7 +375,7 @@ async function createTrialStore(request, env, session) {
     ]);
   } catch {
     try {
-      await env.TENANT_DATA_DB.prepare('DELETE FROM tenant_state WHERE tenant_id = ?1').bind(storeId).run();
+      await removeTenantDataRegistry(env, storeId);
     } catch {
       // A stray empty tenant registry row is safer than exposing raw database errors.
     }

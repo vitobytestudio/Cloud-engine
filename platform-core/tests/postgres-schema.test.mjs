@@ -8,15 +8,15 @@ import { recordTenantInvoice, TenantInvoiceError } from '../database/postgres/re
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const schema = await readFile(path.join(root, 'database/postgres/migrations/0001_tenant_data.sql'), 'utf8');
+const runtimeRoleMigration = await readFile(path.join(root, 'database/postgres/migrations/0002_runtime_role.sql'), 'utf8');
 
 test('PostgreSQL tenant schema partitions transactional data and enforces RLS isolation', async () => {
   const db = new PGlite();
   try {
     await db.exec(schema);
-    await db.exec(`CREATE ROLE sayyer_app NOLOGIN NOSUPERUSER NOBYPASSRLS;
-      GRANT USAGE ON SCHEMA public TO sayyer_app;
-      GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO sayyer_app;
-      SET ROLE sayyer_app;`);
+    await db.exec(runtimeRoleMigration);
+    await db.exec('SET ROLE sayyer_app;');
+    await assert.rejects(db.query('SELECT * FROM tenant_data_migrations'), /permission denied/iu);
     const partitions = await db.query(`SELECT inhparent::regclass::text AS parent, count(*)::int AS count
       FROM pg_inherits WHERE inhparent::regclass::text IN
         ('products', 'sales', 'sale_items', 'purchases', 'purchase_items', 'inventory_movements', 'sync_receipts', 'tenant_audit_events')
