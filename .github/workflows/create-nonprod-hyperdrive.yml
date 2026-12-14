@@ -29,29 +29,29 @@ jobs:
           const rawConnectionString = process.env.SAYYER_NONPROD_DATABASE_URL;
           if (!token || !rawConnectionString) {
             console.error('Required Cloudflare token or non-production PostgreSQL URL secret is missing; values were not printed.');
-            process.exit(1);
+            process.exit(11);
           }
 
           let connection;
           try { connection = new URL(rawConnectionString); } catch {
             console.error('The database secret is not a valid PostgreSQL URL; its value was not printed.');
-            process.exit(1);
+            process.exit(12);
           }
           if (!['postgres:', 'postgresql:'].includes(connection.protocol)
             || !connection.hostname || !connection.username || !connection.password
             || !connection.pathname || connection.pathname === '/') {
             console.error('The database secret is missing PostgreSQL connection fields; its value was not printed.');
-            process.exit(1);
+            process.exit(13);
           }
           const expectedHost = 'db.ufozzxbzzkhbktrxuiok.supabase.co';
           if (connection.hostname !== expectedHost && !connection.hostname.endsWith('.pooler.supabase.com')) {
             console.error('The database URL does not target the dedicated non-production Supabase project; details were suppressed.');
-            process.exit(1);
+            process.exit(14);
           }
           const role = decodeURIComponent(connection.username).split('.')[0];
           if (role === 'postgres' || !role.startsWith('sayyer_')) {
             console.error('Use a dedicated least-privilege sayyer_* database login, not the postgres owner; URL details were suppressed.');
-            process.exit(1);
+            process.exit(15);
           }
 
           const api = `https://api.cloudflare.com/client/v4/accounts/${accountId}/hyperdrive/configs`;
@@ -60,7 +60,7 @@ jobs:
           const listed = await listResponse.json().catch(() => ({}));
           if (!listResponse.ok || listed.success !== true || !Array.isArray(listed.result)) {
             console.error(`Could not inspect Hyperdrive configurations (HTTP ${listResponse.status}); response details suppressed.`);
-            process.exit(1);
+            process.exit(listResponse.status === 403 ? 16 : 17);
           }
 
           const name = 'sayyer-nonprod-pg';
@@ -73,7 +73,7 @@ jobs:
               && existing.origin.database === decodeURIComponent(connection.pathname.slice(1));
             if (!sameOrigin || typeof existing.id !== 'string') {
               console.error('A Hyperdrive config with the staging name exists but could not be safely verified; it was not modified.');
-              process.exit(1);
+              process.exit(18);
             }
             hyperdriveId = existing.id;
             console.log('Reusing the verified non-production Hyperdrive config; no resource was changed.');
@@ -94,7 +94,7 @@ jobs:
             if (!createdResponse.ok || created.success !== true
               || typeof (created.result?.id || created.result?.uuid) !== 'string') {
               console.error(`Hyperdrive creation failed (HTTP ${createdResponse.status}); response details suppressed.`);
-              process.exit(1);
+              process.exit(createdResponse.status === 403 ? 19 : createdResponse.status === 400 ? 20 : 21);
             }
             hyperdriveId = created.result.id || created.result.uuid;
             console.log('Created the non-production Hyperdrive config; the database URL and API response were not printed.');
@@ -102,7 +102,7 @@ jobs:
 
           if (!/^[0-9a-f-]{36}$/iu.test(hyperdriveId)) {
             console.error('Cloudflare returned an unexpected Hyperdrive ID format.');
-            process.exit(1);
+            process.exit(22);
           }
           await import('node:fs/promises').then(({ appendFile }) => appendFile(process.env.GITHUB_OUTPUT, `hyperdrive_id=${hyperdriveId}\n`));
           await import('node:fs/promises').then(({ appendFile }) => appendFile(process.env.GITHUB_STEP_SUMMARY,
