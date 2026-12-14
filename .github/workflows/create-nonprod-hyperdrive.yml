@@ -347,9 +347,20 @@ jobs:
             echo '::error title=Hyperdrive smoke::No workers.dev preview URL was reported by deploy; logs suppressed.'
             exit 1
           fi
+          worker_host=${worker_url#https://}
+          health_status=000
+          for _ in $(seq 1 12); do
+            health_status=$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' "${worker_url}/health" 2>/dev/null || echo 000)
+            if [[ "$health_status" == 200 ]]; then break; fi
+            sleep 3
+          done
+          if [[ "$health_status" != 200 ]]; then
+            echo "::error title=Hyperdrive smoke::Staging Worker health route at ${worker_host} returned HTTP ${health_status}; no credentials were printed."
+            exit 1
+          fi
           response_file="$RUNNER_TEMP/sayyer-hyperdrive-smoke-response.json"
           response_status=$(curl --silent --show-error --max-time 40 --output "$response_file" --write-out '%{http_code}' --request POST "${worker_url}/run") || {
-            echo '::error title=Hyperdrive smoke::Request transport failed; response details suppressed.'
+            echo "::error title=Hyperdrive smoke::Request transport to ${worker_host} failed; response details suppressed."
             exit 1
           }
           if [[ "$response_status" != 200 ]]; then
