@@ -84,7 +84,7 @@ jobs:
               && expectedOriginHosts.has(origin.host)
               && origin.database === decodeURIComponent(adminUrl.pathname.slice(1))
               && String(origin.user || '').split('.')[0] === (initialRole === 'postgres' ? 'sayyer_runtime' : initialRole);
-            if (!same || typeof existing.id !== 'string') fail('existing-hyperdrive-safety-check');
+            if (!same || typeof existing.id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/u.test(existing.id)) fail('existing-hyperdrive-safety-check');
             await appendFile(process.env.GITHUB_OUTPUT, `hyperdrive_id=${existing.id}\n`);
             await appendFile(process.env.GITHUB_STEP_SUMMARY,
               `Reused existing non-production Hyperdrive config \`${existing.id}\`; no credentials were logged.\n`);
@@ -206,7 +206,7 @@ jobs:
           if (!createdResponse.ok || created.success !== true || typeof hyperdriveId !== 'string') {
             fail('hyperdrive-create', createdResponse.status);
           }
-          if (!/^[0-9a-f-]{36}$/iu.test(hyperdriveId)) fail('hyperdrive-id-validation');
+          if (!/^[A-Za-z0-9_-]{8,64}$/u.test(hyperdriveId)) fail('hyperdrive-id-validation');
           await appendFile(process.env.GITHUB_OUTPUT, `hyperdrive_id=${hyperdriveId}\n`);
           await appendFile(process.env.GITHUB_STEP_SUMMARY,
             `Non-production PostgreSQL login and transactional RLS smoke test succeeded; Hyperdrive config \`${hyperdriveId}\` created. Credentials were not logged.\n`);
