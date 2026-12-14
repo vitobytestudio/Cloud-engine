@@ -307,8 +307,9 @@ jobs:
             },
           };
           WORKER
+          smoke_name="sayyer-nonprod-smoke-${GITHUB_RUN_ID}"
           cat > wrangler.hyperdrive-smoke.generated.toml <<EOF
-          name = "sayyer-nonprod-hyperdrive-smoke"
+          name = "$smoke_name"
           main = "tests/.hyperdrive-smoke-worker.mjs"
           compatibility_date = "2026-11-29"
           compatibility_flags = ["nodejs_compat"]
@@ -318,27 +319,30 @@ jobs:
           binding = "TENANT_POSTGRES"
           id = "$HYPERDRIVE_ID"
           EOF
-          npx --yes wrangler@4.173.1 dev --remote --config wrangler.hyperdrive-smoke.generated.toml --ip 127.0.0.1 --port 8787 > /tmp/sayyer-hyperdrive-smoke.log 2>&1 &
-          wrangler_pid=$!
           cleanup() {
-            kill "$wrangler_pid" 2>/dev/null || true
-            wait "$wrangler_pid" 2>/dev/null || true
+            npx --yes wrangler@4.173.1 delete --config wrangler.hyperdrive-smoke.generated.toml --force >/dev/null 2>&1 || true
             rm -f tests/.hyperdrive-smoke-worker.mjs wrangler.hyperdrive-smoke.generated.toml
           }
           trap cleanup EXIT
-          ready=0
-          for _ in $(seq 1 45); do
-            if curl --silent --fail http://127.0.0.1:8787/health >/dev/null; then ready=1; break; fi
-            if ! kill -0 "$wrangler_pid" 2>/dev/null; then break; fi
-            sleep 2
-          done
-          if [[ "$ready" != 1 ]]; then
-            echo 'The isolated remote Worker preview did not become ready; runtime logs suppressed.'
+          if ! npx --yes wrangler@4.173.1 deploy --config wrangler.hyperdrive-smoke.generated.toml >/tmp/sayyer-hyperdrive-deploy.log 2>&1; then
+            echo 'The isolated non-production Worker deployment failed; deployment logs were suppressed.'
             exit 1
           fi
-          response=$(curl --silent --show-error --fail-with-body --request POST http://127.0.0.1:8787/run)
-          if [[ "$response" != *'"ok":true'* || "$response" != *'"tenantIsolation":true'* ]]; then
-            echo 'The Hyperdrive Worker smoke response was not successful; response body suppressed.'
+          subdomain=$(node --input-type=module <<'NODE'
+          const token = process.env.CLOUDFLARE_API_TOKEN || process.env.CF_API_TOKEN;
+          const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/subdomain`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          const payload = await response.json().catch(() => ({}));
+          const value = payload?.result?.subdomain;
+          if (!response.ok || payload.success !== true || typeof value !== 'string' || !/^[a-z0-9-]+$/u.test(value)) process.exit(1);
+          process.stdout.write(value);
+          NODE
+          )
+          response=$(curl --silent --show-error --fail-with-body --max-time 40 --request POST "https://${smoke_name}.${subdomain}.workers.dev/run")
+          if [[ "$response" != *'"ok":true'* || "$response" != *'"tenantIsolation":true'* || "$response" != *'"salesAndVoid":true'* ]]; then
+            echo 'The Hyperdrive repository smoke response was not successful; response body suppressed.'
             exit 1
           fi
-          echo 'Hyperdrive connection, tenant RLS, and transactional inventory smoke test passed in the isolated remote preview.'
+          echo 'Actual tenant repository operations through Hyperdrive passed; the unique non-production Worker will now be deleted.'
