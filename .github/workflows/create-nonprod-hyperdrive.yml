@@ -38,10 +38,17 @@ jobs:
             process.exit(12);
           }
           if (!['postgres:', 'postgresql:'].includes(connection.protocol)
-            || !connection.hostname || !connection.username || !connection.password
-            || !connection.pathname || connection.pathname === '/') {
-            console.error('The database secret is missing PostgreSQL connection fields; its value was not printed.');
+            || !connection.hostname || !connection.username) {
+            console.error('The secret is not a complete PostgreSQL connection URL; protocol/host/user fields are missing. Its value was not printed.');
             process.exit(13);
+          }
+          if (!connection.password) {
+            console.error('The PostgreSQL connection URL has no password component; its value was not printed.');
+            process.exit(14);
+          }
+          if (!connection.pathname || connection.pathname === '/') {
+            console.error('The PostgreSQL connection URL has no database name; its value was not printed.');
+            process.exit(15);
           }
           const expectedHost = 'db.ufozzxbzzkhbktrxuiok.supabase.co';
           if (connection.hostname !== expectedHost && !connection.hostname.endsWith('.pooler.supabase.com')) {
