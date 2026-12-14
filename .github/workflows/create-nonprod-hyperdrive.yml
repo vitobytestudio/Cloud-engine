@@ -38,8 +38,16 @@ jobs:
           import postgres from 'postgres';
 
           const fail = (stage, status = '') => {
+            const codes = {
+              'secret-presence-check': 31, 'postgres-url-parse': 32, 'postgres-url-shape': 33,
+              'nonprod-host-check': 34, 'least-privilege-role-check': 35,
+              'hyperdrive-list-permission': 36, 'existing-hyperdrive-safety-check': 37,
+              'runtime-group-role-missing': 38, 'least-privilege-role-bootstrap': 39,
+              'postgres-login-or-rls-smoke': 40, 'hyperdrive-create': 41,
+              'hyperdrive-id-validation': 42,
+            };
             console.error(`Non-production setup stopped at ${stage}${status ? ` (HTTP ${status})` : ''}; credentials and response bodies were suppressed.`);
-            process.exit(1);
+            process.exit(codes[stage] || 99);
           };
           const token = process.env.CLOUDFLARE_API_TOKEN;
           const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
