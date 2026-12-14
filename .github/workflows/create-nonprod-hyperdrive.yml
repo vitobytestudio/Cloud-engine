@@ -1,0 +1,110 @@
+name: Configure non-production PostgreSQL Hyperdrive
+
+on:
+  push:
+    branches: [arena/0c157bc6-cloud-engine]
+    paths:
+      - '.github/workflows/create-nonprod-hyperdrive.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  configure-nonprod-hyperdrive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      SAYYER_NONPROD_DATABASE_URL: ${{ secrets.SAYYER_NONPROD_DATABASE_URL }}
+    steps:
+      - name: Validate private connection secret and create or reuse the isolated Hyperdrive config
+        id: hyperdrive
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const rawConnectionString = process.env.SAYYER_NONPROD_DATABASE_URL;
+          if (!token || !rawConnectionString) {
+            console.error('Required Cloudflare token or non-production PostgreSQL URL secret is missing; values were not printed.');
+            process.exit(1);
+          }
+
+          let connection;
+          try { connection = new URL(rawConnectionString); } catch {
+            console.error('The database secret is not a valid PostgreSQL URL; its value was not printed.');
+            process.exit(1);
+          }
+          if (!['postgres:', 'postgresql:'].includes(connection.protocol)
+            || !connection.hostname || !connection.username || !connection.password
+            || !connection.pathname || connection.pathname === '/') {
+            console.error('The database secret is missing PostgreSQL connection fields; its value was not printed.');
+            process.exit(1);
+          }
+          const expectedHost = 'db.ufozzxbzzkhbktrxuiok.supabase.co';
+          if (connection.hostname !== expectedHost && !connection.hostname.endsWith('.pooler.supabase.com')) {
+            console.error('The database URL does not target the dedicated non-production Supabase project; details were suppressed.');
+            process.exit(1);
+          }
+          const role = decodeURIComponent(connection.username).split('.')[0];
+          if (role === 'postgres' || !role.startsWith('sayyer_')) {
+            console.error('Use a dedicated least-privilege sayyer_* database login, not the postgres owner; URL details were suppressed.');
+            process.exit(1);
+          }
+
+          const api = `https://api.cloudflare.com/client/v4/accounts/${accountId}/hyperdrive/configs`;
+          const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+          const listResponse = await fetch(api, { headers });
+          const listed = await listResponse.json().catch(() => ({}));
+          if (!listResponse.ok || listed.success !== true || !Array.isArray(listed.result)) {
+            console.error(`Could not inspect Hyperdrive configurations (HTTP ${listResponse.status}); response details suppressed.`);
+            process.exit(1);
+          }
+
+          const name = 'sayyer-nonprod-pg';
+          const existing = listed.result.find(item => item.name === name);
+          let hyperdriveId;
+          if (existing) {
+            const sameOrigin = existing.origin
+              && existing.origin.host === connection.hostname
+              && String(existing.origin.user || '') === decodeURIComponent(connection.username)
+              && existing.origin.database === decodeURIComponent(connection.pathname.slice(1));
+            if (!sameOrigin || typeof existing.id !== 'string') {
+              console.error('A Hyperdrive config with the staging name exists but could not be safely verified; it was not modified.');
+              process.exit(1);
+            }
+            hyperdriveId = existing.id;
+            console.log('Reusing the verified non-production Hyperdrive config; no resource was changed.');
+          } else {
+            const body = {
+              name,
+              origin: {
+                host: connection.hostname,
+                port: Number(connection.port || 5432),
+                database: decodeURIComponent(connection.pathname.slice(1)),
+                scheme: 'postgres',
+                user: decodeURIComponent(connection.username),
+                password: decodeURIComponent(connection.password),
+              },
+            };
+            const createdResponse = await fetch(api, { method: 'POST', headers, body: JSON.stringify(body) });
+            const created = await createdResponse.json().catch(() => ({}));
+            if (!createdResponse.ok || created.success !== true
+              || typeof (created.result?.id || created.result?.uuid) !== 'string') {
+              console.error(`Hyperdrive creation failed (HTTP ${createdResponse.status}); response details suppressed.`);
+              process.exit(1);
+            }
+            hyperdriveId = created.result.id || created.result.uuid;
+            console.log('Created the non-production Hyperdrive config; the database URL and API response were not printed.');
+          }
+
+          if (!/^[0-9a-f-]{36}$/iu.test(hyperdriveId)) {
+            console.error('Cloudflare returned an unexpected Hyperdrive ID format.');
+            process.exit(1);
+          }
+          await import('node:fs/promises').then(({ appendFile }) => appendFile(process.env.GITHUB_OUTPUT, `hyperdrive_id=${hyperdriveId}\n`));
+          await import('node:fs/promises').then(({ appendFile }) => appendFile(process.env.GITHUB_STEP_SUMMARY,
+            'Non-production Hyperdrive config is ready. The ID is available as a workflow output; connection credentials were not logged.\n'));
+          NODE
