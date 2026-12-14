@@ -342,20 +342,13 @@ jobs:
             echo 'The isolated non-production Worker deployment failed; deployment logs were suppressed.'
             exit 1
           fi
-          subdomain=$(node --input-type=module <<'NODE'
-          const token = process.env.CLOUDFLARE_API_TOKEN || process.env.CF_API_TOKEN;
-          const account = process.env.CLOUDFLARE_ACCOUNT_ID;
-          const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/subdomain`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          const payload = await response.json().catch(() => ({}));
-          const value = payload?.result?.subdomain;
-          if (!response.ok || payload.success !== true || typeof value !== 'string' || !/^[a-z0-9-]+$/u.test(value)) process.exit(1);
-          process.stdout.write(value);
-          NODE
-          )
+          worker_url=$(grep -Eo "https://${smoke_name}\\.[A-Za-z0-9.-]+\\.workers\\.dev" /tmp/sayyer-hyperdrive-deploy.log | tail -n 1)
+          if [[ -z "$worker_url" ]]; then
+            echo '::error title=Hyperdrive smoke::No workers.dev preview URL was reported by deploy; logs suppressed.'
+            exit 1
+          fi
           response_file="$RUNNER_TEMP/sayyer-hyperdrive-smoke-response.json"
-          response_status=$(curl --silent --show-error --max-time 40 --output "$response_file" --write-out '%{http_code}' --request POST "https://${smoke_name}.${subdomain}.workers.dev/run") || {
+          response_status=$(curl --silent --show-error --max-time 40 --output "$response_file" --write-out '%{http_code}' --request POST "${worker_url}/run") || {
             echo '::error title=Hyperdrive smoke::Request transport failed; response details suppressed.'
             exit 1
           }
