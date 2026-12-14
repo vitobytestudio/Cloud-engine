@@ -1,4 +1,4 @@
-name: Check Cloudflare Hyperdrive token access
+name: Check Cloudflare Hyperdrive permissions
 
 on:
   push:
@@ -47,4 +47,21 @@ jobs:
             process.exit(response.status === 403 ? 20 : response.status === 404 ? 21 : 22);
           }
           console.log(`Hyperdrive configuration read permission succeeded; ${payload.result.length} configuration(s) visible. Names, IDs, connection details, and token values were not printed.`);
+
+          // An intentionally incomplete create request checks the account's
+          // Hyperdrive edit authorization before validation; it cannot create
+          // a configuration because required fields are absent.
+          const editProbe = await fetch(
+            `https://api.cloudflare.com/client/v4/accounts/${accountId}/hyperdrive/configs`,
+            { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: '{}' },
+          );
+          if (editProbe.status === 403) {
+            console.error('Hyperdrive read is allowed, but the edit-permission probe was forbidden (HTTP 403).');
+            process.exit(23);
+          }
+          if (![400, 422].includes(editProbe.status)) {
+            console.error(`The non-mutating edit-permission probe returned unexpected HTTP ${editProbe.status}; no response details were printed.`);
+            process.exit(24);
+          }
+          console.log('Hyperdrive edit authorization passed; Cloudflare rejected the intentionally incomplete request, so no configuration was created.');
           NODE
