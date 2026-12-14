@@ -323,12 +323,11 @@ jobs:
           if (login && Buffer.byteLength(login, 'utf8') < 32) throw new Error('Admin login secret must contain at least 32 UTF-8 bytes.');
           const session = process.env.PLATFORM_SESSION_SECRET || '';
           const totp = (process.env.PLATFORM_ADMIN_TOTP_SECRET || '').replace(/=+$/u, '');
-          const encodedKey = process.env.PLATFORM_FIELD_ENCRYPTION_KEY_V1;
-          if (!encodedKey) throw new Error('PLATFORM_FIELD_ENCRYPTION_KEY_V1 is not configured.');
+          const encodedKey = process.env.PLATFORM_FIELD_ENCRYPTION_KEY_V1 || '';
           if (session && Buffer.byteLength(session, 'utf8') < 32) throw new Error('Session secret must contain at least 32 UTF-8 bytes.');
           if (totp && !/^[A-Z2-7]{16,128}$/iu.test(totp)) throw new Error('Optional TOTP secret must be a base32 seed.');
-          const bytes = Buffer.from(encodedKey, 'utf8');
-          if (bytes.byteLength < 32) throw new Error('Field encryption key material must contain at least 32 UTF-8 bytes.');
+          if (encodedKey && Buffer.byteLength(encodedKey, 'utf8') < 32) throw new Error('Field encryption key material must contain at least 32 UTF-8 bytes.');
+          if (!encodedKey) console.log('No GitHub field key supplied; the deployment will preserve the existing Worker key or initialize one once without printing it.');
           NODE
       - name: Verify Cloudflare access
         shell: bash
@@ -342,6 +341,30 @@ jobs:
         env:
           SAYYER_WORKER_NAME: sayyer
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
+      - name: Preserve or initialize the Worker field-encryption key without exposing it
+        shell: bash
+        working-directory: platform-core
+        env:
+          PLATFORM_FIELD_ENCRYPTION_KEY_V1: ${{ secrets.PLATFORM_FIELD_ENCRYPTION_KEY_V1 }}
+        run: |
+          set -euo pipefail
+          secret_names=$(npx --yes wrangler@4.173.1 secret list --config wrangler.production.generated.toml --format json 2>/dev/null || printf '[]')
+          has_key=$(printf '%s' "$secret_names" | node --input-type=module -e '
+            let input=""; for await (const chunk of process.stdin) input+=chunk;
+            try { const list=JSON.parse(input); process.stdout.write(String(Array.isArray(list) && list.some(item=>item?.name === "FIELD_ENCRYPTION_KEY_V1"))); }
+            catch { process.stdout.write("false"); }
+          ')
+          if [[ "$has_key" == true ]]; then
+            echo '::notice::Existing Worker field-encryption key preserved; no key rotation was attempted.'
+          else
+            field_key="$PLATFORM_FIELD_ENCRYPTION_KEY_V1"
+            if [[ -z "$field_key" ]]; then
+              field_key=$(node --input-type=module -e 'import { randomBytes } from "node:crypto"; process.stdout.write(randomBytes(32).toString("base64url"))')
+            fi
+            printf '%s' "$field_key" | npx --yes wrangler@4.173.1 secret put FIELD_ENCRYPTION_KEY_V1 --config wrangler.production.generated.toml >/dev/null
+            unset field_key
+            echo '::notice::A missing field-encryption key was initialized as a protected Worker secret; its value was not printed.'
+          fi
       - name: Apply control-plane and tenant-shard migrations to the new production databases
         working-directory: platform-core
         run: |
@@ -382,7 +405,6 @@ jobs:
             node --input-type=module -e "import { createHash } from 'node:crypto'; process.stdout.write(createHash('sha256').update('cloud-engine:session-signing:v1:').update(process.env.PLATFORM_ADMIN_LOGIN_SECRET).digest('base64url'))" | npx --yes wrangler@4.173.1 secret put SESSION_SECRET --config wrangler.production.generated.toml >/dev/null
             echo '::notice::Derived a stable, domain-separated session-signing secret from the configured high-entropy owner secret.'
           fi
-          printf '%s' "$PLATFORM_FIELD_ENCRYPTION_KEY_V1" | npx --yes wrangler@4.173.1 secret put FIELD_ENCRYPTION_KEY_V1 --config wrangler.production.generated.toml >/dev/null
           if [[ -n "$PLATFORM_ADMIN_TOTP_SECRET" ]]; then
             printf '%s' "$PLATFORM_ADMIN_TOTP_SECRET" | npx --yes wrangler@4.173.1 secret put ADMIN_TOTP_SECRET --config wrangler.production.generated.toml >/dev/null
           fi
