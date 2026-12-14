@@ -53,12 +53,12 @@ jobs:
           const expectedHost = 'db.ufozzxbzzkhbktrxuiok.supabase.co';
           if (connection.hostname !== expectedHost && !connection.hostname.endsWith('.pooler.supabase.com')) {
             console.error('The database URL does not target the dedicated non-production Supabase project; details were suppressed.');
-            process.exit(14);
+            process.exit(17);
           }
           const role = decodeURIComponent(connection.username).split('.')[0];
           if (role === 'postgres' || !role.startsWith('sayyer_')) {
             console.error('Use a dedicated least-privilege sayyer_* database login, not the postgres owner; URL details were suppressed.');
-            process.exit(15);
+            process.exit(16);
           }
 
           const api = `https://api.cloudflare.com/client/v4/accounts/${accountId}/hyperdrive/configs`;
