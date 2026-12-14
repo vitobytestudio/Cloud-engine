@@ -43,8 +43,8 @@ jobs:
           );
           const payload = await response.json().catch(() => ({}));
           if (!response.ok || payload.success !== true || !Array.isArray(payload.result)) {
-            console.error(`Hyperdrive configuration read was not authorized or failed (HTTP ${response.status}); response details suppressed.`);
-            process.exit(2);
+            console.error(`Hyperdrive configuration read failed with HTTP ${response.status}; response details suppressed.`);
+            process.exit(response.status === 403 ? 20 : response.status === 404 ? 21 : 22);
           }
           console.log(`Hyperdrive configuration read permission succeeded; ${payload.result.length} configuration(s) visible. Names, IDs, connection details, and token values were not printed.`);
           NODE
