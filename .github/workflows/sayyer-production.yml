@@ -374,7 +374,31 @@ jobs:
           npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state) VALUES ('sayyer-primary', 'ready')"
       - name: Deploy the Sayyer Worker and dashboard
         working-directory: platform-core
-        run: npx --yes wrangler@4.173.1 deploy --config wrangler.production.generated.toml
+        shell: bash
+        run: |
+          set -euo pipefail
+          deploy_log="$RUNNER_TEMP/sayyer-wrangler-deploy.log"
+          if ! npx --yes wrangler@4.173.1 deploy --config wrangler.production.generated.toml >"$deploy_log" 2>&1; then
+            safe_reason=$(node --input-type=module -e '
+              import { readFileSync } from "node:fs";
+              const text = readFileSync(process.argv[1], "utf8");
+              const code = text.match(/(?:error code|code).{0,12}([0-9]{3,6})/iu)?.[1];
+              const reason = /permission|unauthori[sz]ed|authentication|token/iu.test(text)
+                ? "Cloudflare rejected deployment authorization"
+                : /size limit|too large|exceeds.*size/iu.test(text)
+                  ? "Worker package exceeded a deployment size limit"
+                  : /asset|static content/iu.test(text)
+                    ? "Static asset upload failed"
+                    : /compatibility|configuration|toml/iu.test(text)
+                      ? "Worker configuration was rejected"
+                      : "Wrangler deployment failed";
+              process.stdout.write(code ? reason + " (Cloudflare code " + code + ")" : reason);
+            ' "$deploy_log")
+            echo "::error title=Production deploy::$safe_reason; detailed output suppressed."
+            exit 1
+          fi
+          rm -f "$deploy_log"
+          echo 'Production Worker deployment command completed successfully.'
       - name: Install protected Worker secrets
         shell: bash
         working-directory: platform-core
