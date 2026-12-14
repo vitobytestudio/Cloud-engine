@@ -5,6 +5,15 @@ const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
 const apiToken = process.env.CLOUDFLARE_API_TOKEN;
 if (!accountId || !apiToken) throw new Error('Cloudflare deployment credentials are not configured.');
 
+const tenantBackend = process.env.SAYYER_TENANT_DATA_BACKEND || 'd1';
+if (!['d1', 'postgres'].includes(tenantBackend)) throw new Error('SAYYER_TENANT_DATA_BACKEND must be d1 or postgres.');
+const hyperdriveId = process.env.CLOUDFLARE_HYPERDRIVE_ID;
+if (tenantBackend === 'postgres'
+  && (process.env.SAYYER_POSTGRES_CUTOVER_APPROVED !== 'yes'
+    || !hyperdriveId || !/^[A-Za-z0-9_-]{8,64}$/u.test(hyperdriveId))) {
+  throw new Error('Production PostgreSQL requires an explicit cutover approval and Hyperdrive ID; D1 remains the safe default.');
+}
+
 const apiRoot = `https://api.cloudflare.com/client/v4/accounts/${accountId}`;
 async function cloudflare(pathname, options = {}) {
   const response = await fetch(`${apiRoot}${pathname}`, {
@@ -59,12 +68,6 @@ async function ensureDatabase(name) {
   return id;
 }
 
-const tenantBackend = process.env.SAYYER_TENANT_DATA_BACKEND || 'd1';
-if (!['d1', 'postgres'].includes(tenantBackend)) throw new Error('SAYYER_TENANT_DATA_BACKEND must be d1 or postgres.');
-const hyperdriveId = process.env.CLOUDFLARE_HYPERDRIVE_ID;
-if (tenantBackend === 'postgres' && (!hyperdriveId || !/^[A-Za-z0-9_-]{8,64}$/u.test(hyperdriveId))) {
-  throw new Error('PostgreSQL mode requires the Hyperdrive configuration ID; never provide a database URI here.');
-}
 const controlPlaneId = await ensureDatabase('sayyer-control-plane');
 const tenantShardId = await ensureDatabase('sayyer-tenant-shard-primary');
 const origin = `https://${workerName}.${subdomain}.workers.dev`;

@@ -11,6 +11,14 @@ Cloud-engine keeps D1 as the default and uses it for the control plane. Tenant i
 5. Run `npm run check` for deterministic PGlite coverage. Then run a separate disposable-environment smoke test that verifies migrations, tenant isolation, and register/product/sale/purchase/void flows through the Worker. Use synthetic records only, and delete the disposable resources after collecting results. The repository's tests do not claim that a live provider connection has been verified.
 6. Compare latency, error rates, storage, and actual provider billing/usage for the full trial period before proposing any migration. Do not infer monthly capacity from D1 `rows_written` or turn a synthetic benchmark into a guaranteed quota. A D1-to-PostgreSQL data migration is not included; no existing tenant data is copied by this backend switch.
 
+## Production ownership and cutover gate
+
+The intended hybrid split is documented in `PRODUCTION-ROLLOUT-PLAN.md`: D1 owns merchant identity, authentication, subscriptions, control-plane state, and shard assignment; Supabase PostgreSQL through Hyperdrive owns tenant inventory and transactional records. Supabase is not called directly by the browser. The Supabase project and Hyperdrive already exercised for this work are non-production only.
+
+The current `TENANT_DATA_BACKEND` setting is global to a Worker, not per-tenant. Existing tenant records in D1 have not been exported or copied to PostgreSQL. Enabling PostgreSQL on the production Worker before adding trusted per-tenant routing and a verified migration/reconciliation/rollback path would make existing tenant data appear missing. The production configuration generator now refuses PostgreSQL mode unless an explicit `SAYYER_POSTGRES_CUTOVER_APPROVED=yes` and valid Hyperdrive ID are supplied; the production workflow supplies neither and remains D1-backed.
+
+`npm run check` exercises the repository against local PostgreSQL-compatible fixtures; the managed non-production workflow separately verifies role/RLS behavior and Hyperdrive connectivity. Neither check is a production data migration, a live production repository test, or a managed capacity guarantee. See the rollout plan for the required gates.
+
 ## Current boundaries
 
 - D1 remains the default; existing production configurations remain unchanged.

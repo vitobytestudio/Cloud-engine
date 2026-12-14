@@ -45,6 +45,13 @@ jobs:
           import { randomBytes } from 'node:crypto';
           import { appendFile } from 'node:fs/promises';
           import postgres from 'postgres';
+          import {
+            createTenantProduct,
+            ensureTenantState,
+            loadTenantWorkspace,
+            recordTenantInvoiceAction,
+            voidTenantInvoice,
+          } from './database/postgres/tenant-repository.js';
 
           const fail = (stage, status = '') => {
             const codes = {
@@ -55,6 +62,7 @@ jobs:
               'bootstrap-runtime-role': 40, 'bootstrap-membership-cleanup': 41,
               'bootstrap-role-grant': 42, 'postgres-login-or-rls-smoke': 43,
               'hyperdrive-create': 44, 'hyperdrive-id-validation': 45,
+              'tenant-repository-smoke': 46,
             };
             console.error(`Non-production setup stopped at ${stage}${status ? ` (HTTP ${status})` : ''}; credentials and response bodies were suppressed.`);
             process.exit(codes[stage] || 99);
@@ -196,6 +204,72 @@ jobs:
           } finally {
             await runtime.end({ timeout: 5 }).catch(() => {});
           }
+
+          // Exercise the production tenant repository against the managed non-production
+          // database using the least-privilege login, then remove every synthetic row.
+          const repoRuntime = postgres(runtimeUrl.href, { max: 1, connect_timeout: 15, idle_timeout: 5, ssl: 'require', prepare: false });
+          const repoTenant = `repo-smoke-${process.env.GITHUB_RUN_ID || Date.now()}`;
+          const repoProduct = `${repoTenant}-product`;
+          const repoSale = `${repoTenant}-sale`;
+          let repositorySmokeFailed = false;
+          let repoConnection;
+          try {
+            repoConnection = await repoRuntime.reserve();
+            const client = {
+              async query(text, values = []) {
+                const rows = await repoConnection.unsafe(text, values);
+                return { rows, rowCount: Number(rows.count ?? rows.length) };
+              },
+            };
+            await ensureTenantState(client, repoTenant);
+            await createTenantProduct(client, repoTenant, {
+              productId: repoProduct, sku: null, name: 'Synthetic repository integration product',
+              description: '', unitCode: 'unit', price: 125, wholesale: null, cost: null, stock: 9,
+              movementId: `${repoTenant}-opening`, auditId: `${repoTenant}-product-audit`,
+              actorId: 'ci-smoke', requestId: `${repoTenant}-product-request`,
+            });
+            await recordTenantInvoiceAction(client, repoTenant, {
+              type: 'sale', recordId: repoSale, idempotencyKey: `${repoTenant}-idempotency-key`,
+              occurredAt: new Date().toISOString(), actorId: 'ci-smoke',
+              items: [{ productId: repoProduct, quantity: 2, unitPrice: 125 }],
+            });
+            const afterSale = await loadTenantWorkspace(client, repoTenant);
+            if (afterSale.products[0]?.stock_on_hand !== 7 || afterSale.summary.sales_total_minor !== 250) {
+              throw new Error('repository_sale_assertion');
+            }
+            const otherTenant = await loadTenantWorkspace(client, `${repoTenant}-other`);
+            if (otherTenant.products.length !== 0 || otherTenant.sales.length !== 0) {
+              throw new Error('repository_isolation_assertion');
+            }
+            await voidTenantInvoice(client, repoTenant, {
+              type: 'sale', recordId: repoSale, auditId: `${repoTenant}-void-audit`,
+              actorId: 'ci-smoke', requestId: `${repoTenant}-void-request`, occurredAt: new Date().toISOString(),
+            });
+            const afterVoid = await loadTenantWorkspace(client, repoTenant);
+            if (afterVoid.products[0]?.stock_on_hand !== 9 || afterVoid.summary.sales_total_minor !== 0) {
+              throw new Error('repository_void_assertion');
+            }
+          } catch {
+            repositorySmokeFailed = true;
+          }
+          try {
+            if (repoConnection) {
+              await repoConnection.unsafe('BEGIN');
+              await repoConnection.unsafe("SELECT set_config('app.tenant_id', $1, true)", [repoTenant]);
+              for (const table of ['tenant_audit_events', 'inventory_movements', 'sale_items', 'sales',
+                'purchase_items', 'purchases', 'sync_receipts', 'products', 'tenant_state']) {
+                await repoConnection.unsafe(`DELETE FROM ${table} WHERE tenant_id = $1`, [repoTenant]);
+              }
+              await repoConnection.unsafe('COMMIT');
+            }
+          } catch {
+            repositorySmokeFailed = true;
+            if (repoConnection) await repoConnection.unsafe('ROLLBACK').catch(() => {});
+          } finally {
+            repoConnection?.release();
+            await repoRuntime.end({ timeout: 5 }).catch(() => {});
+          }
+          if (repositorySmokeFailed) fail('tenant-repository-smoke');
 
           const originUser = decodeURIComponent(runtimeUrl.username);
           const config = {

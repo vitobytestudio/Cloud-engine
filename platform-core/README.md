@@ -8,6 +8,10 @@ The Wrangler files in this directory use deliberately local-only commands and pl
 
 No admin password, merchant password, AI credential, login secret, or session secret belongs in SQL, source code, or logs. Worker credentials are supplied as Cloudflare Worker Secrets; GitHub Secrets are only the protected deployment source. Merchant passwords are salted PBKDF2 hashes. Optional merchant owner name/contact fields are encrypted with `field-crypto.js` (AES-256-GCM, random nonces, context binding, versioned keys). AI model cooldown records retain only a keyed-credential fingerprint and provider/model health metadata, never provider credentials.
 
+## Production rollout plan
+
+The proposed hybrid ownership (D1 control plane + Supabase PostgreSQL tenant transactions), current migration blocker, and production cutover gates are documented in [`PRODUCTION-ROLLOUT-PLAN.md`](./PRODUCTION-ROLLOUT-PLAN.md). PostgreSQL remains staged and is not activated for production; the deployment generator requires an explicit cutover approval flag and a Hyperdrive ID before it can emit a PostgreSQL production binding.
+
 ## Schemas
 
 - `database/control-plane.sql` is the current fresh-install schema snapshot; `database/control-plane-migrations/` carries ordered changes `0001` through `0004` (admin TOTP replay protection, merchant accounts/throttling, and AI model health). This plane holds the owner identity, merchant/store registry and trial metadata, shard assignments, payment/subscription metadata, audit, login throttling, and model cooldown metadata.
