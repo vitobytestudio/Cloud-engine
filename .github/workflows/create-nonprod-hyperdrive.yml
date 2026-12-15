@@ -232,6 +232,7 @@ jobs:
             echo 'No safe Hyperdrive ID was returned; refusing to start the remote preview.'
             exit 1
           fi
+          probe_token=$(node --input-type=module -e 'import { randomBytes } from "node:crypto"; process.stdout.write(randomBytes(32).toString("base64url"))')
           cat > tests/.hyperdrive-smoke-worker.mjs <<'WORKER'
           import postgres from 'postgres';
           let pool;
@@ -240,11 +241,15 @@ jobs:
               const url = new URL(request.url);
               if (url.pathname === '/health' && request.method === 'GET') return new Response('ok');
               if (url.pathname !== '/run' || request.method !== 'POST') return new Response('not_found', { status: 404 });
+              if (!env.PROBE_TOKEN || request.headers.get('Authorization') !== `Bearer ${env.PROBE_TOKEN}`) {
+                return new Response('not_found', { status: 404 });
+              }
               try {
                 pool ||= postgres(env.TENANT_POSTGRES.connectionString, {
                   max: 1, idle_timeout: 10, connect_timeout: 10, prepare: false, fetch_types: false,
                 });
                 const tenant = `remote-smoke-${crypto.randomUUID()}`;
+                let connectionDiagnostics;
                 const product = `${tenant}-product`;
                 const sale = `${tenant}-sale`;
                 const key = `${tenant}-idempotency`;
@@ -261,13 +266,22 @@ jobs:
                     WHERE tenant_id = ${tenant} AND product_id = ${product} AND stock_on_hand >= 2`;
                   const own = await tx`SELECT stock_on_hand FROM products WHERE tenant_id=${tenant} AND product_id=${product}`;
                   const foreign = await tx`SELECT count(*)::int AS count FROM products WHERE tenant_id=${`${tenant}-foreign`}`;
+                  const diagnostics = await tx`SELECT inet_client_addr()::text AS peer_ip,
+                    (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()) AS tls_enabled`;
+                  connectionDiagnostics = diagnostics[0];
                   if (Number(own[0]?.stock_on_hand) !== 3 || Number(foreign[0]?.count) !== 0) throw new Error('smoke_assertion');
                   await tx`DELETE FROM sale_items WHERE tenant_id=${tenant} AND sale_id=${sale}`;
                   await tx`DELETE FROM sales WHERE tenant_id=${tenant} AND sale_id=${sale}`;
                   await tx`DELETE FROM products WHERE tenant_id=${tenant} AND product_id=${product}`;
                   await tx`DELETE FROM tenant_state WHERE tenant_id=${tenant}`;
                 });
-                return Response.json({ ok: true, tenantIsolation: true, transactionRollbackSafeCleanup: true });
+                return Response.json({
+                  ok: true,
+                  tenantIsolation: true,
+                  transactionRollbackSafeCleanup: true,
+                  dbPeerIp: connectionDiagnostics?.peer_ip || null,
+                  tlsEnabled: connectionDiagnostics?.tls_enabled === true,
+                });
               } catch {
                 return Response.json({ error: 'database_smoke_failed' }, { status: 503 });
               }
@@ -280,6 +294,9 @@ jobs:
           compatibility_date = "2026-11-29"
           compatibility_flags = ["nodejs_compat"]
           workers_dev = true
+
+          [vars]
+          PROBE_TOKEN = "$probe_token"
 
           [[hyperdrive]]
           binding = "TENANT_POSTGRES"
@@ -303,9 +320,17 @@ jobs:
             echo 'The isolated remote Worker preview did not become ready; runtime logs suppressed.'
             exit 1
           fi
-          response=$(curl --silent --show-error --fail-with-body --request POST http://127.0.0.1:8787/run)
-          if [[ "$response" != *'"ok":true'* || "$response" != *'"tenantIsolation":true'* ]]; then
-            echo 'The Hyperdrive Worker smoke response was not successful; response body suppressed.'
-            exit 1
-          fi
-          echo 'Hyperdrive connection, tenant RLS, and transactional inventory smoke test passed in the isolated remote preview.'
+          response=$(curl --silent --show-error --fail-with-body --request POST \
+            -H "Authorization: Bearer $probe_token" http://127.0.0.1:8787/run)
+          diagnostics=$(printf '%s' "$response" | node --input-type=module -e '
+            import { isIP } from "node:net";
+            let input=""; for await (const chunk of process.stdin) input+=chunk;
+            const result=JSON.parse(input);
+            if (result.ok !== true || result.tenantIsolation !== true || result.transactionRollbackSafeCleanup !== true || result.tlsEnabled !== true || !isIP(result.dbPeerIp || "")) process.exit(1);
+            process.stdout.write(`${result.dbPeerIp}\t${result.tlsEnabled}`);
+          ')
+          IFS=$'\t' read -r db_peer_ip tls_enabled <<< "$diagnostics"
+          unset probe_token
+          echo "::notice title=Hyperdrive PostgreSQL connection::Verified TLS in the live Hyperdrive path; observed PostgreSQL peer IP $db_peer_ip."
+          echo "Live Hyperdrive PostgreSQL TLS is enabled; observed database-side connection peer: \`$db_peer_ip\`." >> "$GITHUB_STEP_SUMMARY"
+          echo 'Hyperdrive connection, TLS, tenant RLS, and synthetic transactional write/cleanup smoke test passed in the isolated remote preview.'
