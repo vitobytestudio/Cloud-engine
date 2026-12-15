@@ -1,11 +1,41 @@
 const projectRef = 'ufozzxbzzkhbktrxuiok';
 const token = process.env.SUPABASE_ACCESS_TOKEN
   || process.env.SUPABASE_MANAGEMENT_TOKEN
+  || process.env.SUPABASE_MANAGEMENT_API_TOKEN
+  || process.env.SUPABASE_PROJECT_ACCESS_TOKEN
+  || process.env.SUPABASE_API_TOKEN
   || process.env.SUPABASE_TOKEN
-  || process.env.SUPABASE_PAT;
+  || process.env.SUPABASE_PAT
+  || process.env.SUPABASE_PERSONAL_ACCESS_TOKEN
+  || process.env.SUPABASE_ADMIN_TOKEN;
 
 if (!token) {
-  console.error('Supabase management token is unavailable under the supported GitHub secret names; secret values are never read to logs.');
+  let discovery = 'unavailable';
+  const githubToken = process.env.GITHUB_TOKEN;
+  const repository = process.env.GITHUB_REPOSITORY;
+  if (githubToken && repository) {
+    try {
+      const response = await fetch(`https://api.github.com/repos/${repository}/actions/secrets?per_page=100`, {
+        headers: {
+          Authorization: `Bearer ${githubToken}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+      });
+      if (response.ok) {
+        const payload = await response.json();
+        const names = (Array.isArray(payload.secrets) ? payload.secrets : [])
+          .map(secret => secret.name)
+          .filter(name => typeof name === 'string' && /supabase/i.test(name));
+        discovery = names.length ? names.join(', ') : 'no Supabase-named repository secrets found';
+      } else {
+        discovery = `secret-name listing unavailable (HTTP ${response.status})`;
+      }
+    } catch {
+      discovery = 'secret-name listing unavailable';
+    }
+  }
+  console.error(`Supabase management token is unavailable under supported names; metadata-only lookup: ${discovery}. Secret values were not read or logged.`);
   process.exit(2);
 }
 
