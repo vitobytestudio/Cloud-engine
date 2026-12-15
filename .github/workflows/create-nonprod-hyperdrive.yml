@@ -320,16 +320,28 @@ jobs:
             echo 'The isolated remote Worker preview did not become ready; runtime logs suppressed.'
             exit 1
           fi
-          response=$(curl --silent --show-error --fail-with-body --request POST \
+          http_status=$(curl --silent --show-error -o "$RUNNER_TEMP/hyperdrive-probe-response.json" -w '%{http_code}' --request POST \
             -H "Authorization: Bearer $probe_token" http://127.0.0.1:8787/run)
-          diagnostics=$(printf '%s' "$response" | node --input-type=module -e '
+          if [[ "$http_status" != 200 ]]; then
+            response_code=$(node --input-type=module -e 'import { readFileSync } from "node:fs"; try { const x=JSON.parse(readFileSync(process.argv[1],"utf8")); process.stdout.write(/^[a-z_]{1,40}$/u.test(x.error||"") ? x.error : "invalid_response"); } catch { process.stdout.write("invalid_response"); }' "$RUNNER_TEMP/hyperdrive-probe-response.json")
+            echo "::error title=Hyperdrive smoke::Synthetic Worker probe returned HTTP $http_status ($response_code); no database or secret values were logged."
+            exit 1
+          fi
+          diagnostics=$(node --input-type=module -e '
             import { isIP } from "node:net";
-            let input=""; for await (const chunk of process.stdin) input+=chunk;
-            const result=JSON.parse(input);
-            if (result.ok !== true || result.tenantIsolation !== true || result.transactionRollbackSafeCleanup !== true || result.tlsEnabled !== true || !isIP(result.dbPeerIp || "")) process.exit(1);
-            process.stdout.write(`${result.dbPeerIp}\t${result.tlsEnabled}`);
-          ')
-          IFS=$'\t' read -r db_peer_ip tls_enabled <<< "$diagnostics"
+            import { readFileSync } from "node:fs";
+            const result=JSON.parse(readFileSync(process.argv[1],"utf8"));
+            const failed=[];
+            if(result.ok!==true||result.tenantIsolation!==true||result.transactionRollbackSafeCleanup!==true) failed.push("synthetic_transaction_or_rls");
+            if(result.tlsEnabled!==true) failed.push("tls_not_verified");
+            if(!isIP(result.dbPeerIp||"")) failed.push("database_peer_ip_unavailable");
+            process.stdout.write(JSON.stringify({passed:failed.length===0,failures:failed,ip:isIP(result.dbPeerIp||"")?result.dbPeerIp:null,tls:result.tlsEnabled===true}));
+            if(failed.length) process.exitCode=1;
+          ' "$RUNNER_TEMP/hyperdrive-probe-response.json") || {
+            echo "::error title=Hyperdrive smoke::Synthetic diagnostic failed: $(printf '%s' "$diagnostics" | node --input-type=module -e 'let s="";for await(const c of process.stdin)s+=c;try{const x=JSON.parse(s);process.stdout.write((x.failures||[]).join(",")||"invalid_diagnostic")}catch{process.stdout.write("invalid_diagnostic")}')."
+            exit 1
+          }
+          db_peer_ip=$(printf '%s' "$diagnostics" | node --input-type=module -e 'let s="";for await(const c of process.stdin)s+=c;process.stdout.write(JSON.parse(s).ip)')
           unset probe_token
           echo "::notice title=Hyperdrive PostgreSQL connection::Verified TLS in the live Hyperdrive path; observed PostgreSQL peer IP $db_peer_ip."
           echo "Live Hyperdrive PostgreSQL TLS is enabled; observed database-side connection peer: \`$db_peer_ip\`." >> "$GITHUB_STEP_SUMMARY"
