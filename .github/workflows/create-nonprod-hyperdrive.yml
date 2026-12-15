@@ -222,9 +222,11 @@ jobs:
             fail('hyperdrive-create', createdResponse.status);
           }
           if (!/^[A-Za-z0-9_-]{8,64}$/u.test(hyperdriveId)) fail('hyperdrive-id-validation');
-          await appendFile(process.env.GITHUB_OUTPUT, `hyperdrive_id=${hyperdriveId}\n`);
+          const originPath = runtimeUrl.hostname.endsWith('.pooler.supabase.com') ? 'supabase_pooler' : 'direct_database';
+          const originTlsMode = 'provider_default';
+          await appendFile(process.env.GITHUB_OUTPUT, `hyperdrive_id=${hyperdriveId}\norigin_path=${originPath}\norigin_tls_mode=${originTlsMode}\n`);
           await appendFile(process.env.GITHUB_STEP_SUMMARY,
-            `Non-production PostgreSQL login and transactional RLS smoke test succeeded; Hyperdrive config \`${hyperdriveId}\` created. Credentials were not logged.\n`);
+            `Non-production PostgreSQL login and transactional RLS smoke test succeeded; Hyperdrive config \`${hyperdriveId}\` created. Origin path class=${originPath}; TLS mode metadata=${originTlsMode}. Credentials were not logged.\n`);
           console.log(`Non-production database smoke test and Hyperdrive setup succeeded (config ${hyperdriveId}); no secret values were printed.`);
           NODE
       - name: Exercise Hyperdrive from an isolated remote Worker preview
