@@ -280,7 +280,7 @@ jobs:
                   tenantIsolation: true,
                   transactionRollbackSafeCleanup: true,
                   dbPeerIp: connectionDiagnostics?.peer_ip || null,
-                  tlsEnabled: connectionDiagnostics?.tls_enabled === true,
+                  tlsEnabled: typeof connectionDiagnostics?.tls_enabled === 'boolean' ? connectionDiagnostics.tls_enabled : null,
                 });
               } catch {
                 return Response.json({ error: 'database_smoke_failed' }, { status: 503 });
@@ -331,18 +331,28 @@ jobs:
             import { isIP } from "node:net";
             import { readFileSync } from "node:fs";
             const result=JSON.parse(readFileSync(process.argv[1],"utf8"));
-            const failed=[];
-            if(result.ok!==true||result.tenantIsolation!==true||result.transactionRollbackSafeCleanup!==true) failed.push("synthetic_transaction_or_rls");
-            if(result.tlsEnabled!==true) failed.push("tls_not_verified");
-            if(!isIP(result.dbPeerIp||"")) failed.push("database_peer_ip_unavailable");
-            process.stdout.write(JSON.stringify({passed:failed.length===0,failures:failed,ip:isIP(result.dbPeerIp||"")?result.dbPeerIp:null,tls:result.tlsEnabled===true}));
-            if(failed.length) process.exitCode=1;
+            const failures=[];
+            if(result.ok!==true||result.tenantIsolation!==true||result.transactionRollbackSafeCleanup!==true) failures.push("synthetic_transaction_or_rls");
+            if(result.tlsEnabled===false) failures.push("tls_reported_disabled");
+            const ip=isIP(result.dbPeerIp||"")?result.dbPeerIp:null;
+            const tlsStatus=result.tlsEnabled===true?"verified":result.tlsEnabled===false?"disabled":"not_exposed_by_pooler";
+            process.stdout.write(JSON.stringify({failures,ip,tlsStatus}));
+            if(failures.length) process.exitCode=1;
           ' "$RUNNER_TEMP/hyperdrive-probe-response.json") || {
             echo "::error title=Hyperdrive smoke::Synthetic diagnostic failed: $(printf '%s' "$diagnostics" | node --input-type=module -e 'let s="";for await(const c of process.stdin)s+=c;try{const x=JSON.parse(s);process.stdout.write((x.failures||[]).join(",")||"invalid_diagnostic")}catch{process.stdout.write("invalid_diagnostic")}')."
             exit 1
           }
-          db_peer_ip=$(printf '%s' "$diagnostics" | node --input-type=module -e 'let s="";for await(const c of process.stdin)s+=c;process.stdout.write(JSON.parse(s).ip)')
+          tls_status=$(printf '%s' "$diagnostics" | node --input-type=module -e 'let s="";for await(const c of process.stdin)s+=c;process.stdout.write(JSON.parse(s).tlsStatus)')
+          has_peer_ip=$(printf '%s' "$diagnostics" | node --input-type=module -e 'let s="";for await(const c of process.stdin)s+=c;process.stdout.write(String(Boolean(JSON.parse(s).ip)))')
           unset probe_token
-          echo "::notice title=Hyperdrive PostgreSQL connection::Verified TLS in the live Hyperdrive path; observed PostgreSQL peer IP $db_peer_ip."
-          echo "Live Hyperdrive PostgreSQL TLS is enabled; observed database-side connection peer: \`$db_peer_ip\`." >> "$GITHUB_STEP_SUMMARY"
-          echo 'Hyperdrive connection, TLS, tenant RLS, and synthetic transactional write/cleanup smoke test passed in the isolated remote preview.'
+          if [[ "$tls_status" == verified ]]; then
+            echo '::notice title=Hyperdrive PostgreSQL TLS::TLS was verified for the live Hyperdrive connection.'
+          else
+            echo '::warning title=Hyperdrive PostgreSQL TLS::The transaction-pool connection did not expose per-session TLS status; TLS remains unverified from this path.'
+          fi
+          if [[ "$has_peer_ip" == true ]]; then
+            echo '::notice title=Hyperdrive network peer::The database exposed a peer IP for this connection.'
+          else
+            echo '::warning title=Hyperdrive network peer::The transaction pool hid the database-side peer IP; no source-IP firewall rule was changed.'
+          fi
+          echo 'Hyperdrive connection, synthetic tenant isolation, and transactional write/cleanup smoke test passed in the isolated remote preview; TLS and egress-IP visibility are reported separately.'
