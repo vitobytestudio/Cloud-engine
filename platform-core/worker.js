@@ -291,7 +291,7 @@ async function handleLogin(request, env, nowSeconds) {
 
 async function createTrialStore(request, env, session) {
   if (!validCsrf(request, session, env)) return json({ error: 'csrf_failed' }, 403);
-  if (!env.CONTROL_PLANE_DB || !tenantDataBackendConfigured(env) || !env.INITIAL_TENANT_SHARD_KEY) {
+  if (!env.CONTROL_PLANE_DB || !env.INITIAL_TENANT_SHARD_KEY) {
     return json({ error: 'provisioning_unavailable' }, 503);
   }
   if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) {
@@ -316,9 +316,9 @@ async function createTrialStore(request, env, session) {
   const existing = await env.CONTROL_PLANE_DB.prepare('SELECT 1 AS found FROM stores WHERE slug = ?1').bind(slug).first();
   if (existing) return json({ error: 'slug_unavailable' }, 409);
   const shard = await env.CONTROL_PLANE_DB.prepare(
-    "SELECT shard_key FROM data_shards WHERE shard_key = ?1 AND state = 'ready'",
+    "SELECT shard_key, backend FROM data_shards WHERE shard_key = ?1 AND state = 'ready'",
   ).bind(env.INITIAL_TENANT_SHARD_KEY).first();
-  if (!shard) return json({ error: 'provisioning_unavailable' }, 503);
+  if (!shard || !tenantDataBackendConfigured(env, shard.backend)) return json({ error: 'provisioning_unavailable' }, 503);
 
   const storeId = crypto.randomUUID();
   let ownerNameCiphertext = null;
@@ -355,7 +355,7 @@ async function createTrialStore(request, env, session) {
   const eventId = crypto.randomUUID();
   const requestId = crypto.randomUUID();
   try {
-    await initializeTenantData(env, storeId);
+    await initializeTenantData(env, storeId, shard.backend);
     await env.CONTROL_PLANE_DB.batch([
       env.CONTROL_PLANE_DB.prepare(`
         INSERT INTO stores (
@@ -375,7 +375,7 @@ async function createTrialStore(request, env, session) {
     ]);
   } catch {
     try {
-      await removeTenantDataRegistry(env, storeId);
+      await removeTenantDataRegistry(env, storeId, shard.backend);
     } catch {
       // A stray empty tenant registry row is safer than exposing raw database errors.
     }

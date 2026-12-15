@@ -82,19 +82,22 @@ jobs:
         id: prepare
         env:
           SAYYER_WORKER_NAME: sayyer
+          SAYYER_POSTGRES_SHARD_APPROVED: 'yes'
+          SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-postgres-primary
+          CLOUDFLARE_HYPERDRIVE_ID: ${{ steps.hyperdrive.outputs.hyperdrive_id }}
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
       - name: Check production control-plane schema and initial shard
         working-directory: platform-core
         shell: bash
         run: |
           set -euo pipefail
-          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('control-plane-0001','control-plane-0002','control-plane-0003','control-plane-0004','control-plane-0005')) AS expected_migrations, (SELECT state FROM data_shards WHERE shard_key='sayyer-primary') AS initial_shard_state, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('stores','store_shard_assignments','data_shards','merchant_accounts','merchant_ai_daily_usage','merchant_login_attempts','platform_audit_events','admin_accounts')) AS required_tables;" --json)
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('control-plane-0001','control-plane-0002','control-plane-0003','control-plane-0004','control-plane-0005','control-plane-0006','control-plane-0007')) AS expected_migrations, (SELECT state FROM data_shards WHERE shard_key='sayyer-primary') AS initial_shard_state, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('stores','store_shard_assignments','data_shards','merchant_accounts','merchant_ai_daily_usage','merchant_login_attempts','platform_audit_events','admin_accounts')) AS required_tables;" --json)
           printf '%s' "$result" | node --input-type=module -e '
             let input = ""; for await (const chunk of process.stdin) input += chunk;
             const row = JSON.parse(input)?.[0]?.results?.[0];
             if (!row) throw new Error("Control-plane diagnostic returned no row.");
             console.log(`::notice title=Production control plane::${JSON.stringify(row)}`);
-            if (row.expected_migrations !== 5 || row.initial_shard_state !== "ready" || row.required_tables !== 8) process.exit(1);
+            if (row.expected_migrations !== 7 || row.initial_shard_state !== "ready" || row.required_tables !== 8) process.exit(1);
           '
       - name: Check production tenant-shard schema
         working-directory: platform-core
@@ -336,7 +339,7 @@ jobs:
           curl --silent --show-error --fail \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             https://api.cloudflare.com/client/v4/user/tokens/verify >/dev/null
-      - name: Resolve the verified Sayyer Hyperdrive binding without exposing its connection
+      - name: Resolve the verified Sayyer PostgreSQL binding without exposing its connection
         id: hyperdrive
         shell: bash
         run: |
@@ -368,8 +371,8 @@ jobs:
         id: prepare
         env:
           SAYYER_WORKER_NAME: sayyer
-          SAYYER_TENANT_DATA_BACKEND: postgres
-          SAYYER_POSTGRES_CUTOVER_APPROVED: 'yes'
+          SAYYER_POSTGRES_SHARD_APPROVED: 'yes'
+          SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-postgres-primary
           CLOUDFLARE_HYPERDRIVE_ID: ${{ steps.hyperdrive.outputs.hyperdrive_id }}
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
       - name: Preserve or initialize the Worker field-encryption key without exposing it
@@ -402,36 +405,10 @@ jobs:
           set -euo pipefail
           npx --yes wrangler@4.173.1 d1 migrations apply sayyer-control-plane --remote --config wrangler.production.generated.toml
           npx --yes wrangler@4.173.1 d1 migrations apply sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml
-          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state) VALUES ('sayyer-primary', 'ready')"
-      - name: Confirm the synthetic D1 tenant datasets are empty before enabling PostgreSQL
-        shell: bash
-        working-directory: platform-core
-        run: |
-          set -euo pipefail
-          control_counts=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM stores) AS stores, (SELECT COUNT(*) FROM merchant_accounts) AS merchant_accounts;" --json)
-          printf '%s' "$control_counts" | node --input-type=module -e '
-            let input = ""; for await (const chunk of process.stdin) input += chunk;
-            const row = JSON.parse(input)?.[0]?.results?.[0];
-            if (!row) throw new Error("D1 control-plane cutover count query returned no row.");
-            console.log(`::notice title=D1 control cutover counts::${JSON.stringify(row)} (metadata only).`);
-            if (Number(row.stores) !== 0 || Number(row.merchant_accounts) !== 0) {
-              console.error("PostgreSQL cutover stopped safely: D1 contains registered tenant/control-plane records; no rows were copied or removed.");
-              process.exit(1);
-            }
-            console.log("D1 control-plane cutover guard passed: no store or merchant account records exist.");
-          '
-          tenant_counts=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM tenant_state) AS tenants, (SELECT COUNT(*) FROM products) AS products, (SELECT COUNT(*) FROM sales) AS sales, (SELECT COUNT(*) FROM sale_items) AS sale_items, (SELECT COUNT(*) FROM purchases) AS purchases, (SELECT COUNT(*) FROM purchase_items) AS purchase_items, (SELECT COUNT(*) FROM inventory_movements) AS inventory_movements, (SELECT COUNT(*) FROM sync_receipts) AS sync_receipts, (SELECT COUNT(*) FROM tenant_audit_events) AS audit_events;" --json)
-          printf '%s' "$tenant_counts" | node --input-type=module -e '
-            let input = ""; for await (const chunk of process.stdin) input += chunk;
-            const row = JSON.parse(input)?.[0]?.results?.[0];
-            if (!row) throw new Error("D1 tenant-shard cutover count query returned no row.");
-            console.log(`::notice title=D1 tenant-shard cutover counts::${JSON.stringify(row)} (metadata only).`);
-            if (Object.values(row).some(value => Number(value) !== 0)) {
-              console.error("PostgreSQL cutover stopped safely: the D1 tenant shard contains rows; no data was copied or removed.");
-              process.exit(1);
-            }
-            console.log("D1 tenant-shard cutover guard passed: all business-data tables are empty.");
-          '
+          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state, backend) VALUES ('sayyer-primary', 'ready', 'd1')"
+          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state, backend) VALUES ('sayyer-postgres-primary', 'ready', 'postgres')"
+          shard_backend=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT backend FROM data_shards WHERE shard_key='sayyer-postgres-primary' AND state='ready';" --json | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const backend=JSON.parse(input)?.[0]?.results?.[0]?.backend; if(backend!=="postgres") process.exit(1); process.stdout.write(backend)')
+          [[ "$shard_backend" == postgres ]]
       - name: Deploy the Sayyer Worker and dashboard
         working-directory: platform-core
         shell: bash

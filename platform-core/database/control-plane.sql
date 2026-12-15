@@ -42,10 +42,11 @@ CREATE TABLE IF NOT EXISTS stores (
 CREATE INDEX IF NOT EXISTS stores_status_trial_idx ON stores (status, trial_ends_at);
 CREATE INDEX IF NOT EXISTS stores_created_idx ON stores (created_at DESC, store_id);
 
--- Logical shard keys map to statically configured D1 bindings in Worker code.
+-- Logical shard keys route tenant data to a configured D1 database or PostgreSQL via Hyperdrive.
 CREATE TABLE IF NOT EXISTS data_shards (
   shard_key TEXT PRIMARY KEY CHECK (length(shard_key) BETWEEN 1 AND 48),
   state TEXT NOT NULL CHECK (state IN ('ready', 'draining', 'disabled')),
+  backend TEXT NOT NULL DEFAULT 'd1' CHECK (backend IN ('d1', 'postgres')),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE TABLE IF NOT EXISTS store_shard_assignments (

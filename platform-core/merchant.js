@@ -1,7 +1,9 @@
 import { encryptField, fieldKeyringFromEnv } from './field-crypto.js';
 import { hasConfiguredAiProvider, merchantAgentAudioReply, merchantAgentReply } from './merchant-agent.js';
-import { postgresTenantBackendEnabled, withHyperdriveClient } from './database/postgres/hyperdrive-client.js';
-import { initializeTenantData, removeTenantDataRegistry, tenantDataBackendConfigured } from './database/tenant-data-backend.js';
+import { withHyperdriveClient } from './database/postgres/hyperdrive-client.js';
+import {
+  initializeTenantData, removeTenantDataRegistry, tenantDataBackendConfigured, tenantDataBackendForStore,
+} from './database/tenant-data-backend.js';
 import {
   archiveTenantProduct,
   adjustTenantStock,
@@ -216,7 +218,7 @@ function inputCookie(response, cookie) {
 
 async function register(request, env) {
   if (!originAllowed(request, env)) return json({ error: 'forbidden_origin' }, 403);
-  if (!env.CONTROL_PLANE_DB || !tenantDataBackendConfigured(env) || !env.SESSION_SECRET || !env.INITIAL_TENANT_SHARD_KEY) return json({ error: 'registration_unavailable' }, 503);
+  if (!env.CONTROL_PLANE_DB || !env.SESSION_SECRET || !env.INITIAL_TENANT_SHARD_KEY) return json({ error: 'registration_unavailable' }, 503);
   const now = Math.floor(Date.now() / 1000);
   const attemptKey = await ipFingerprint(request, env, 'register');
   if (!await allowAttempt(env.CONTROL_PLANE_DB, attemptKey, now)) return json({ error: 'too_many_attempts' }, 429, { 'Retry-After': '1800' });
@@ -230,9 +232,9 @@ async function register(request, env) {
   if ((body.ownerName && !ownerName) || (body.ownerContact && !ownerContact)) return json({ error: 'invalid_details' }, 400);
   const prior = await env.CONTROL_PLANE_DB.prepare('SELECT 1 AS found FROM stores WHERE slug = ?1').bind(slug).first();
   if (prior) return json({ error: 'slug_unavailable' }, 409);
-  const shard = await env.CONTROL_PLANE_DB.prepare("SELECT shard_key FROM data_shards WHERE shard_key = ?1 AND state = 'ready'")
+  const shard = await env.CONTROL_PLANE_DB.prepare("SELECT shard_key, backend FROM data_shards WHERE shard_key = ?1 AND state = 'ready'")
     .bind(env.INITIAL_TENANT_SHARD_KEY).first();
-  if (!shard) return json({ error: 'registration_unavailable' }, 503);
+  if (!shard || !tenantDataBackendConfigured(env, shard.backend)) return json({ error: 'registration_unavailable' }, 503);
   const storeId = crypto.randomUUID();
   const merchantId = crypto.randomUUID();
   const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -258,7 +260,7 @@ async function register(request, env) {
   const started = new Date().toISOString();
   const ends = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
   try {
-    await initializeTenantData(env, storeId);
+    await initializeTenantData(env, storeId, shard.backend);
     await env.CONTROL_PLANE_DB.batch([
       env.CONTROL_PLANE_DB.prepare(`INSERT INTO stores
         (store_id, slug, display_name, owner_name_ciphertext, owner_contact_ciphertext, encryption_key_version,
@@ -277,7 +279,7 @@ async function register(request, env) {
         .bind(crypto.randomUUID(), storeId, `signup-${crypto.randomUUID()}`),
     ]);
   } catch {
-    try { await removeTenantDataRegistry(env, storeId); } catch {}
+    try { await removeTenantDataRegistry(env, storeId, shard.backend); } catch {}
     return json({ error: 'registration_failed' }, 503);
   }
   const account = { merchant_id: merchantId, store_id: storeId, session_version: 1 };
@@ -322,7 +324,7 @@ async function login(request, env) {
 }
 
 async function loadSalesTrend(env, session, range) {
-  if (postgresTenantBackendEnabled(env)) {
+  if (await tenantDataBackendForStore(env, session.store) === 'postgres') {
     return withHyperdriveClient(env, client => loadTenantSalesTrend(client, session.store, range));
   }
   if (!env.TENANT_DATA_DB) throw new Error('data_unavailable');
@@ -362,7 +364,7 @@ async function loadSalesTrend(env, session, range) {
 }
 
 async function loadWorkspace(env, session) {
-  if (postgresTenantBackendEnabled(env)) {
+  if (await tenantDataBackendForStore(env, session.store) === 'postgres') {
     return withHyperdriveClient(env, client => loadTenantWorkspace(client, session.store));
   }
   if (!env.TENANT_DATA_DB) throw new Error('data_unavailable');
@@ -638,7 +640,7 @@ async function applyAgentAction(request, env, session) {
       displayName: action.displayName ?? session.storeInfo.display_name,
       theme: action.theme ?? session.storeInfo.theme ?? 'orange' } });
   }
-  if (postgresTenantBackendEnabled(env)) return applyPostgresTenantAction(request, env, session, action);
+  if (await tenantDataBackendForStore(env, tenantId) === 'postgres') return applyPostgresTenantAction(request, env, session, action);
   if (action.type === 'create_product_and_purchase') {
     const productId = crypto.randomUUID();
     const purchaseId = crypto.randomUUID();

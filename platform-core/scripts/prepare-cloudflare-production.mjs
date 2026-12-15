@@ -5,13 +5,19 @@ const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
 const apiToken = process.env.CLOUDFLARE_API_TOKEN;
 if (!accountId || !apiToken) throw new Error('Cloudflare deployment credentials are not configured.');
 
-const tenantBackend = process.env.SAYYER_TENANT_DATA_BACKEND || 'd1';
-if (!['d1', 'postgres'].includes(tenantBackend)) throw new Error('SAYYER_TENANT_DATA_BACKEND must be d1 or postgres.');
+const postgresShardApproved = process.env.SAYYER_POSTGRES_SHARD_APPROVED === 'yes';
 const hyperdriveId = process.env.CLOUDFLARE_HYPERDRIVE_ID;
-if (tenantBackend === 'postgres'
-  && (process.env.SAYYER_POSTGRES_CUTOVER_APPROVED !== 'yes'
-    || !hyperdriveId || !/^[A-Za-z0-9_-]{8,64}$/u.test(hyperdriveId))) {
-  throw new Error('Production PostgreSQL requires an explicit cutover approval and Hyperdrive ID; D1 remains the safe default.');
+const initialShardKey = process.env.SAYYER_INITIAL_TENANT_SHARD_KEY || 'sayyer-primary';
+if (!/^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$/u.test(initialShardKey)) {
+  throw new Error('Configured initial tenant shard key is invalid.');
+}
+if (postgresShardApproved
+  && (!hyperdriveId || !/^[A-Za-z0-9_-]{8,64}$/u.test(hyperdriveId)
+    || !initialShardKey.startsWith('sayyer-postgres-'))) {
+  throw new Error('A PostgreSQL shard requires explicit shard approval, a valid Hyperdrive ID, and a PostgreSQL shard key.');
+}
+if (!postgresShardApproved && initialShardKey.startsWith('sayyer-postgres-')) {
+  throw new Error('PostgreSQL shard routing is disabled; D1 remains the safe default.');
 }
 
 const apiRoot = `https://api.cloudflare.com/client/v4/accounts/${accountId}`;
@@ -71,8 +77,7 @@ async function ensureDatabase(name) {
 const controlPlaneId = await ensureDatabase('sayyer-control-plane');
 const tenantShardId = await ensureDatabase('sayyer-tenant-shard-primary');
 const origin = `https://${workerName}.${subdomain}.workers.dev`;
-const tenantBackendVar = tenantBackend === 'postgres' ? 'TENANT_DATA_BACKEND = "postgres"\n' : '';
-const hyperdriveBinding = tenantBackend === 'postgres'
+const hyperdriveBinding = postgresShardApproved
   ? `\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`
   : '';
 const config = `name = "${workerName}"
@@ -88,8 +93,8 @@ run_worker_first = true
 
 [vars]
 ADMIN_ORIGIN = "${origin}"
-${tenantBackendVar}CLOUDFLARE_ACCOUNT_ID = "${accountId}"
-INITIAL_TENANT_SHARD_KEY = "sayyer-primary"
+CLOUDFLARE_ACCOUNT_ID = "${accountId}"
+INITIAL_TENANT_SHARD_KEY = "${initialShardKey}"
 FIELD_ENCRYPTION_ACTIVE_VERSION = "1"
 
 [ai]
