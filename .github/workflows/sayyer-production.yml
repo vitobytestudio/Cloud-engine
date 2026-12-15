@@ -309,8 +309,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install and build the public Three.js experience
-        run: npm ci --prefix platform-concept --no-audit --no-fund && npm run check --prefix platform-concept
+      - name: Install Worker and public experience dependencies
+        run: npm ci --prefix platform-core --no-audit --no-fund && npm ci --prefix platform-concept --no-audit --no-fund && npm run check --prefix platform-concept
       - name: Validate required deployment secrets without displaying values
         shell: bash
         run: |
@@ -381,16 +381,17 @@ jobs:
           classify_failure() {
             node --input-type=module -e '
               import { readFileSync } from "node:fs";
-              const text = readFileSync(process.argv[1], "utf8");
-              const errors = text.split(String.fromCharCode(10)).filter(line => /error|failed|failure/iu.test(line)).join(" ");
-              const source = errors || text;
+              const ansi = new RegExp(String.fromCharCode(27) + "\\[[0-?]*[ -/]*[@-~]", "gu");
+              const source = readFileSync(process.argv[1], "utf8").replace(ansi, "");
               const code = source.match(/(?:error code|code).{0,12}([0-9]{3,6})/iu)?.[1];
-              const reason = /permission|unauthori[sz]ed|authentication|token/iu.test(source)
-                ? "Cloudflare rejected deployment authorization"
-                : /size limit|too large|exceeds.*size/iu.test(source)
-                  ? "Worker package exceeded a deployment size limit"
-                  : /asset|static content/iu.test(source)
-                    ? "Static asset upload failed"
+              const reason = /could not resolve|cannot find module|module not found|failed to resolve/iu.test(source)
+                ? "Worker bundle is missing a package dependency"
+                : /permission|unauthori[sz]ed|authentication|token/iu.test(source)
+                  ? "Cloudflare rejected deployment authorization"
+                  : /size limit|too large|exceeds.*size/iu.test(source)
+                    ? "Worker package exceeded a deployment size limit"
+                    : /asset|static content/iu.test(source)
+                      ? "Static asset upload failed"
                     : /binding.*(missing|invalid)|missing.*binding/iu.test(source)
                       ? "A Worker binding was rejected"
                       : /compatibility|invalid.*config|invalid.*toml/iu.test(source)
