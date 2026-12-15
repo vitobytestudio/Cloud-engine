@@ -42,7 +42,8 @@ if (!token) {
 const api = 'https://api.supabase.com/v1';
 const endpoints = {
   project: `/projects/${projectRef}`,
-  network: `/projects/${projectRef}/config/network-restrictions`,
+  networkConfig: `/projects/${projectRef}/config/network-restrictions`,
+  networkDirect: `/projects/${projectRef}/network-restrictions`,
   backups: `/projects/${projectRef}/database/backups`,
 };
 
@@ -64,13 +65,23 @@ async function readEndpoint(path) {
   }
 }
 
-const [project, network, backups] = await Promise.all(Object.values(endpoints).map(readEndpoint));
+const project = await readEndpoint(endpoints.project);
 const projectData = project.data && typeof project.data === 'object' ? project.data : {};
+const organizationId = typeof projectData.organization_id === 'string' ? projectData.organization_id : null;
+const [networkConfig, networkDirect, backups, organization] = await Promise.all([
+  readEndpoint(endpoints.networkConfig),
+  readEndpoint(endpoints.networkDirect),
+  readEndpoint(endpoints.backups),
+  organizationId ? readEndpoint(`/organizations/${encodeURIComponent(organizationId)}`) : Promise.resolve({ status: 'unknown', data: null }),
+]);
+const network = networkConfig.status >= 200 && networkConfig.status < 300 ? networkConfig : networkDirect;
 const networkData = network.data && typeof network.data === 'object' ? network.data : {};
+const organizationData = organization.data && typeof organization.data === 'object' ? organization.data : {};
 const backupData = backups.data;
 const projectStatus = [projectData.status, projectData.status_new, projectData.infra_status]
   .find(value => typeof value === 'string') || null;
-const plan = [projectData.plan, projectData.compute_plan, projectData.organization_plan, projectData.tier]
+const plan = [projectData.plan, projectData.compute_plan, projectData.organization_plan, projectData.tier,
+  organizationData.plan, organizationData.organization_plan, organizationData.tier]
   .find(value => typeof value === 'string') || null;
 const backupList = Array.isArray(backupData)
   ? backupData
@@ -92,7 +103,9 @@ const report = {
   project_status: safeString(projectStatus),
   plan_visible: Boolean(plan),
   plan_label: safeString(plan),
-  network_api_status: Number.isInteger(network.status) ? network.status : 'unreachable',
+  organization_api_status: Number.isInteger(organization.status) ? organization.status : 'unreachable',
+  network_config_api_status: Number.isInteger(networkConfig.status) ? networkConfig.status : 'unreachable',
+  network_direct_api_status: Number.isInteger(networkDirect.status) ? networkDirect.status : 'unreachable',
   network_restrictions_enabled: networkEnabled,
   network_allow_rule_count: allowedAddresses?.length ?? null,
   backups_api_status: Number.isInteger(backups.status) ? backups.status : 'unreachable',
