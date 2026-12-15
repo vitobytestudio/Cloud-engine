@@ -100,6 +100,7 @@ jobs:
             const originPath = origin.host.endsWith('.pooler.supabase.com') ? 'supabase_pooler' : 'direct_database';
             const originTlsMode = typeof origin.sslmode === 'string' ? origin.sslmode
               : (typeof origin.ssl_mode === 'string' ? origin.ssl_mode : 'provider_default');
+            await appendFile(process.env.GITHUB_OUTPUT, `origin_path=${originPath}\norigin_tls_mode=${originTlsMode}\n`);
             await appendFile(process.env.GITHUB_STEP_SUMMARY,
               `Origin path class=${originPath}; TLS mode metadata=${originTlsMode}. Credentials suppressed.\n`);
             console.log(`::notice title=Hyperdrive origin metadata::Origin path class=${originPath}; TLS mode metadata=${originTlsMode}.`);
