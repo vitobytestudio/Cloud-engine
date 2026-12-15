@@ -97,7 +97,12 @@ jobs:
             await appendFile(process.env.GITHUB_OUTPUT, `hyperdrive_id=${existing.id}\n`);
             await appendFile(process.env.GITHUB_STEP_SUMMARY,
               `Reused existing non-production Hyperdrive config \`${existing.id}\`; no credentials were logged.\n`);
-            console.log('Existing non-production Hyperdrive config verified and reused.');
+            const originPath = origin.host.endsWith('.pooler.supabase.com') ? 'supabase_pooler' : 'direct_database';
+            const originTlsMode = typeof origin.sslmode === 'string' ? origin.sslmode
+              : (typeof origin.ssl_mode === 'string' ? origin.ssl_mode : 'provider_default');
+            await appendFile(process.env.GITHUB_STEP_SUMMARY,
+              `Origin path class=${originPath}; TLS mode metadata=${originTlsMode}. Credentials suppressed.\n`);
+            console.log(`::notice title=Hyperdrive origin metadata::Origin path class=${originPath}; TLS mode metadata=${originTlsMode}.`);
             process.exit(0);
           }
 
