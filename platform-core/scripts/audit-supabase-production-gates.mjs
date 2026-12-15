@@ -108,15 +108,22 @@ function flattenObjects(value, path = '', depth = 0) {
 }
 const networkEntries = flattenObjects(networkData);
 const networkFieldPaths = networkEntries.map(([path]) => path).slice(0, 40);
-const allowedAddresses = networkEntries
-  .filter(([path]) => /(^|\.)(allowed_cidrs|db_allowed_cidrs|allowed_addresses|allowed_ips|cidrs|rules)$/iu.test(path))
+const addressLists = networkEntries
+  .filter(([path]) => /(^|\.)(allowed_cidrs|db_allowed_cidrs|dbAllowedCidrs|dbAllowedCidrsV6|allowed_addresses|allowed_ips|cidrs|rules)$/iu.test(path))
   .map(([, value]) => value)
-  .find(Array.isArray) || null;
+  .filter(Array.isArray);
+const allowedAddresses = addressLists.flat();
+const networkOpenToAll = allowedAddresses.some(value => typeof value === 'string'
+  && ['0.0.0.0/0', '::/0', '*'].includes(value.trim()));
 const networkEnabled = networkEntries
   .filter(([path]) => /(^|\.)(enabled|restrictions_enabled|network_restrictions_enabled)$/iu.test(path))
   .map(([, value]) => value)
   .find(value => typeof value === 'boolean')
-  ?? (allowedAddresses ? allowedAddresses.length > 0 : null);
+  ?? (addressLists.length > 0 ? allowedAddresses.length > 0 && !networkOpenToAll : null);
+const backupWalgEnabled = backupEntries
+  .filter(([path]) => /(^|\.)walg_enabled$/iu.test(path))
+  .map(([, value]) => value)
+  .find(value => typeof value === 'boolean') ?? null;
 
 const safeString = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,48}$/u.test(value) ? value : null;
 const report = {
@@ -128,12 +135,14 @@ const report = {
   network_config_api_status: Number.isInteger(networkConfig.status) ? networkConfig.status : 'unreachable',
   network_direct_api_status: Number.isInteger(networkDirect.status) ? networkDirect.status : 'unreachable',
   network_restrictions_enabled: networkEnabled,
-  network_allow_rule_count: allowedAddresses?.length ?? null,
+  network_open_to_all: networkOpenToAll,
+  network_allow_rule_count: allowedAddresses.length,
   network_field_paths: networkFieldPaths,
   backups_api_status: Number.isInteger(backups.status) ? backups.status : 'unreachable',
   backup_record_count: backupList?.length ?? null,
   backup_field_paths: backupFieldPaths,
   point_in_time_recovery_enabled: pitrEnabled,
+  backup_archiver_enabled: backupWalgEnabled,
   restore_drill: 'not exposed by read-only management API audit',
 };
 const reportJson = JSON.stringify(report);
