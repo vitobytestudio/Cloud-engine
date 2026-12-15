@@ -86,20 +86,27 @@ const networkEnabled = [networkData.enabled, networkData.restrictions_enabled]
   .find(value => typeof value === 'boolean')
   ?? (allowedAddresses ? allowedAddresses.length > 0 : null);
 
+const safeString = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,48}$/u.test(value) ? value : null;
 const report = {
-  project_api_status: project.status,
-  project_status: projectStatus,
+  project_api_status: Number.isInteger(project.status) ? project.status : 'unreachable',
+  project_status: safeString(projectStatus),
   plan_visible: Boolean(plan),
-  plan_label: plan,
-  network_api_status: network.status,
+  plan_label: safeString(plan),
+  network_api_status: Number.isInteger(network.status) ? network.status : 'unreachable',
   network_restrictions_enabled: networkEnabled,
   network_allow_rule_count: allowedAddresses?.length ?? null,
-  backups_api_status: backups.status,
+  backups_api_status: Number.isInteger(backups.status) ? backups.status : 'unreachable',
   backup_record_count: backupList?.length ?? null,
   point_in_time_recovery_enabled: pitrEnabled,
   restore_drill: 'not exposed by read-only management API audit',
 };
-console.log(JSON.stringify(report, null, 2));
+const reportJson = JSON.stringify(report);
+console.log(reportJson);
+console.log(`::notice title=Sanitized Supabase readiness gates::${reportJson}`);
+if (process.env.GITHUB_STEP_SUMMARY) {
+  const { appendFile } = await import('node:fs/promises');
+  await appendFile(process.env.GITHUB_STEP_SUMMARY, `## Supabase readiness audit\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n`);
+}
 
 const projectHealthy = project.status >= 200 && project.status < 300
   && ['ACTIVE_HEALTHY', 'ACTIVE'].includes(projectStatus);
