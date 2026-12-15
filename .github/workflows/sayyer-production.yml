@@ -412,7 +412,9 @@ jobs:
           printf '%s' "$control_counts" | node --input-type=module -e '
             let input = ""; for await (const chunk of process.stdin) input += chunk;
             const row = JSON.parse(input)?.[0]?.results?.[0];
-            if (!row || row.stores !== 0 || row.merchant_accounts !== 0) {
+            if (!row) throw new Error("D1 control-plane cutover count query returned no row.");
+            console.log(`::notice title=D1 control cutover counts::${JSON.stringify(row)} (metadata only).`);
+            if (Number(row.stores) !== 0 || Number(row.merchant_accounts) !== 0) {
               console.error("PostgreSQL cutover stopped safely: D1 contains registered tenant/control-plane records; no rows were copied or removed.");
               process.exit(1);
             }
@@ -422,8 +424,9 @@ jobs:
           printf '%s' "$tenant_counts" | node --input-type=module -e '
             let input = ""; for await (const chunk of process.stdin) input += chunk;
             const row = JSON.parse(input)?.[0]?.results?.[0];
-            const values = row && Object.values(row);
-            if (!row || values.some(value => value !== 0)) {
+            if (!row) throw new Error("D1 tenant-shard cutover count query returned no row.");
+            console.log(`::notice title=D1 tenant-shard cutover counts::${JSON.stringify(row)} (metadata only).`);
+            if (Object.values(row).some(value => Number(value) !== 0)) {
               console.error("PostgreSQL cutover stopped safely: the D1 tenant shard contains rows; no data was copied or removed.");
               process.exit(1);
             }
