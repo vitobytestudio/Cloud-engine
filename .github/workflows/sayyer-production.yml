@@ -336,10 +336,41 @@ jobs:
           curl --silent --show-error --fail \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             https://api.cloudflare.com/client/v4/user/tokens/verify >/dev/null
+      - name: Resolve the verified Sayyer Hyperdrive binding without exposing its connection
+        id: hyperdrive
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const projectRef = 'ufozzxbzzkhbktrxuiok';
+          if (!accountId || !token) throw new Error('Cloudflare Hyperdrive lookup is not configured.');
+          const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/hyperdrive/configs`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || payload.success !== true || !Array.isArray(payload.result)) {
+            throw new Error(`Cloudflare Hyperdrive lookup failed safely (HTTP ${response.status}).`);
+          }
+          const config = payload.result.find(item => item.name === 'sayyer-nonprod-pg');
+          const origin = config?.origin;
+          const allowedHosts = new Set([`db.${projectRef}.supabase.co`, 'aws-0-eu-west-1.pooler.supabase.com']);
+          if (!config || typeof config.id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/u.test(config.id)
+            || !origin || !allowedHosts.has(origin.host) || origin.database !== 'postgres'
+            || String(origin.user || '').split('.')[0] !== 'sayyer_runtime') {
+            throw new Error('The verified Sayyer PostgreSQL Hyperdrive configuration did not match the expected least-privilege project.');
+          }
+          await import('node:fs/promises').then(({ appendFile }) => appendFile(process.env.GITHUB_OUTPUT, `hyperdrive_id=${config.id}${String.fromCharCode(10)}`));
+          console.log('Verified the dedicated Sayyer PostgreSQL Hyperdrive binding; connection details suppressed.');
+          NODE
       - name: Prepare dedicated D1 databases and production Worker bindings
         id: prepare
         env:
           SAYYER_WORKER_NAME: sayyer
+          SAYYER_TENANT_DATA_BACKEND: postgres
+          SAYYER_POSTGRES_CUTOVER_APPROVED: 'yes'
+          CLOUDFLARE_HYPERDRIVE_ID: ${{ steps.hyperdrive.outputs.hyperdrive_id }}
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
       - name: Preserve or initialize the Worker field-encryption key without exposing it
         shell: bash
@@ -372,6 +403,32 @@ jobs:
           npx --yes wrangler@4.173.1 d1 migrations apply sayyer-control-plane --remote --config wrangler.production.generated.toml
           npx --yes wrangler@4.173.1 d1 migrations apply sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml
           npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state) VALUES ('sayyer-primary', 'ready')"
+      - name: Confirm the synthetic D1 tenant datasets are empty before enabling PostgreSQL
+        shell: bash
+        working-directory: platform-core
+        run: |
+          set -euo pipefail
+          control_counts=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM stores) AS stores, (SELECT COUNT(*) FROM merchant_accounts) AS merchant_accounts;" --json)
+          printf '%s' "$control_counts" | node --input-type=module -e '
+            let input = ""; for await (const chunk of process.stdin) input += chunk;
+            const row = JSON.parse(input)?.[0]?.results?.[0];
+            if (!row || row.stores !== 0 || row.merchant_accounts !== 0) {
+              console.error("PostgreSQL cutover stopped safely: D1 contains registered tenant/control-plane records; no rows were copied or removed.");
+              process.exit(1);
+            }
+            console.log("D1 control-plane cutover guard passed: no store or merchant account records exist.");
+          '
+          tenant_counts=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM tenant_state) AS tenants, (SELECT COUNT(*) FROM products) AS products, (SELECT COUNT(*) FROM sales) AS sales, (SELECT COUNT(*) FROM sale_items) AS sale_items, (SELECT COUNT(*) FROM purchases) AS purchases, (SELECT COUNT(*) FROM purchase_items) AS purchase_items, (SELECT COUNT(*) FROM inventory_movements) AS inventory_movements, (SELECT COUNT(*) FROM sync_receipts) AS sync_receipts, (SELECT COUNT(*) FROM tenant_audit_events) AS audit_events;" --json)
+          printf '%s' "$tenant_counts" | node --input-type=module -e '
+            let input = ""; for await (const chunk of process.stdin) input += chunk;
+            const row = JSON.parse(input)?.[0]?.results?.[0];
+            const values = row && Object.values(row);
+            if (!row || values.some(value => value !== 0)) {
+              console.error("PostgreSQL cutover stopped safely: the D1 tenant shard contains rows; no data was copied or removed.");
+              process.exit(1);
+            }
+            console.log("D1 tenant-shard cutover guard passed: all business-data tables are empty.");
+          '
       - name: Deploy the Sayyer Worker and dashboard
         working-directory: platform-core
         shell: bash
