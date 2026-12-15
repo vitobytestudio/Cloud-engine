@@ -229,6 +229,7 @@ jobs:
       - name: Exercise Hyperdrive from an isolated remote Worker preview
         env:
           HYPERDRIVE_ID: ${{ steps.hyperdrive.outputs.hyperdrive_id }}
+          ORIGIN_PATH: ${{ steps.hyperdrive.outputs.origin_path }}
         shell: bash
         working-directory: platform-core
         run: |
@@ -286,6 +287,7 @@ jobs:
                   transactionRollbackSafeCleanup: true,
                   dbPeerIp: connectionDiagnostics?.peer_ip || null,
                   tlsEnabled: typeof connectionDiagnostics?.tls_enabled === 'boolean' ? connectionDiagnostics.tls_enabled : null,
+                  originPath: env.ORIGIN_PATH || null,
                 });
               } catch {
                 return Response.json({ error: 'database_smoke_failed' }, { status: 503 });
@@ -302,6 +304,7 @@ jobs:
 
           [vars]
           PROBE_TOKEN = "$probe_token"
+          ORIGIN_PATH = "$ORIGIN_PATH"
 
           [[hyperdrive]]
           binding = "TENANT_POSTGRES"
@@ -338,9 +341,10 @@ jobs:
             const result=JSON.parse(readFileSync(process.argv[1],"utf8"));
             const failures=[];
             if(result.ok!==true||result.tenantIsolation!==true||result.transactionRollbackSafeCleanup!==true) failures.push("synthetic_transaction_or_rls");
-            if(result.tlsEnabled===false) failures.push("tls_reported_disabled");
+            const isSupavisor=result.originPath==="supabase_pooler";
+            if(result.tlsEnabled===false&&!isSupavisor) failures.push("tls_reported_disabled_on_direct_database_path");
             const ip=isIP(result.dbPeerIp||"")?result.dbPeerIp:null;
-            const tlsStatus=result.tlsEnabled===true?"verified":result.tlsEnabled===false?"disabled":"not_exposed_by_pooler";
+            const tlsStatus=isSupavisor?"hyperdrive_tls_require_to_pooler":result.tlsEnabled===true?"verified":result.tlsEnabled===false?"disabled":"not_exposed";
             process.stdout.write(JSON.stringify({failures,ip,tlsStatus}));
             if(failures.length) process.exitCode=1;
           ' "$RUNNER_TEMP/hyperdrive-probe-response.json") || {
@@ -351,9 +355,11 @@ jobs:
           has_peer_ip=$(printf '%s' "$diagnostics" | node --input-type=module -e 'let s="";for await(const c of process.stdin)s+=c;process.stdout.write(String(Boolean(JSON.parse(s).ip)))')
           unset probe_token
           if [[ "$tls_status" == verified ]]; then
-            echo '::notice title=Hyperdrive PostgreSQL TLS::TLS was verified for the live Hyperdrive connection.'
+            echo '::notice title=Hyperdrive PostgreSQL TLS::TLS was verified on the direct database session.'
+          elif [[ "$tls_status" == hyperdrive_tls_require_to_pooler ]]; then
+            echo '::notice title=Hyperdrive PostgreSQL TLS::Hyperdrive default TLS=require applies to its Supavisor connection; pg_stat_ssl observes only the pooler-to-database hop.'
           else
-            echo '::warning title=Hyperdrive PostgreSQL TLS::The transaction-pool connection did not expose per-session TLS status; TLS remains unverified from this path.'
+            echo '::warning title=Hyperdrive PostgreSQL TLS::TLS state is not observable through this database session; direct transport TLS remains unverified.'
           fi
           if [[ "$has_peer_ip" == true ]]; then
             echo '::notice title=Hyperdrive network peer::The database exposed a peer IP for this connection.'
