@@ -83,17 +83,38 @@ const projectStatus = [projectData.status, projectData.status_new, projectData.i
 const plan = [projectData.plan, projectData.compute_plan, projectData.organization_plan, projectData.tier,
   organizationData.plan, organizationData.organization_plan, organizationData.tier]
   .find(value => typeof value === 'string') || null;
+const backupEntries = flattenObjects(backupData);
+const backupFieldPaths = backupEntries.map(([path]) => path).slice(0, 40);
 const backupList = Array.isArray(backupData)
   ? backupData
-  : ['backups', 'available_backups', 'daily_backups', 'physical_backups']
-    .map(key => backupData?.[key])
+  : backupEntries
+    .filter(([path]) => /(^|\.)(backups|available_backups|daily_backups|physical_backups)$/iu.test(path))
+    .map(([, value]) => value)
     .find(Array.isArray) || null;
-const pitrEnabled = [backupData?.pitr_enabled, backupData?.point_in_time_recovery_enabled,
-  backupData?.config?.pitr_enabled].find(value => typeof value === 'boolean') ?? null;
-const allowedAddresses = ['allowed_cidrs', 'allowed_addresses', 'allowed_ips', 'rules']
-  .map(key => networkData[key])
+const pitrEnabled = backupEntries
+  .filter(([path]) => /(^|\.)(pitr_enabled|point_in_time_recovery_enabled)$/iu.test(path))
+  .map(([, value]) => value)
+  .find(value => typeof value === 'boolean') ?? null;
+function flattenObjects(value, path = '', depth = 0) {
+  if (!value || typeof value !== 'object' || depth > 4) return [];
+  const entries = [];
+  for (const [key, child] of Object.entries(value)) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/u.test(key)) continue;
+    const childPath = path ? `${path}.${key}` : key;
+    entries.push([childPath, child]);
+    entries.push(...flattenObjects(child, childPath, depth + 1));
+  }
+  return entries;
+}
+const networkEntries = flattenObjects(networkData);
+const networkFieldPaths = networkEntries.map(([path]) => path).slice(0, 40);
+const allowedAddresses = networkEntries
+  .filter(([path]) => /(^|\.)(allowed_cidrs|db_allowed_cidrs|allowed_addresses|allowed_ips|cidrs|rules)$/iu.test(path))
+  .map(([, value]) => value)
   .find(Array.isArray) || null;
-const networkEnabled = [networkData.enabled, networkData.restrictions_enabled]
+const networkEnabled = networkEntries
+  .filter(([path]) => /(^|\.)(enabled|restrictions_enabled|network_restrictions_enabled)$/iu.test(path))
+  .map(([, value]) => value)
   .find(value => typeof value === 'boolean')
   ?? (allowedAddresses ? allowedAddresses.length > 0 : null);
 
@@ -108,8 +129,10 @@ const report = {
   network_direct_api_status: Number.isInteger(networkDirect.status) ? networkDirect.status : 'unreachable',
   network_restrictions_enabled: networkEnabled,
   network_allow_rule_count: allowedAddresses?.length ?? null,
+  network_field_paths: networkFieldPaths,
   backups_api_status: Number.isInteger(backups.status) ? backups.status : 'unreachable',
   backup_record_count: backupList?.length ?? null,
+  backup_field_paths: backupFieldPaths,
   point_in_time_recovery_enabled: pitrEnabled,
   restore_drill: 'not exposed by read-only management API audit',
 };
