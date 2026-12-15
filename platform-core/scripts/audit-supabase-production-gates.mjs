@@ -1,0 +1,79 @@
+const projectRef = 'ufozzxbzzkhbktrxuiok';
+const token = process.env.SUPABASE_ACCESS_TOKEN
+  || process.env.SUPABASE_MANAGEMENT_TOKEN
+  || process.env.SUPABASE_TOKEN
+  || process.env.SUPABASE_PAT;
+
+if (!token) {
+  console.error('Supabase management token is unavailable under the supported GitHub secret names; secret values are never read to logs.');
+  process.exit(2);
+}
+
+const api = 'https://api.supabase.com/v1';
+const endpoints = {
+  project: `/projects/${projectRef}`,
+  network: `/projects/${projectRef}/config/network-restrictions`,
+  backups: `/projects/${projectRef}/database/backups`,
+};
+
+async function readEndpoint(path) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20_000);
+  try {
+    const response = await fetch(`${api}${path}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    const data = response.ok ? await response.json().catch(() => null) : null;
+    return { status: response.status, data };
+  } catch {
+    return { status: 'unreachable', data: null };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+const [project, network, backups] = await Promise.all(Object.values(endpoints).map(readEndpoint));
+const projectData = project.data && typeof project.data === 'object' ? project.data : {};
+const networkData = network.data && typeof network.data === 'object' ? network.data : {};
+const backupData = backups.data;
+const projectStatus = [projectData.status, projectData.status_new, projectData.infra_status]
+  .find(value => typeof value === 'string') || null;
+const plan = [projectData.plan, projectData.compute_plan, projectData.organization_plan, projectData.tier]
+  .find(value => typeof value === 'string') || null;
+const backupList = Array.isArray(backupData)
+  ? backupData
+  : ['backups', 'available_backups', 'daily_backups', 'physical_backups']
+    .map(key => backupData?.[key])
+    .find(Array.isArray) || null;
+const pitrEnabled = [backupData?.pitr_enabled, backupData?.point_in_time_recovery_enabled,
+  backupData?.config?.pitr_enabled].find(value => typeof value === 'boolean') ?? null;
+const allowedAddresses = ['allowed_cidrs', 'allowed_addresses', 'allowed_ips', 'rules']
+  .map(key => networkData[key])
+  .find(Array.isArray) || null;
+const networkEnabled = [networkData.enabled, networkData.restrictions_enabled]
+  .find(value => typeof value === 'boolean')
+  ?? (allowedAddresses ? allowedAddresses.length > 0 : null);
+
+const report = {
+  project_api_status: project.status,
+  project_status: projectStatus,
+  plan_visible: Boolean(plan),
+  plan_label: plan,
+  network_api_status: network.status,
+  network_restrictions_enabled: networkEnabled,
+  network_allow_rule_count: allowedAddresses?.length ?? null,
+  backups_api_status: backups.status,
+  backup_record_count: backupList?.length ?? null,
+  point_in_time_recovery_enabled: pitrEnabled,
+  restore_drill: 'not exposed by read-only management API audit',
+};
+console.log(JSON.stringify(report, null, 2));
+
+const projectHealthy = project.status >= 200 && project.status < 300
+  && ['ACTIVE_HEALTHY', 'ACTIVE'].includes(projectStatus);
+const backupEvidence = backups.status >= 200 && backups.status < 300
+  && ((backupList && backupList.length > 0) || pitrEnabled === true);
+const networkEvidence = network.status >= 200 && network.status < 300 && networkEnabled === true;
+if (!projectHealthy || !plan || !backupEvidence || !networkEvidence) process.exitCode = 1;

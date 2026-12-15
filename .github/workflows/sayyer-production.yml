@@ -10,6 +10,8 @@ on:
       - 'platform-concept/package-lock.json'
       - 'platform-concept/scripts/check.mjs'
       - '.github/workflows/sayyer-production.yml'
+  schedule:
+    - cron: '23 5 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -25,6 +27,7 @@ on:
           - database-health
           - backup-restore-drill
           - d1-capacity-probe
+          - supabase-production-audit
           - retire-legacy-worker
           - admin-route-check
       manager_path:
@@ -225,6 +228,20 @@ jobs:
       - name: Read production D1 usage, run the capped synthetic managed-D1 probe, and clean up
         run: node platform-core/scripts/d1-managed-capacity-probe.mjs
 
+  supabase-production-audit:
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'supabase-production-audit') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN || secrets.SUPABASE_MANAGEMENT_TOKEN || secrets.SUPABASE_TOKEN || secrets.SUPABASE_PAT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read Supabase plan, network restrictions, and backup evidence without exposing secrets
+        run: node platform-core/scripts/audit-supabase-production-gates.mjs
+
   retire-legacy-worker:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'retire-legacy-worker' }}
     runs-on: ubuntu-latest
@@ -297,7 +314,7 @@ jobs:
         run: npx --yes wrangler@4.173.1 deploy --dry-run --config wrangler.worker.local.toml
 
   deploy:
-    if: ${{ (github.event_name != 'push' || (!contains(github.event.head_commit.message, '[ai-smoke-only]') && !contains(github.event.head_commit.message, '[d1-capacity-probe-only]') && !contains(github.event.head_commit.message, '[postgres-integration-only]'))) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health' && inputs.mode != 'backup-restore-drill' && inputs.mode != 'd1-capacity-probe' && inputs.mode != 'retire-legacy-worker' && inputs.mode != 'admin-route-check')) }}
+    if: ${{ github.event_name != 'schedule' && (github.event_name != 'push' || (!contains(github.event.head_commit.message, '[ai-smoke-only]') && !contains(github.event.head_commit.message, '[d1-capacity-probe-only]') && !contains(github.event.head_commit.message, '[postgres-integration-only]'))) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health' && inputs.mode != 'backup-restore-drill' && inputs.mode != 'd1-capacity-probe' && inputs.mode != 'supabase-production-audit' && inputs.mode != 'retire-legacy-worker' && inputs.mode != 'admin-route-check')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

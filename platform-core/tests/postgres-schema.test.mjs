@@ -9,13 +9,37 @@ import { recordTenantInvoice, TenantInvoiceError } from '../database/postgres/re
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const schema = await readFile(path.join(root, 'database/postgres/migrations/0001_tenant_data.sql'), 'utf8');
 const runtimeRoleMigration = await readFile(path.join(root, 'database/postgres/migrations/0002_runtime_role.sql'), 'utf8');
+const publicApiLockdownMigration = await readFile(path.join(root, 'database/postgres/migrations/0003_public_api_lockdown.sql'), 'utf8');
 
 test('PostgreSQL tenant schema partitions transactional data and enforces RLS isolation', async () => {
   const db = new PGlite();
   try {
     await db.exec(schema);
+    await db.exec('CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;');
     await db.exec(runtimeRoleMigration);
+    await db.exec(publicApiLockdownMigration);
     await db.exec('SET ROLE sayyer_app;');
+    const accessAudit = await db.query(`SELECT
+      has_schema_privilege('anon', 'public', 'USAGE') AS anon_schema_usage,
+      has_schema_privilege('authenticated', 'public', 'USAGE') AS authenticated_schema_usage,
+      has_schema_privilege('service_role', 'public', 'USAGE') AS service_schema_usage,
+      has_schema_privilege('sayyer_app', 'public', 'USAGE') AS worker_schema_usage,
+      has_table_privilege('anon', 'products', 'TRUNCATE') AS anon_can_truncate,
+      has_table_privilege('service_role', 'products', 'SELECT') AS service_can_select,
+      has_table_privilege('sayyer_app', 'products', 'SELECT') AS worker_can_select,
+      has_table_privilege('sayyer_app', 'products', 'TRUNCATE') AS worker_can_truncate,
+      has_table_privilege('sayyer_app', 'tenant_data_migrations', 'SELECT') AS worker_can_read_migrations`);
+    assert.deepEqual(accessAudit.rows[0], {
+      anon_schema_usage: false,
+      authenticated_schema_usage: false,
+      service_schema_usage: false,
+      worker_schema_usage: true,
+      anon_can_truncate: false,
+      service_can_select: false,
+      worker_can_select: true,
+      worker_can_truncate: false,
+      worker_can_read_migrations: false,
+    });
     await assert.rejects(db.query('SELECT * FROM tenant_data_migrations'), /permission denied/iu);
     const partitions = await db.query(`SELECT inhparent::regclass::text AS parent, count(*)::int AS count
       FROM pg_inherits WHERE inhparent::regclass::text IN
