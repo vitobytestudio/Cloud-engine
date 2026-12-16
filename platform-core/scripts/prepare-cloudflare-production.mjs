@@ -12,9 +12,8 @@ if (!/^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$/u.test(initialShardKey)) {
   throw new Error('Configured initial tenant shard key is invalid.');
 }
 if (postgresShardApproved
-  && (!hyperdriveId || !/^[A-Za-z0-9_-]{8,64}$/u.test(hyperdriveId)
-    || !initialShardKey.startsWith('sayyer-postgres-'))) {
-  throw new Error('A PostgreSQL shard requires explicit shard approval, a valid Hyperdrive ID, and a PostgreSQL shard key.');
+  && (!hyperdriveId || !/^[A-Za-z0-9_-]{8,64}$/u.test(hyperdriveId))) {
+  throw new Error('A PostgreSQL binding requires explicit approval and a valid Hyperdrive ID.');
 }
 if (!postgresShardApproved && initialShardKey.startsWith('sayyer-postgres-')) {
   throw new Error('PostgreSQL shard routing is disabled; D1 remains the safe default.');

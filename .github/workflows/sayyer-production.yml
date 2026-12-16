@@ -86,7 +86,7 @@ jobs:
         env:
           SAYYER_WORKER_NAME: sayyer
           SAYYER_POSTGRES_SHARD_APPROVED: 'yes'
-          SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-postgres-primary
+          SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
           CLOUDFLARE_HYPERDRIVE_ID: ${{ steps.hyperdrive.outputs.hyperdrive_id }}
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
       - name: Check production control-plane schema and initial shard
@@ -393,7 +393,7 @@ jobs:
         env:
           SAYYER_WORKER_NAME: sayyer
           SAYYER_POSTGRES_SHARD_APPROVED: 'yes'
-          SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-postgres-primary
+          SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
           CLOUDFLARE_HYPERDRIVE_ID: ${{ steps.hyperdrive.outputs.hyperdrive_id }}
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
       - name: Preserve or initialize the Worker field-encryption key without exposing it
