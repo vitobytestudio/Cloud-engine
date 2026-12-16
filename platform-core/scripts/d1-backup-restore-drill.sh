@@ -62,20 +62,32 @@ create_database() {
   if ! npx --yes wrangler@4.173.1 d1 create "$name" --binding "$binding" >"$temp_dir/${name}-create.out" 2>"$logfile"; then
     # A transport error can happen after a provider-side create. Mark an exact-name
     # match for cleanup, but never delete an unverified database.
+    local inventory_summary='unavailable'
     if npx --yes wrangler@4.173.1 d1 list --json >"$list_json" 2>"$list_log"; then
-      if node --input-type=module - "$list_json" "$name" <<'NODE'
+      inventory_summary="$(node --input-type=module - "$list_json" "$name" <<'NODE'
 import { readFileSync } from 'node:fs';
 try {
   const list = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-  process.exit(Array.isArray(list) && list.filter(database => database?.name === process.argv[3]).length === 1 ? 0 : 1);
-} catch { process.exit(1); }
+  if (!Array.isArray(list)) throw new Error();
+  const matches = list.filter(database => database?.name === process.argv[3]).length;
+  process.stdout.write(`database_count=${list.length};exact_name_matches=${matches}`);
+  process.exit(matches === 1 ? 0 : 1);
+} catch { process.exit(2); }
 NODE
-      then
+      )" || {
+        local inventory_status=$?
+        if [[ "$inventory_status" -eq 1 ]]; then
+          : # Inventory was read, but no unique partial create was found.
+        else
+          inventory_summary='unavailable'
+        fi
+      }
+      if [[ "$inventory_summary" != 'unavailable' && "$inventory_summary" == *'exact_name_matches=1' ]]; then
         touch "$created_marker"
-        echo '::notice title=Restore drill cleanup::A failed create response left one exact-name isolated database; cleanup was armed.'
+        echo '::notice title=Restore drill cleanup::A failed create response left one exact-name isolated database; cleanup was armed.' >&2
       fi
     fi
-    node --input-type=module - "$logfile" <<'NODE'
+    DRILL_INVENTORY_SUMMARY="$inventory_summary" node --input-type=module - "$logfile" <<'NODE'
 import { readFileSync } from 'node:fs';
 const text = readFileSync(process.argv[2], 'utf8');
 const http = text.match(/(?:HTTP|status)(?:\s+code)?\s*[:=]?\s*(\d{3})/iu)?.[1] ?? 'unknown';
@@ -84,7 +96,8 @@ const category = /quota|limit|maximum|too many/iu.test(text) ? 'account_limit'
     : /rate.?limit|429/iu.test(text) ? 'rate_limited'
       : /timeout|network|ECONN|fetch failed/iu.test(text) ? 'network'
         : 'provider_rejected_or_cli_error';
-console.error(`::error::Could not create an isolated D1 database for the restore drill (category=${category}; http=${http}). Raw provider output withheld.`);
+const inventory = process.env.DRILL_INVENTORY_SUMMARY ?? 'unavailable';
+console.error(`::error::Could not create an isolated D1 database for the restore drill (category=${category}; http=${http}; inventory=${inventory}). Raw provider output withheld.`);
 NODE
     return 1
   fi
