@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { buildInvoiceBatchProbeSql } from './invoice-batch-capacity-probe-sql.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const token = process.env.CLOUDFLARE_API_TOKEN || '';
@@ -23,7 +24,7 @@ const run = (args, label) => {
         : /too large|request.{0,20}size|query.{0,20}size/iu.test(output) ? 'D1 query size limit'
           : /no such table/iu.test(output) ? 'missing table in temporary schema'
             : /no such column/iu.test(output) ? 'missing column in temporary schema'
-              : /syntax error|incomplete input/iu.test(output) ? 'SQLite syntax validation'
+              : /syntax error|incomplete input/iu.test(output) ? `SQLite syntax validation${output.match(/near ["']([A-Za-z0-9_$-]{1,48})["']/iu)?.[1] ? ` near token ${output.match(/near ["']([A-Za-z0-9_$-]{1,48})["']/iu)[1]}` : ''}`
                 : /constraint failed|constraint violation/iu.test(output) ? 'synthetic data constraint validation'
                   : /unauthori[sz]ed|authentication|invalid api token/iu.test(output) ? 'Cloudflare authentication'
                     : 'Cloudflare or Wrangler request failure';
@@ -84,66 +85,6 @@ async function cleanup() {
   return { status: 'temporary-database-removed' };
 }
 
-function makeBatch({ tenantId, batchNo, baseRevision }) {
-  const invoices = [], deltas = new Map();
-  const batchId = `capacity-batch-${String(batchNo).padStart(6, '0')}`;
-  const requestId = `capacity-request-${String(batchNo).padStart(6, '0')}`;
-  for (let invoiceIndex = 0; invoiceIndex < 20; invoiceIndex += 1) {
-    const invoiceNo = (batchNo - 1) * 20 + invoiceIndex + 1;
-    const type = invoiceIndex % 2 === 0 ? 'sale' : 'purchase';
-    const items = [];
-    for (let line = 0; line < 3; line += 1) {
-      const productNumber = ((invoiceIndex * 3 + line) % 32) + 1;
-      const productId = `product-${String(productNumber).padStart(2, '0')}`;
-      const delta = type === 'sale' ? -1 : 1;
-      deltas.set(productId, (deltas.get(productId) || 0) + delta);
-      items.push({ productId, productNameSnapshot: `Synthetic product ${productNumber}`, quantity: 1,
-        unitPriceMinor: type === 'sale' ? 1000 : 500, unitCostMinor: 500 });
-    }
-    invoices.push({ invoiceId: `capacity-invoice-${String(invoiceNo).padStart(7, '0')}`, type,
-      customerType: type === 'sale' ? 'retail' : null, occurredAt: '2026-11-29T12:00:00.000Z',
-      createdBy: 'capacity-probe', supplierName: type === 'purchase' ? 'Synthetic supplier' : null,
-      currency: 'DZD', items });
-  }
-  const payload = { version: 1, tenantId, batchId, requestId, baseRevision, invoices };
-  const payloadJson = JSON.stringify(payload);
-  const products = [...deltas.keys()].sort();
-  if (products.length !== 32 || Buffer.byteLength(payloadJson, 'utf8') > 1_000_000) throw new Error('Synthetic batch did not meet the intended product/payload bounds.');
-  const productIdsJson = JSON.stringify(products);
-  const deltasJson = JSON.stringify(products.map(productId => ({ productId, delta: deltas.get(productId) || 0 })));
-  const writeToken = `capacity-write-${String(batchNo).padStart(8, '0')}`;
-  const guard = `AND (SELECT COUNT(*) FROM products WHERE tenant_id = ${sqlString(tenantId)} AND active = 1
-      AND product_id IN (SELECT value FROM json_each(${sqlString(productIdsJson)}))) = ${products.length}
-    AND NOT EXISTS (SELECT 1 FROM json_each(${sqlString(deltasJson)}) d JOIN products p
-      ON p.tenant_id = ${sqlString(tenantId)} AND p.product_id = json_extract(d.value, '$.productId')
-      WHERE p.stock_on_hand + CAST(json_extract(d.value, '$.delta') AS INTEGER) < 0)`;
-  const statements = [
-    `UPDATE tenant_state SET revision = ${baseRevision + 1}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-      WHERE tenant_id = ${sqlString(tenantId)} AND revision = ${baseRevision} ${guard}`,
-    `INSERT INTO tenant_batch_write_guards (tenant_id, write_token)
-      SELECT ${sqlString(tenantId)}, ${sqlString(writeToken)} WHERE changes() = 1
-      ON CONFLICT(tenant_id) DO UPDATE SET write_token = excluded.write_token, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-    `UPDATE products SET stock_on_hand = stock_on_hand + CAST((
-        SELECT json_extract(delta.value, '$.delta') FROM json_each(${sqlString(deltasJson)}) delta
-        WHERE json_extract(delta.value, '$.productId') = products.product_id
-      ) AS INTEGER),
-      cost_price_minor = COALESCE((SELECT CAST(json_extract(item.value, '$.unitCostMinor') AS INTEGER)
-        FROM json_each(${sqlString(payloadJson)}, '$.invoices') inv, json_each(inv.value, '$.items') item
-        WHERE json_extract(inv.value, '$.type') = 'purchase'
-          AND json_extract(item.value, '$.productId') = products.product_id
-        ORDER BY CAST(inv.key AS INTEGER) DESC LIMIT 1), cost_price_minor),
-      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-      WHERE tenant_id = ${sqlString(tenantId)} AND product_id IN (SELECT value FROM json_each(${sqlString(productIdsJson)}))
-        AND EXISTS (SELECT 1 FROM tenant_batch_write_guards WHERE tenant_id = ${sqlString(tenantId)} AND write_token = ${sqlString(writeToken)})`,
-    `INSERT INTO tenant_invoice_batches
-      (tenant_id, batch_id, request_id, request_hash, base_revision, invoice_count, payload_json, payload_bytes)
-      SELECT ${sqlString(tenantId)}, ${sqlString(batchId)}, ${sqlString(requestId)}, ${sqlString(String(batchNo).padStart(64, '0'))},
-        ${baseRevision}, ${invoices.length}, ${sqlString(payloadJson)}, ${Buffer.byteLength(payloadJson, 'utf8')}
-      WHERE EXISTS (SELECT 1 FROM tenant_batch_write_guards WHERE tenant_id = ${sqlString(tenantId)} AND write_token = ${sqlString(writeToken)})`,
-  ];
-  return { sql: `${statements.join(';')}\n`, invoices: invoices.length, sales: 10, purchases: 10, lines: 60, payloadBytes: Buffer.byteLength(payloadJson, 'utf8') };
-}
-
 try {
   const databases = parseJson(run(['d1', 'list', '--json'], 'Read D1 inventory'), 'D1 inventory');
   const controlId = firstId(databases, 'sayyer-control-plane');
@@ -183,11 +124,11 @@ try {
   const tenantRevisions = new Map(tenants.map(tenant => [tenant, 0]));
   const samples = [];
   const batchCount = 400;
-  for (let offset = 0; offset < batchCount; offset += 2) {
+  for (let offset = 0; offset < batchCount; offset += 1) {
     const sqlBatches = [];
-    for (let i = offset; i < Math.min(offset + 2, batchCount); i += 1) {
+    for (let i = offset; i < Math.min(offset + 1, batchCount); i += 1) {
       const batchNo = i + 1, tenant = tenants[i % tenantCount];
-      const built = makeBatch({ tenantId: tenant, batchNo, baseRevision: tenantRevisions.get(tenant) });
+      const built = buildInvoiceBatchProbeSql({ tenantId: tenant, batchNo, baseRevision: tenantRevisions.get(tenant) });
       tenantRevisions.set(tenant, tenantRevisions.get(tenant) + 1);
       sqlBatches.push(built.sql);
     }
@@ -204,7 +145,7 @@ try {
     if (setupRowsWritten + workloadRowsWritten + migrationReserveRows + 500 > hardWriteBudget) {
       throw new Error('The disposable D1 probe reached its guarded write ceiling.');
     }
-    samples.push({ batches: Math.min(2, batchCount - offset), wallMs: elapsedMs, dbDurationMs, rowsWritten, rowsRead });
+    samples.push({ batches: 1, wallMs: elapsedMs, dbDurationMs, rowsWritten, rowsRead });
   }
 
   const integrityPayload = parseJson(run(['d1', 'execute', 'CAPACITY_PROBE_DB', '--remote', '--config', probeConfig,
@@ -254,9 +195,8 @@ try {
     hardTotalRowsWrittenBudget: hardWriteBudget,
     migrationReserveRows,
     projectionScenarios: projections,
-    requestLatencyMsForTwoBatchCalls: summarize(samples.map(sample => sample.wallMs)),
-    d1ReportedDurationMsForTwoBatchCalls: summarize(samples.map(sample => sample.dbDurationMs)),
-    observedRowsWrittenPerTwoBatchCall: Number((workloadRowsWritten / samples.length).toFixed(2)),
+    requestLatencyMsPerInvoiceBatch: summarize(samples.map(sample => sample.wallMs)),
+    d1ReportedDurationMsPerInvoiceBatch: summarize(samples.map(sample => sample.dbDurationMs)),
     measurementRequests: samples.length,
     methodNote: 'Measurements are Cloudflare D1 execution metadata from a disposable managed database running the compact revision guard, write guard, one bulk stock update, and immutable batch insert for each synthetic 20-invoice transaction. The 40-product catalog is touched at 32 distinct products per batch; every invoice has 3 lines. Projections scale only these measured invoice writes and exclude all other application/account writes.',
     caveat: 'This is sequential synthetic D1 SQL matching the application write shape, not requests through the production Worker, simultaneous merchants, or a guarantee of plan quota. Production D1 info metadata is reported separately; no production rows were changed.',

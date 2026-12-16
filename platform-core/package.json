@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test:schema": "node --test tests/schema.test.mjs",
-    "test:invoice-batch": "node --test tests/invoice-batch.test.mjs tests/invoice-batch-d1.test.mjs tests/tenant-backup.test.mjs",
+    "test:invoice-batch": "node --test tests/invoice-batch.test.mjs tests/invoice-batch-d1.test.mjs tests/d1-invoice-batch-capacity-probe.test.mjs tests/tenant-backup.test.mjs",
     "verify:tenant-backup": "node scripts/verify-tenant-shard-export.mjs",
     "test:postgres-schema": "node --test tests/postgres-schema.test.mjs",
     "test:postgres-tenant": "node --test tests/postgres-tenant-repository.test.mjs",
