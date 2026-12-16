@@ -212,6 +212,19 @@ try {
 const serialized = JSON.stringify(result, null, 2);
 console.log(serialized);
 if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `## Managed D1 invoice-batch capacity probe\n\n\`\`\`json\n${serialized}\n\`\`\`\n`, { mode: 0o600 });
+if (!failure && process.env.GITHUB_OUTPUT) {
+  const projections = result.probe.projectionScenarios || [];
+  const projectionFor = invoices => projections.find(item => item.invoicesPerMerchantPerDay === invoices)?.measuredRowsWrittenProjectionPerDay ?? '';
+  const outputs = [
+    ['compact_rows_written', result.probe.compactWorkloadRowsWrittenReportedByD1],
+    ['rows_per_batch', result.probe.measuredRowsWrittenPerBatch],
+    ['rows_per_invoice', result.probe.measuredRowsWrittenPerInvoice],
+    ['projection_200', projectionFor(200)], ['projection_240', projectionFor(240)],
+    ['projection_280', projectionFor(280)], ['projection_400', projectionFor(400)],
+    ['cleanup', result.cleanup.status],
+  ].map(([key, value]) => `${key}=${value}`).join('\n') + '\n';
+  await appendFile(process.env.GITHUB_OUTPUT, outputs, { mode: 0o600 });
+}
 if (failure) {
   console.error(`::error::${failure}`);
   process.exitCode = 1;
