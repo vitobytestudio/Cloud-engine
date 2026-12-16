@@ -60,7 +60,32 @@ create_database() {
   local list_json="$temp_dir/${name}-database-list.json"
   local list_log="$temp_dir/${name}-database-list.log"
   if ! npx --yes wrangler@4.173.1 d1 create "$name" --binding "$binding" >"$temp_dir/${name}-create.out" 2>"$logfile"; then
-    echo '::error::Could not create an isolated D1 database for the restore drill.' >&2
+    # A transport error can happen after a provider-side create. Mark an exact-name
+    # match for cleanup, but never delete an unverified database.
+    if npx --yes wrangler@4.173.1 d1 list --json >"$list_json" 2>"$list_log"; then
+      if node --input-type=module - "$list_json" "$name" <<'NODE'
+import { readFileSync } from 'node:fs';
+try {
+  const list = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+  process.exit(Array.isArray(list) && list.filter(database => database?.name === process.argv[3]).length === 1 ? 0 : 1);
+} catch { process.exit(1); }
+NODE
+      then
+        touch "$created_marker"
+        echo '::notice title=Restore drill cleanup::A failed create response left one exact-name isolated database; cleanup was armed.'
+      fi
+    fi
+    node --input-type=module - "$logfile" <<'NODE'
+import { readFileSync } from 'node:fs';
+const text = readFileSync(process.argv[2], 'utf8');
+const http = text.match(/(?:HTTP|status)(?:\s+code)?\s*[:=]?\s*(\d{3})/iu)?.[1] ?? 'unknown';
+const category = /quota|limit|maximum|too many/iu.test(text) ? 'account_limit'
+  : /unauthori[sz]ed|permission|access denied|forbidden/iu.test(text) ? 'authorization'
+    : /rate.?limit|429/iu.test(text) ? 'rate_limited'
+      : /timeout|network|ECONN|fetch failed/iu.test(text) ? 'network'
+        : 'provider_rejected_or_cli_error';
+console.error(`::error::Could not create an isolated D1 database for the restore drill (category=${category}; http=${http}). Raw provider output withheld.`);
+NODE
     return 1
   fi
   touch "$created_marker"
