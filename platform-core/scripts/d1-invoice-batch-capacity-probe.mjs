@@ -16,7 +16,19 @@ const run = (args, label) => {
   const result = spawnSync('npx', ['--yes', 'wrangler@4.173.1', ...args], {
     cwd: root, env: process.env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
   });
-  if (result.error || result.status !== 0) throw new Error(`${label} failed; raw output was withheld.`);
+  if (result.error || result.status !== 0) {
+    const output = `${result.stdout || ''}\n${result.stderr || ''}`;
+    const reason = /account[_ -]limit/iu.test(output) ? 'account resource limit'
+      : /too many sql variables/iu.test(output) ? 'D1 SQL variable limit'
+        : /too large|request.{0,20}size|query.{0,20}size/iu.test(output) ? 'D1 query size limit'
+          : /no such table/iu.test(output) ? 'missing table in temporary schema'
+            : /no such column/iu.test(output) ? 'missing column in temporary schema'
+              : /syntax error|incomplete input/iu.test(output) ? 'SQLite syntax validation'
+                : /constraint failed|constraint violation/iu.test(output) ? 'synthetic data constraint validation'
+                  : /unauthori[sz]ed|authentication|invalid api token/iu.test(output) ? 'Cloudflare authentication'
+                    : 'Cloudflare or Wrangler request failure';
+    throw new Error(`${label} failed: ${reason}; raw output was withheld.`);
+  }
   return result.stdout;
 };
 const parseJson = (text, label) => {
@@ -171,9 +183,9 @@ try {
   const tenantRevisions = new Map(tenants.map(tenant => [tenant, 0]));
   const samples = [];
   const batchCount = 400;
-  for (let offset = 0; offset < batchCount; offset += 4) {
+  for (let offset = 0; offset < batchCount; offset += 2) {
     const sqlBatches = [];
-    for (let i = offset; i < Math.min(offset + 4, batchCount); i += 1) {
+    for (let i = offset; i < Math.min(offset + 2, batchCount); i += 1) {
       const batchNo = i + 1, tenant = tenants[i % tenantCount];
       const built = makeBatch({ tenantId: tenant, batchNo, baseRevision: tenantRevisions.get(tenant) });
       tenantRevisions.set(tenant, tenantRevisions.get(tenant) + 1);
@@ -192,7 +204,7 @@ try {
     if (setupRowsWritten + workloadRowsWritten + migrationReserveRows + 500 > hardWriteBudget) {
       throw new Error('The disposable D1 probe reached its guarded write ceiling.');
     }
-    samples.push({ batches: Math.min(4, batchCount - offset), wallMs: elapsedMs, dbDurationMs, rowsWritten, rowsRead });
+    samples.push({ batches: Math.min(2, batchCount - offset), wallMs: elapsedMs, dbDurationMs, rowsWritten, rowsRead });
   }
 
   const integrityPayload = parseJson(run(['d1', 'execute', 'CAPACITY_PROBE_DB', '--remote', '--config', probeConfig,
@@ -242,9 +254,10 @@ try {
     hardTotalRowsWrittenBudget: hardWriteBudget,
     migrationReserveRows,
     projectionScenarios: projections,
-    requestLatencyMsForFourBatchCalls: summarize(samples.map(sample => sample.wallMs)),
-    d1ReportedDurationMsForFourBatchCalls: summarize(samples.map(sample => sample.dbDurationMs)),
-    observedRowsWrittenPerFourBatchCall: Number((workloadRowsWritten / samples.length).toFixed(2)),
+    requestLatencyMsForTwoBatchCalls: summarize(samples.map(sample => sample.wallMs)),
+    d1ReportedDurationMsForTwoBatchCalls: summarize(samples.map(sample => sample.dbDurationMs)),
+    observedRowsWrittenPerTwoBatchCall: Number((workloadRowsWritten / samples.length).toFixed(2)),
+    measurementRequests: samples.length,
     methodNote: 'Measurements are Cloudflare D1 execution metadata from a disposable managed database running the compact revision guard, write guard, one bulk stock update, and immutable batch insert for each synthetic 20-invoice transaction. The 40-product catalog is touched at 32 distinct products per batch; every invoice has 3 lines. Projections scale only these measured invoice writes and exclude all other application/account writes.',
     caveat: 'This is sequential synthetic D1 SQL matching the application write shape, not requests through the production Worker, simultaneous merchants, or a guarantee of plan quota. Production D1 info metadata is reported separately; no production rows were changed.',
   };
