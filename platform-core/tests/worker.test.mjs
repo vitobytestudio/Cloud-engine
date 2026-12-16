@@ -660,6 +660,68 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and only ex
   assert.equal(overviewBody.purchases[0].purchase_id, purchaseResult.recordId);
   assert.equal(overviewBody.summary.completed_purchases, 2);
   assert.equal(overviewBody.summary.purchase_total_minor, 100070000);
+  assert.ok(Number.isSafeInteger(overviewBody.revision), 'workspace exposes the revision required to construct an offline batch');
+
+  const compactBatchBody = {
+    baseRevision: overviewBody.revision,
+    batchId: 'deviceA-batch-00000001',
+    requestId: 'deviceA-request-00000001',
+    invoices: [
+      { invoiceId: 'deviceA-sale-000001', type: 'sale', occurredAt: new Date(Date.now() + 1000).toISOString(),
+        customerType: 'retail', items: [{ productId: created.productId, quantity: 1, unitPriceMinor: 13000 }] },
+      { invoiceId: 'deviceA-purchase-0001', type: 'purchase', occurredAt: new Date(Date.now() + 1000).toISOString(),
+        supplierName: 'مورد الدفعة', items: [{ productId: created.productId, quantity: 3, unitPriceMinor: 7000 }] },
+    ],
+  };
+  const compactBatchResponse = await worker.fetch(merchantRequest('/api/merchant/invoices/batch', 'POST', {
+    cookie, csrf, body: compactBatchBody,
+  }), env);
+  assert.equal(compactBatchResponse.status, 200, await compactBatchResponse.clone().text());
+  const compactBatchResult = await compactBatchResponse.json();
+  assert.deepEqual(compactBatchResult.invoiceIds, ['deviceA-sale-000001', 'deviceA-purchase-0001']);
+  assert.equal(compactBatchResult.revision, overviewBody.revision + 1);
+  assert.equal(tenantSqlite.prepare('SELECT COUNT(*) AS n FROM tenant_invoice_batches WHERE tenant_id = ?').get(tenantId).n, 1);
+  assert.equal(tenantSqlite.prepare('SELECT COUNT(*) AS n FROM sales WHERE tenant_id = ?').get(tenantId).n, 0,
+    'compact sale headers are not duplicated into the legacy sales table');
+  assert.equal(tenantSqlite.prepare('SELECT COUNT(*) AS n FROM purchases WHERE tenant_id = ?').get(tenantId).n, 2,
+    'compact purchase headers are not duplicated into the legacy purchases table');
+  assert.equal(tenantSqlite.prepare('SELECT stock_on_hand, cost_price_minor FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(tenantId, created.productId).stock_on_hand, 20);
+
+  const replay = await worker.fetch(merchantRequest('/api/merchant/invoices/batch', 'POST', {
+    cookie, csrf, body: compactBatchBody,
+  }), env);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).duplicate, true);
+  assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(tenantId, created.productId).stock_on_hand, 20, 'an exact retry does not reapply stock effects');
+  const staleBatch = await worker.fetch(merchantRequest('/api/merchant/invoices/batch', 'POST', {
+    cookie, csrf, body: { ...compactBatchBody, batchId: 'deviceA-batch-00000002', requestId: 'deviceA-request-00000002',
+      invoices: [{ invoiceId: 'deviceA-sale-000002', type: 'sale', occurredAt: new Date().toISOString(),
+        items: [{ productId: created.productId, quantity: 1, unitPriceMinor: 13000 }] }] },
+  }), env);
+  assert.equal(staleBatch.status, 409, 'a competing device cannot silently apply a stale revision');
+  assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(tenantId, created.productId).stock_on_hand, 20);
+
+  const compactReturn = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'void_sale', recordId: 'deviceA-sale-000001' } },
+  }), env);
+  assert.equal(compactReturn.status, 200, await compactReturn.clone().text());
+  assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(tenantId, created.productId).stock_on_hand, 21);
+  const compactPurchaseReturn = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'void_purchase', recordId: 'deviceA-purchase-0001' } },
+  }), env);
+  assert.equal(compactPurchaseReturn.status, 200, await compactPurchaseReturn.clone().text());
+  assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(tenantId, created.productId).stock_on_hand, 18);
+  const compactOverview = await worker.fetch(merchantRequest('/api/merchant/overview', 'GET', { cookie }), env);
+  const compactOverviewBody = await compactOverview.json();
+  assert.equal(compactOverviewBody.sales.find(item => item.sale_id === 'deviceA-sale-000001').status, 'voided');
+  assert.equal(compactOverviewBody.purchases.find(item => item.purchase_id === 'deviceA-purchase-0001').status, 'voided');
+  assert.equal(compactOverviewBody.summary.completed_sales, 0);
+  assert.equal(compactOverviewBody.summary.completed_purchases, 2);
 
   const sale = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
     cookie, csrf, body: { action: { type: 'record_sale', occurredAt: new Date().toISOString(),

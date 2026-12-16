@@ -32,6 +32,11 @@ on:
           - supabase-production-audit
           - retire-legacy-worker
           - admin-route-check
+      confirm_invoice_batch_migrations:
+        description: Explicitly approve applying the new invoice-batch/return migrations to production and deploying their Worker code (only after validation and backup review)
+        type: boolean
+        required: false
+        default: false
       manager_path:
         description: Hidden admin route to check (only used by admin-route-check)
         type: string
@@ -108,26 +113,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version='tenant-shard-0001') AS expected_migration, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','sync_receipts','tenant_audit_events')) AS required_tables;" --json)
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('tenant-shard-0001','tenant-shard-0002','tenant-shard-0003')) AS expected_migrations, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','sync_receipts','tenant_audit_events','tenant_invoice_batches','tenant_invoice_voids','tenant_batch_write_guards')) AS required_tables;" --json)
           printf '%s' "$result" | node --input-type=module -e '
             let input = ""; for await (const chunk of process.stdin) input += chunk;
             const row = JSON.parse(input)?.[0]?.results?.[0];
             if (!row) throw new Error("Tenant-shard diagnostic returned no row.");
             console.log(`::notice title=Production tenant shard::${JSON.stringify(row)}`);
-            if (row.expected_migration !== 1 || row.required_tables !== 9) process.exit(1);
+            if (row.expected_migrations !== 3 || row.required_tables !== 12) process.exit(1);
           '
       - name: Check secondary production tenant-shard schema
         working-directory: platform-core
         shell: bash
         run: |
           set -euo pipefail
-          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-02 --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version='tenant-shard-0001') AS expected_migration, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','sync_receipts','tenant_audit_events')) AS required_tables;" --json)
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-02 --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('tenant-shard-0001','tenant-shard-0002','tenant-shard-0003')) AS expected_migrations, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','sync_receipts','tenant_audit_events','tenant_invoice_batches','tenant_invoice_voids','tenant_batch_write_guards')) AS required_tables;" --json)
           printf '%s' "$result" | node --input-type=module -e '
             let input = ""; for await (const chunk of process.stdin) input += chunk;
             const row = JSON.parse(input)?.[0]?.results?.[0];
             if (!row) throw new Error("Secondary tenant-shard diagnostic returned no row.");
             console.log(`::notice title=Production secondary tenant shard::${JSON.stringify(row)}`);
-            if (row.expected_migration !== 1 || row.required_tables !== 9) process.exit(1);
+            if (row.expected_migrations !== 3 || row.required_tables !== 12) process.exit(1);
           '
       - name: Check production signup throttling table
         working-directory: platform-core
@@ -270,8 +275,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Read production D1 usage, run the capped synthetic managed-D1 probe, and clean up
-        run: node platform-core/scripts/d1-managed-capacity-probe.mjs
+      - name: Read production D1 usage metadata, measure compact invoice batches on disposable managed D1, and clean up
+        working-directory: platform-core
+        run: npm run benchmark:invoice-batch-d1-managed
 
   supabase-production-audit:
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'supabase-production-audit') }}
@@ -375,6 +381,11 @@ jobs:
       PLATFORM_FIELD_ENCRYPTION_KEY_V1: ${{ secrets.PLATFORM_FIELD_ENCRYPTION_KEY_V1 }}
     steps:
       - uses: actions/checkout@v4
+      - name: Require explicit approval before production invoice-batch migration
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.confirm_invoice_batch_migrations != true }}
+        run: |
+          echo '::error::Production deploy blocked: this branch adds tenant D1 invoice-batch and return migrations. Complete the local validation/backup review, then manually dispatch deploy with confirm_invoice_batch_migrations=true.'
+          exit 1
       - uses: actions/setup-node@v4
         with:
           node-version: 22

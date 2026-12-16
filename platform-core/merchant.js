@@ -1,6 +1,9 @@
 import { encryptField, fieldKeyringFromEnv } from './field-crypto.js';
 import { hasConfiguredAiProvider, merchantAgentAudioReply, merchantAgentReply } from './merchant-agent.js';
 import { withHyperdriveClient } from './database/postgres/hyperdrive-client.js';
+import { D1InvoiceBatchError, listD1CompactInvoices, recordD1InvoiceBatch, summarizeD1CompactInvoices,
+  trendD1CompactInvoices, voidD1CompactInvoice } from './database/invoice-batch-d1.js';
+import { MAX_DISTINCT_PRODUCTS_PER_BATCH, MAX_INVOICES_PER_BATCH } from './database/invoice-batch.js';
 import {
   initializeTenantData, removeTenantDataRegistry, selectTenantD1Shard, tenantDataBackendConfigured,
   tenantDataBackendForStore, tenantD1DatabaseForStore,
@@ -325,6 +328,65 @@ async function login(request, env) {
     trialEndsAt: row.trial_ends_at }, csrfToken: session.csrf }, 200, { 'Set-Cookie': session.cookie });
 }
 
+async function applyMerchantInvoiceBatch(request, env, session) {
+  if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
+  const declared = Number(request.headers.get('Content-Length') || 0);
+  if (declared > 1_000_000) return json({ error: 'invoice_batch_too_large' }, 413);
+  const body = await readJson(request, 1_000_000);
+  if (!body || !Number.isSafeInteger(body.baseRevision) || body.baseRevision < 0
+    || typeof body.batchId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/u.test(body.batchId)
+    || typeof body.requestId !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/u.test(body.requestId)
+    || !Array.isArray(body.invoices) || body.invoices.length < 1 || body.invoices.length > MAX_INVOICES_PER_BATCH) {
+    return json({ error: 'invalid_invoice_batch' }, 400);
+  }
+  const invoices = [], distinctProductIds = new Set();
+  for (const invoice of body.invoices) {
+    if (!invoice || typeof invoice !== 'object' || Array.isArray(invoice)
+      || typeof invoice.invoiceId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/u.test(invoice.invoiceId)
+      || !['sale', 'purchase'].includes(invoice.type)
+      || typeof invoice.occurredAt !== 'string'
+      || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/u.test(invoice.occurredAt)
+      || !Number.isFinite(Date.parse(invoice.occurredAt))
+      || (invoice.customerType !== undefined && !['retail', 'wholesale'].includes(invoice.customerType))
+      || (invoice.type === 'purchase' && (typeof invoice.supplierName !== 'string' || !invoice.supplierName.trim() || invoice.supplierName.length > 160))
+      || !Array.isArray(invoice.items) || invoice.items.length < 1 || invoice.items.length > 40) {
+      return json({ error: 'invalid_invoice_batch_record' }, 400);
+    }
+    const seen = new Set(), items = [];
+    for (const item of invoice.items) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)
+        || typeof item.productId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/u.test(item.productId)
+        || seen.has(item.productId) || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 100_000
+        || !Number.isSafeInteger(item.unitPriceMinor) || item.unitPriceMinor < 0 || item.unitPriceMinor > 100_000_000_000) {
+        return json({ error: 'invalid_invoice_batch_line' }, 400);
+      }
+      seen.add(item.productId);
+      distinctProductIds.add(item.productId);
+      if (distinctProductIds.size > MAX_DISTINCT_PRODUCTS_PER_BATCH) return json({ error: 'invoice_batch_too_many_products' }, 400);
+      items.push({ productId: item.productId, quantity: item.quantity, unitPriceMinor: item.unitPriceMinor });
+    }
+    invoices.push({ invoiceId: invoice.invoiceId, type: invoice.type, occurredAt: invoice.occurredAt,
+      customerType: invoice.customerType || 'retail', supplierName: invoice.supplierName, items });
+  }
+  if (new Set(invoices.map(invoice => invoice.invoiceId)).size !== invoices.length) return json({ error: 'duplicate_invoice_id' }, 400);
+  try {
+    if (await tenantDataBackendForStore(env, session.store) !== 'd1') return json({ error: 'batch_sync_d1_only' }, 409);
+    const db = await tenantD1DatabaseForStore(env, session.store);
+    const result = await recordD1InvoiceBatch(db, session.store, session.sub, {
+      batchId: body.batchId, requestId: body.requestId, baseRevision: body.baseRevision, invoices,
+    });
+    return json({ ok: true, ...result });
+  } catch (error) {
+    if (error instanceof D1InvoiceBatchError) {
+      const status = ['revision_conflict', 'stock_conflict', 'invoice_id_conflict', 'idempotency_key_reused', 'batch_id_reused'].includes(error.code) ? 409
+        : error.code === 'product_not_found' ? 404 : 400;
+      return json({ error: error.code, ...error.details }, status);
+    }
+    if (error instanceof TypeError) return json({ error: error.message || 'invalid_invoice_batch' }, error.message === 'invoice_batch_too_large' ? 413 : 400);
+    return json({ error: 'invoice_batch_unavailable' }, 503);
+  }
+}
+
 async function loadSalesTrend(env, session, range) {
   if (await tenantDataBackendForStore(env, session.store) === 'postgres') {
     return withHyperdriveClient(env, client => loadTenantSalesTrend(client, session.store, range));
@@ -354,15 +416,26 @@ async function loadSalesTrend(env, session, range) {
   };
   const period = periods[range];
   if (!period) throw new TypeError('invalid_analytics_range');
-  const result = await db.prepare(`SELECT ${period.key} AS period_key,
-      COALESCE(SUM(i.quantity * i.unit_price_minor), 0) AS total_minor,
-      COUNT(DISTINCT s.sale_id) AS sales_count
-    FROM sales s JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id
-    WHERE s.tenant_id = ?1 AND s.status = 'completed'
-      AND datetime(s.occurred_at, '+1 hour') >= datetime(${period.start})
-      AND datetime(s.occurred_at, '+1 hour') < datetime(${period.end})
-    GROUP BY period_key ORDER BY period_key`).bind(session.store).all();
-  return { range, points: result.results || [] };
+  const [result, compactPoints] = await Promise.all([
+    db.prepare(`SELECT ${period.key} AS period_key,
+        COALESCE(SUM(i.quantity * i.unit_price_minor), 0) AS total_minor,
+        COUNT(DISTINCT s.sale_id) AS sales_count
+      FROM sales s JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id
+      WHERE s.tenant_id = ?1 AND s.status = 'completed'
+        AND datetime(s.occurred_at, '+1 hour') >= datetime(${period.start})
+        AND datetime(s.occurred_at, '+1 hour') < datetime(${period.end})
+      GROUP BY period_key ORDER BY period_key`).bind(session.store).all(),
+    trendD1CompactInvoices(db, session.store, period),
+  ]);
+  const merged = new Map();
+  for (const point of [...(result.results || []), ...compactPoints]) {
+    const key = point.period_key;
+    const current = merged.get(key) || { period_key: key, total_minor: 0, sales_count: 0 };
+    current.total_minor += Number(point.total_minor || 0);
+    current.sales_count += Number(point.sales_count || 0);
+    merged.set(key, current);
+  }
+  return { range, points: [...merged.values()].sort((a, b) => a.period_key.localeCompare(b.period_key)) };
 }
 
 async function loadWorkspace(env, session) {
@@ -371,7 +444,7 @@ async function loadWorkspace(env, session) {
   }
   const db = await tenantD1DatabaseForStore(env, session.store);
   const id = session.store;
-  const [stats, products, sales, purchases] = await Promise.all([
+  const [stats, products, sales, purchases, compactInvoices] = await Promise.all([
     db.prepare(`SELECT COUNT(*) AS product_count,
         COALESCE(SUM(stock_on_hand), 0) AS total_stock,
         SUM(CASE WHEN stock_on_hand <= 5 THEN 1 ELSE 0 END) AS low_stock_count
@@ -393,23 +466,35 @@ async function loadWorkspace(env, session) {
           WHERE pi.tenant_id = p.tenant_id AND pi.purchase_id = p.purchase_id) AS items_json
       FROM purchases p LEFT JOIN purchase_items i ON i.tenant_id = p.tenant_id AND i.purchase_id = p.purchase_id
       WHERE p.tenant_id = ?1 GROUP BY p.purchase_id ORDER BY p.occurred_at DESC LIMIT 200`).bind(id).all(),
+    listD1CompactInvoices(db, id, 200),
   ]);
-  const summary = db.prepare(`SELECT
-      (SELECT COUNT(*) FROM sales WHERE tenant_id = ?1 AND status = 'completed') AS completed_sales,
-      (SELECT COALESCE(SUM(i.quantity * i.unit_price_minor), 0) FROM sales s JOIN sale_items i
-        ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id WHERE s.tenant_id = ?1 AND s.status = 'completed') AS sales_total_minor,
-      (SELECT COUNT(*) FROM purchases WHERE tenant_id = ?1 AND status = 'received') AS completed_purchases,
-      (SELECT COALESCE(SUM(i.quantity * i.unit_cost_minor), 0) FROM purchases p JOIN purchase_items i
-        ON i.tenant_id = p.tenant_id AND i.purchase_id = p.purchase_id WHERE p.tenant_id = ?1 AND p.status = 'received') AS purchase_total_minor
-    FROM tenant_state WHERE tenant_id = ?1`).bind(id).first();
+  const [legacySummary, compactSummary] = await Promise.all([
+    db.prepare(`SELECT
+        (SELECT COUNT(*) FROM sales WHERE tenant_id = ?1 AND status = 'completed') AS completed_sales,
+        (SELECT COALESCE(SUM(i.quantity * i.unit_price_minor), 0) FROM sales s JOIN sale_items i
+          ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id WHERE s.tenant_id = ?1 AND s.status = 'completed') AS sales_total_minor,
+        (SELECT COUNT(*) FROM purchases WHERE tenant_id = ?1 AND status = 'received') AS completed_purchases,
+        (SELECT COALESCE(SUM(i.quantity * i.unit_cost_minor), 0) FROM purchases p JOIN purchase_items i
+          ON i.tenant_id = p.tenant_id AND i.purchase_id = p.purchase_id WHERE p.tenant_id = ?1 AND p.status = 'received') AS purchase_total_minor,
+        revision AS current_revision
+      FROM tenant_state WHERE tenant_id = ?1`).bind(id).first(),
+    summarizeD1CompactInvoices(db, id),
+  ]);
   const parseItems = records => (records || []).map(record => {
     let items = [];
     try { items = JSON.parse(record.items_json || '[]'); } catch { /* malformed historical details are omitted from context */ }
     const { items_json: _itemsJson, ...safeRecord } = record;
     return { ...safeRecord, items };
   });
-  return { stats: stats || { product_count: 0, total_stock: 0, low_stock_count: 0 },
-    products: products.results || [], sales: parseItems(sales.results), purchases: parseItems(purchases.results), summary: await summary };
+  const sortRecent = records => records.sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at))).slice(0, 200);
+  const compactSales = compactInvoices.filter(record => record.sale_id).map(({ _compact, ...record }) => record);
+  const compactPurchases = compactInvoices.filter(record => record.purchase_id).map(({ _compact, ...record }) => record);
+  const summary = Object.fromEntries(['completed_sales', 'sales_total_minor', 'completed_purchases', 'purchase_total_minor']
+    .map(key => [key, Number(legacySummary?.[key] || 0) + Number(compactSummary?.[key] || 0)]));
+  return { revision: Number(legacySummary?.current_revision || 0),
+    stats: stats || { product_count: 0, total_stock: 0, low_stock_count: 0 },
+    products: products.results || [], sales: sortRecent([...parseItems(sales.results), ...compactSales]),
+    purchases: sortRecent([...parseItems(purchases.results), ...compactPurchases]), summary };
 }
 
 function safeAgentHistory(value) {
@@ -747,7 +832,20 @@ async function applyAgentAction(request, env, session) {
       WHERE tenant_id = ?1 AND ${idColumn} = ?2 ORDER BY line_number`).bind(tenantId, action.recordId).all();
     const header = await db.prepare(`SELECT status FROM ${table} WHERE tenant_id = ?1 AND ${idColumn} = ?2`)
       .bind(tenantId, action.recordId).first();
-    if (!header || header.status !== (isSale ? 'completed' : 'received') || !items.results?.length)
+    if (!header) {
+      try {
+        const compact = await voidD1CompactInvoice(db, tenantId, session.sub, auditId, requestId,
+          isSale ? 'sale' : 'purchase', action.recordId);
+        return json({ ok: true, action: isSale ? 'sale.voided' : 'purchase.voided', recordId: action.recordId, revision: compact.revision });
+      } catch (error) {
+        if (error instanceof D1InvoiceBatchError) {
+          const status = error.code === 'stock_conflict' ? 409 : error.code === 'product_not_found' ? 404 : 404;
+          return json({ error: error.code }, status);
+        }
+        return json({ error: 'action_failed' }, 409);
+      }
+    }
+    if (header.status !== (isSale ? 'completed' : 'received') || !items.results?.length)
       return json({ error: 'record_not_found_or_already_voided' }, 404);
     const rows = items.results;
     if (!isSale) {
@@ -929,6 +1027,7 @@ async function api(request, env, pathname) {
   if (pathname === '/api/merchant/payment/whatsapp-request' && request.method === 'POST') return requestWhatsAppPayment(request, env, session);
   if (!session.accessAllowed) return json({ error: 'subscription_required', status: session.storeInfo.status,
     endsAt: session.accessEndsAt, whatsapp: '213777845635' }, 402);
+  if (pathname === '/api/merchant/invoices/batch' && request.method === 'POST') return applyMerchantInvoiceBatch(request, env, session);
   if (pathname === '/api/merchant/overview' && request.method === 'GET') {
     try {
       const workspace = await loadWorkspace(env, session);

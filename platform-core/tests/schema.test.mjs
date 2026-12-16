@@ -13,12 +13,17 @@ const controlMigration6 = await readFile(new URL('../database/control-plane-migr
 const controlMigration7 = await readFile(new URL('../database/control-plane-migrations/0007_data_shard_backend.sql', import.meta.url), 'utf8');
 const controlMigration8 = await readFile(new URL('../database/control-plane-migrations/0008_d1_shard_binding.sql', import.meta.url), 'utf8');
 const tenantMigration = await readFile(new URL('../database/tenant-shard-migrations/0001_initial.sql', import.meta.url), 'utf8');
-assert.equal(tenantMigration, tenantSql, 'tenant-shard baseline migration matches the tested schema');
+const tenantMigration2 = await readFile(new URL('../database/tenant-shard-migrations/0002_invoice_batch_storage.sql', import.meta.url), 'utf8');
+const tenantMigration3 = await readFile(new URL('../database/tenant-shard-migrations/0003_invoice_batch_returns.sql', import.meta.url), 'utf8');
 const control = new DatabaseSync(':memory:');
 const data = new DatabaseSync(':memory:');
+const tenantSnapshot = new DatabaseSync(':memory:');
+const legacyTenant = new DatabaseSync(':memory:');
 const migratedControl = new DatabaseSync(':memory:');
 control.exec('PRAGMA foreign_keys = ON');
 data.exec('PRAGMA foreign_keys = ON');
+tenantSnapshot.exec('PRAGMA foreign_keys = ON');
+legacyTenant.exec('PRAGMA foreign_keys = ON');
 migratedControl.exec('PRAGMA foreign_keys = ON');
 control.exec(controlSql);
 migratedControl.exec(controlMigration);
@@ -30,13 +35,38 @@ migratedControl.exec(controlMigration6);
 migratedControl.prepare('INSERT INTO data_shards (shard_key, state) VALUES (?, ?)').run('legacy-shard', 'ready');
 migratedControl.exec(controlMigration7);
 migratedControl.exec(controlMigration8);
-data.exec(tenantSql);
+data.exec(tenantMigration);
+data.exec(tenantMigration2);
+data.exec(tenantMigration3);
+tenantSnapshot.exec(tenantSql);
+legacyTenant.exec(tenantMigration);
+legacyTenant.prepare('INSERT INTO tenant_state (tenant_id) VALUES (?)').run('legacy-tenant-0001');
+legacyTenant.prepare(`INSERT INTO products (tenant_id, product_id, name, retail_price_minor, stock_on_hand) VALUES (?, ?, ?, ?, ?)`)
+  .run('legacy-tenant-0001', 'legacy-product-01', 'Legacy product', 100, 9);
+legacyTenant.prepare(`INSERT INTO sales (tenant_id, sale_id, occurred_at, idempotency_key) VALUES (?, ?, ?, ?)`)
+  .run('legacy-tenant-0001', 'legacy-sale-0001', '2026-11-29T12:00:00.000Z', 'legacy-request-00000001');
+legacyTenant.exec(tenantMigration2);
+legacyTenant.exec(tenantMigration2);
+legacyTenant.exec(tenantMigration3);
+legacyTenant.exec(tenantMigration3);
 
 assert.deepEqual(control.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
   ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005']);
 assert.deepEqual(migratedControl.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
   ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008']);
-assert.equal(data.prepare('SELECT version FROM schema_migrations').get().version, 'tenant-shard-0001');
+assert.deepEqual(data.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version),
+  ['tenant-shard-0001', 'tenant-shard-0002', 'tenant-shard-0003']);
+assert.deepEqual(
+  data.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all(),
+  tenantSnapshot.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all(),
+  'the tenant schema snapshot matches the full versioned migration chain',
+);
+assert.equal(legacyTenant.prepare('SELECT COUNT(*) AS n FROM sales WHERE tenant_id = ?').get('legacy-tenant-0001').n, 1,
+  'the invoice-batch migration preserves legacy sales');
+assert.equal(legacyTenant.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?').get('legacy-tenant-0001', 'legacy-product-01').stock_on_hand, 9,
+  'the invoice-batch migration preserves legacy product stock');
+assert.equal(legacyTenant.prepare('SELECT COUNT(*) AS n FROM tenant_invoice_batches').get().n, 0,
+  'the additive migration does not rewrite legacy invoices into batch storage');
 assert.equal(control.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 14, 'control-plane creates the expected fourteen tables');
 assert.deepEqual(
   migratedControl.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all(),
@@ -48,9 +78,8 @@ assert.equal(migratedControl.prepare("SELECT dflt_value FROM pragma_table_info('
 assert.equal(migratedControl.prepare('SELECT backend FROM data_shards WHERE shard_key = ?').get('legacy-shard').backend, 'd1', 'existing shards stay on D1 after migration');
 assert.equal(migratedControl.prepare('SELECT binding_name FROM data_shards WHERE shard_key = ?').get('legacy-shard').binding_name, 'TENANT_DATA_DB', 'existing D1 shard assignments keep the primary binding');
 assert.equal(migratedControl.prepare('PRAGMA foreign_key_check').all().length, 0);
-assert.equal(data.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 10, 'tenant shard creates the expected ten tables');
+assert.equal(data.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 13, 'tenant shard creates the expected thirteen tables');
 assert.equal(control.prepare('SELECT role FROM admin_accounts WHERE admin_id = ?').get('platform-owner').role, 'owner');
-
 control.prepare('INSERT INTO data_shards (shard_key, state) VALUES (?, ?)').run('tenant-shard-01', 'ready');
 control.prepare('INSERT INTO data_shards (shard_key, state, backend) VALUES (?, ?, ?)').run('postgres-shard-01', 'ready', 'postgres');
 assert.equal(control.prepare('SELECT backend FROM data_shards WHERE shard_key = ?').get('tenant-shard-01').backend, 'd1');
@@ -65,6 +94,17 @@ for (const [storeId, slug] of [['tenant_alpha_0001', 'alpha-market'], ['tenant_b
   data.prepare('INSERT INTO tenant_state (tenant_id) VALUES (?)').run(storeId);
 }
 assert.equal(control.prepare('SELECT count(*) AS n FROM store_shard_assignments WHERE shard_key = ? AND retired_at IS NULL').get('tenant-shard-01').n, 2, 'multiple stores can share a shard');
+assert.equal(data.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'tenant_invoice_batches'").get().n, 1);
+const batchPayload = JSON.stringify({ version: 1, tenantId: 'tenant_alpha_0001', invoices: [{ invoiceId: 'batch-sale-0001' }] });
+data.prepare(`INSERT INTO tenant_invoice_batches (tenant_id, batch_id, request_id, request_hash, base_revision, invoice_count, payload_json, payload_bytes)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run('tenant_alpha_0001', 'batch-test-000001', 'batch-request-test-0001', 'a'.repeat(64), 0, 1, batchPayload, Buffer.byteLength(batchPayload));
+assert.equal(data.prepare('SELECT invoice_count FROM tenant_invoice_batches WHERE tenant_id = ? AND batch_id = ?').get('tenant_alpha_0001', 'batch-test-000001').invoice_count, 1);
+assert.throws(() => data.prepare(`INSERT INTO tenant_invoice_batches (tenant_id, batch_id, request_id, request_hash, base_revision, invoice_count, payload_json, payload_bytes)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run('tenant_alpha_0001', 'batch-test-000002', 'batch-request-test-0001', 'b'.repeat(64), 0, 1, batchPayload, Buffer.byteLength(batchPayload)), /UNIQUE constraint failed/,
+  'batch retries cannot reuse an idempotency request ID for different stored batches');
+assert.throws(() => data.prepare(`INSERT INTO tenant_invoice_batches (tenant_id, batch_id, request_id, request_hash, base_revision, invoice_count, payload_json, payload_bytes)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run('tenant_alpha_0001', 'batch-test-000003', 'batch-request-test-0003', 'c'.repeat(64), 0, 1, '{invalid', 8), /CHECK constraint failed/,
+  'database rejects malformed invoice batch JSON');
 
 const insertProduct = data.prepare(`INSERT INTO products (tenant_id, product_id, sku, name, retail_price_minor, stock_on_hand)
   VALUES (?, ?, ?, ?, ?, ?)`);
@@ -117,8 +157,11 @@ assert.equal(control.prepare("SELECT count(*) AS n FROM pragma_table_info('admin
   'the control database never stores admin passwords or secrets');
 assert.equal(control.prepare('PRAGMA foreign_key_check').all().length, 0);
 assert.equal(data.prepare('PRAGMA foreign_key_check').all().length, 0);
+assert.equal(legacyTenant.prepare('PRAGMA foreign_key_check').all().length, 0);
 
 control.close();
 migratedControl.close();
 data.close();
+tenantSnapshot.close();
+legacyTenant.close();
 console.log('Platform database schema tests passed: shared shard, tenant constraints, lifecycle and payment-link constraints, encryption-version metadata shape, and no credential columns.');

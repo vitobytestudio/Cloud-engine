@@ -90,7 +90,8 @@ export async function loadTenantWorkspace(client, tenantId) {
           (SELECT COUNT(*)::int FROM purchases WHERE tenant_id = $1 AND status = 'received') AS completed_purchases,
           (SELECT COALESCE(SUM(i.quantity * i.unit_cost_minor), 0)::bigint FROM purchases p JOIN purchase_items i
             ON i.tenant_id = p.tenant_id AND i.purchase_id = p.purchase_id
-            WHERE p.tenant_id = $1 AND p.status = 'received') AS purchase_total_minor
+            WHERE p.tenant_id = $1 AND p.status = 'received') AS purchase_total_minor,
+          revision AS current_revision
         FROM tenant_state WHERE tenant_id = $1`, [tenantId]),
     ]);
     const toRecords = result => (result.rows || []).map(row => {
@@ -103,9 +104,11 @@ export async function loadTenantWorkspace(client, tenantId) {
     });
     const stats = statsResult.rows[0] || { product_count: 0, total_stock: 0, low_stock_count: 0 };
     const summary = summaryResult.rows[0] || {
-      completed_sales: 0, sales_total_minor: 0, completed_purchases: 0, purchase_total_minor: 0,
+      completed_sales: 0, sales_total_minor: 0, completed_purchases: 0, purchase_total_minor: 0, current_revision: 0,
     };
+    const { current_revision: revision, ...summaryValues } = summary;
     return {
+      revision: Number(revision || 0),
       stats: { ...stats, total_stock: number(stats.total_stock) },
       products: (productsResult.rows || []).map(row => ({
         ...row,
@@ -118,9 +121,9 @@ export async function loadTenantWorkspace(client, tenantId) {
       sales: toRecords(salesResult),
       purchases: toRecords(purchasesResult),
       summary: {
-        ...summary,
-        sales_total_minor: number(summary.sales_total_minor),
-        purchase_total_minor: number(summary.purchase_total_minor),
+        ...summaryValues,
+        sales_total_minor: number(summaryValues.sales_total_minor),
+        purchase_total_minor: number(summaryValues.purchase_total_minor),
       },
     };
   });
