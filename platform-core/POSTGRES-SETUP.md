@@ -1,6 +1,6 @@
-# Hybrid D1 and PostgreSQL tenant-data backend
+# PostgreSQL compatibility backend (D1 is the default)
 
-D1 remains the control plane for merchant identity, authentication, subscriptions, store registry, and shard assignments. Each D1 `data_shards` row now selects its tenant-data backend (`d1` or `postgres`). The default is `d1`, so existing shard assignments stay on D1; new registrations can be assigned to a PostgreSQL shard only when its Hyperdrive binding is configured and the shard is marked ready. PostgreSQL access uses the Worker-only `TENANT_POSTGRES` binding; never put a database URI in `[vars]`, source files, GitHub Actions output, or chat.
+D1 owns merchant identity, authentication, subscriptions, store registry, and shard assignments. New tenant registrations are directed to the D1 shard allocator; the Worker resolves each existing assignment to its configured D1 binding or, for previously assigned stores, the PostgreSQL `TENANT_POSTGRES` binding. PostgreSQL is retained only to keep those assignments available while a separately reconciled migration plan is considered. Never put a database URI in `[vars]`, source files, GitHub Actions output, or chat.
 
 ## Safe rollout sequence
 
@@ -21,8 +21,9 @@ Routing is now per shard rather than a Worker-wide switch. Existing assignments 
 
 ## Current boundaries
 
-- D1 remains the default backend; existing production shard assignments retain `backend='d1'`. New production signups use the ready `sayyer-postgres-primary` shard.
-- Merchant reads, analytics, and tenant-data actions resolve the backend from the authenticated store's D1 shard assignment. Store settings, authentication, merchant identity, and control-plane state remain in D1.
-- The runtime role is subject to forced row-level security and transaction-local tenant context. Keep the tenant ID sourced from the authenticated session, never from request input.
-- Local automated tests use PGlite and do not contact any provider. Wrangler local config intentionally has no database credentials or Hyperdrive ID.
-- Production Worker deployment `49657851083` now binds the verified Hyperdrive configuration and routes only new tenants to PostgreSQL; existing tenants remain on D1. No tenant data was copied or removed. The live Hyperdrive configuration was independently smoke-tested with synthetic transactions in `49657851097`.
+- Production deployment `49854375705` routes new signups to D1; existing PostgreSQL-assigned stores retain their Hyperdrive path and existing D1 assignments are unchanged.
+- The current rollout adds two physical D1 tenant bindings and records the selected binding with each new shard assignment. No store is moved as part of that rollout.
+- Merchant reads, analytics, and tenant-data actions resolve the physical database from the authenticated store's D1 assignment. Tenant identity must come from the authenticated session, never request input.
+- The Worker PostgreSQL role remains subject to forced RLS and transaction-local tenant context. Keep PostgreSQL only for existing assignments until a separately reconciled migration is approved and tested.
+- Local automated tests use PGlite/SQLite fixtures and do not contact any provider. Wrangler local config contains synthetic placeholder IDs only; never add credentials or a Hyperdrive URI.
+- The Hyperdrive remote synthetic smoke test succeeded, but it does not establish provider backup, firewall, production capacity, or SLA readiness.

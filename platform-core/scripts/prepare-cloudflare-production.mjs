@@ -75,6 +75,20 @@ async function ensureDatabase(name) {
 
 const controlPlaneId = await ensureDatabase('sayyer-control-plane');
 const tenantShardId = await ensureDatabase('sayyer-tenant-shard-primary');
+const tenantShard02Id = await ensureDatabase('sayyer-tenant-shard-02');
+const kvNamespaces = await cloudflare('/storage/kv/namespaces?per_page=1000');
+if (!Array.isArray(kvNamespaces)) throw new Error('Cloudflare KV namespace inventory response was unexpected.');
+let tenantCache = kvNamespaces.find(namespace => namespace?.title === 'sayyer-tenant-cache');
+if (!tenantCache) {
+  if (resolveOnly) throw new Error('Required KV namespace sayyer-tenant-cache is missing; refusing to create it in resolve-only mode.');
+  tenantCache = await cloudflare('/storage/kv/namespaces', {
+    method: 'POST',
+    body: JSON.stringify({ title: 'sayyer-tenant-cache' }),
+  });
+}
+if (typeof tenantCache?.id !== 'string' || !/^[a-f0-9-]{32,36}$/iu.test(tenantCache.id)) {
+  throw new Error('Cloudflare did not return a valid tenant-cache KV namespace id.');
+}
 const origin = `https://${workerName}.${subdomain}.workers.dev`;
 const hyperdriveBinding = postgresShardApproved
   ? `\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`
@@ -110,11 +124,21 @@ binding = "TENANT_DATA_DB"
 database_name = "sayyer-tenant-shard-primary"
 database_id = "${tenantShardId}"
 migrations_dir = "database/tenant-shard-migrations"
+
+[[d1_databases]]
+binding = "TENANT_DATA_DB_02"
+database_name = "sayyer-tenant-shard-02"
+database_id = "${tenantShard02Id}"
+migrations_dir = "database/tenant-shard-migrations"
+
+[[kv_namespaces]]
+binding = "TENANT_CACHE"
+id = "${tenantCache.id}"
 ${hyperdriveBinding}`;
 const root = path.resolve('platform-core');
 await writeFile(path.join(root, 'wrangler.production.generated.toml'), config, { mode: 0o600 });
 if (process.env.GITHUB_OUTPUT) {
   const { appendFile } = await import('node:fs/promises');
-  await appendFile(process.env.GITHUB_OUTPUT, `control_plane_id=${controlPlaneId}\ntenant_shard_id=${tenantShardId}\npublic_url=${origin}\nworker_name=${workerName}\n`);
+  await appendFile(process.env.GITHUB_OUTPUT, `control_plane_id=${controlPlaneId}\ntenant_shard_id=${tenantShardId}\ntenant_shard_02_id=${tenantShard02Id}\ntenant_cache_id=${tenantCache.id}\npublic_url=${origin}\nworker_name=${workerName}\n`);
 }
-console.log(`Prepared Sayyer production bindings for ${origin}. Database IDs were recorded as workflow outputs.`);
+console.log(`Prepared Sayyer production D1 shard and KV bindings for ${origin}; resource IDs were recorded as workflow outputs.`);

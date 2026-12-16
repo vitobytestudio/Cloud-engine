@@ -1,6 +1,6 @@
 import { encryptField, fieldKeyringFromEnv } from './field-crypto.js';
 import { handleMerchantApi, isMerchantWorkspacePath } from './merchant.js';
-import { initializeTenantData, removeTenantDataRegistry, tenantDataBackendConfigured } from './database/tenant-data-backend.js';
+import { initializeTenantData, removeTenantDataRegistry, selectTenantD1Shard, tenantDataBackendConfigured } from './database/tenant-data-backend.js';
 
 const SESSION_COOKIE = '__Host-platform_admin';
 const SESSION_TTL_SECONDS = 8 * 60 * 60;
@@ -315,12 +315,11 @@ async function createTrialStore(request, env, session) {
   }
   const existing = await env.CONTROL_PLANE_DB.prepare('SELECT 1 AS found FROM stores WHERE slug = ?1').bind(slug).first();
   if (existing) return json({ error: 'slug_unavailable' }, 409);
-  const shard = await env.CONTROL_PLANE_DB.prepare(
-    "SELECT shard_key, backend FROM data_shards WHERE shard_key = ?1 AND state = 'ready'",
-  ).bind(env.INITIAL_TENANT_SHARD_KEY).first();
-  if (!shard || !tenantDataBackendConfigured(env, shard.backend)) return json({ error: 'provisioning_unavailable' }, 503);
-
   const storeId = crypto.randomUUID();
+  const shard = await selectTenantD1Shard(env, storeId);
+  if (!shard || !tenantDataBackendConfigured(env, 'd1', shard.binding_name)) {
+    return json({ error: 'provisioning_unavailable' }, 503);
+  }
   let ownerNameCiphertext = null;
   let ownerContactCiphertext = null;
   let keyVersion = null;
@@ -355,7 +354,7 @@ async function createTrialStore(request, env, session) {
   const eventId = crypto.randomUUID();
   const requestId = crypto.randomUUID();
   try {
-    await initializeTenantData(env, storeId, shard.backend);
+    await initializeTenantData(env, storeId, shard.backend, shard.binding_name);
     await env.CONTROL_PLANE_DB.batch([
       env.CONTROL_PLANE_DB.prepare(`
         INSERT INTO stores (
@@ -375,7 +374,7 @@ async function createTrialStore(request, env, session) {
     ]);
   } catch {
     try {
-      await removeTenantDataRegistry(env, storeId, shard.backend);
+      await removeTenantDataRegistry(env, storeId, shard.backend, shard.binding_name);
     } catch {
       // A stray empty tenant registry row is safer than exposing raw database errors.
     }

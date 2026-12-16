@@ -2,7 +2,8 @@ import { encryptField, fieldKeyringFromEnv } from './field-crypto.js';
 import { hasConfiguredAiProvider, merchantAgentAudioReply, merchantAgentReply } from './merchant-agent.js';
 import { withHyperdriveClient } from './database/postgres/hyperdrive-client.js';
 import {
-  initializeTenantData, removeTenantDataRegistry, tenantDataBackendConfigured, tenantDataBackendForStore,
+  initializeTenantData, removeTenantDataRegistry, selectTenantD1Shard, tenantDataBackendConfigured,
+  tenantDataBackendForStore, tenantD1DatabaseForStore,
 } from './database/tenant-data-backend.js';
 import {
   archiveTenantProduct,
@@ -232,10 +233,11 @@ async function register(request, env) {
   if ((body.ownerName && !ownerName) || (body.ownerContact && !ownerContact)) return json({ error: 'invalid_details' }, 400);
   const prior = await env.CONTROL_PLANE_DB.prepare('SELECT 1 AS found FROM stores WHERE slug = ?1').bind(slug).first();
   if (prior) return json({ error: 'slug_unavailable' }, 409);
-  const shard = await env.CONTROL_PLANE_DB.prepare("SELECT shard_key, backend FROM data_shards WHERE shard_key = ?1 AND state = 'ready'")
-    .bind(env.INITIAL_TENANT_SHARD_KEY).first();
-  if (!shard || !tenantDataBackendConfigured(env, shard.backend)) return json({ error: 'registration_unavailable' }, 503);
   const storeId = crypto.randomUUID();
+  const shard = await selectTenantD1Shard(env, storeId);
+  if (!shard || !tenantDataBackendConfigured(env, 'd1', shard.binding_name)) {
+    return json({ error: 'registration_unavailable' }, 503);
+  }
   const merchantId = crypto.randomUUID();
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const hash = await derivePassword(body.password, salt, PASSWORD_ITERATIONS);
@@ -260,7 +262,7 @@ async function register(request, env) {
   const started = new Date().toISOString();
   const ends = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
   try {
-    await initializeTenantData(env, storeId, shard.backend);
+    await initializeTenantData(env, storeId, shard.backend, shard.binding_name);
     await env.CONTROL_PLANE_DB.batch([
       env.CONTROL_PLANE_DB.prepare(`INSERT INTO stores
         (store_id, slug, display_name, owner_name_ciphertext, owner_contact_ciphertext, encryption_key_version,
@@ -279,7 +281,7 @@ async function register(request, env) {
         .bind(crypto.randomUUID(), storeId, `signup-${crypto.randomUUID()}`),
     ]);
   } catch {
-    try { await removeTenantDataRegistry(env, storeId, shard.backend); } catch {}
+    try { await removeTenantDataRegistry(env, storeId, shard.backend, shard.binding_name); } catch {}
     return json({ error: 'registration_failed' }, 503);
   }
   const account = { merchant_id: merchantId, store_id: storeId, session_version: 1 };
@@ -327,7 +329,7 @@ async function loadSalesTrend(env, session, range) {
   if (await tenantDataBackendForStore(env, session.store) === 'postgres') {
     return withHyperdriveClient(env, client => loadTenantSalesTrend(client, session.store, range));
   }
-  if (!env.TENANT_DATA_DB) throw new Error('data_unavailable');
+  const db = await tenantD1DatabaseForStore(env, session.store);
   const periods = {
     day: {
       key: "strftime('%Y-%m-%d %H', s.occurred_at, '+1 hour')",
@@ -352,7 +354,7 @@ async function loadSalesTrend(env, session, range) {
   };
   const period = periods[range];
   if (!period) throw new TypeError('invalid_analytics_range');
-  const result = await env.TENANT_DATA_DB.prepare(`SELECT ${period.key} AS period_key,
+  const result = await db.prepare(`SELECT ${period.key} AS period_key,
       COALESCE(SUM(i.quantity * i.unit_price_minor), 0) AS total_minor,
       COUNT(DISTINCT s.sale_id) AS sales_count
     FROM sales s JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id
@@ -367,24 +369,24 @@ async function loadWorkspace(env, session) {
   if (await tenantDataBackendForStore(env, session.store) === 'postgres') {
     return withHyperdriveClient(env, client => loadTenantWorkspace(client, session.store));
   }
-  if (!env.TENANT_DATA_DB) throw new Error('data_unavailable');
+  const db = await tenantD1DatabaseForStore(env, session.store);
   const id = session.store;
   const [stats, products, sales, purchases] = await Promise.all([
-    env.TENANT_DATA_DB.prepare(`SELECT COUNT(*) AS product_count,
+    db.prepare(`SELECT COUNT(*) AS product_count,
         COALESCE(SUM(stock_on_hand), 0) AS total_stock,
         SUM(CASE WHEN stock_on_hand <= 5 THEN 1 ELSE 0 END) AS low_stock_count
       FROM products WHERE tenant_id = ?1 AND active = 1`).bind(id).first(),
-    env.TENANT_DATA_DB.prepare(`SELECT product_id, sku, name, description, unit_code, currency,
+    db.prepare(`SELECT product_id, sku, name, description, unit_code, currency,
         retail_price_minor, wholesale_price_minor, cost_price_minor, stock_on_hand, active, updated_at
       FROM products WHERE tenant_id = ?1 AND active = 1 ORDER BY updated_at DESC LIMIT 1000`).bind(id).all(),
-    env.TENANT_DATA_DB.prepare(`SELECT s.sale_id, s.status, s.customer_type, s.currency, s.occurred_at,
+    db.prepare(`SELECT s.sale_id, s.status, s.customer_type, s.currency, s.occurred_at,
         COALESCE(SUM(i.quantity * i.unit_price_minor), 0) AS total_minor,
         (SELECT json_group_array(json_object('productId', si.product_id, 'name', si.product_name_snapshot,
           'quantity', si.quantity, 'unitPriceMinor', si.unit_price_minor)) FROM sale_items si
           WHERE si.tenant_id = s.tenant_id AND si.sale_id = s.sale_id) AS items_json
       FROM sales s LEFT JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id
       WHERE s.tenant_id = ?1 GROUP BY s.sale_id ORDER BY s.occurred_at DESC LIMIT 200`).bind(id).all(),
-    env.TENANT_DATA_DB.prepare(`SELECT p.purchase_id, p.supplier_name, p.status, p.currency, p.occurred_at,
+    db.prepare(`SELECT p.purchase_id, p.supplier_name, p.status, p.currency, p.occurred_at,
         COALESCE(SUM(i.quantity * i.unit_cost_minor), 0) AS total_minor,
         (SELECT json_group_array(json_object('productId', pi.product_id, 'name', pi.product_name_snapshot,
           'quantity', pi.quantity, 'unitCostMinor', pi.unit_cost_minor)) FROM purchase_items pi
@@ -392,7 +394,7 @@ async function loadWorkspace(env, session) {
       FROM purchases p LEFT JOIN purchase_items i ON i.tenant_id = p.tenant_id AND i.purchase_id = p.purchase_id
       WHERE p.tenant_id = ?1 GROUP BY p.purchase_id ORDER BY p.occurred_at DESC LIMIT 200`).bind(id).all(),
   ]);
-  const summary = env.TENANT_DATA_DB.prepare(`SELECT
+  const summary = db.prepare(`SELECT
       (SELECT COUNT(*) FROM sales WHERE tenant_id = ?1 AND status = 'completed') AS completed_sales,
       (SELECT COALESCE(SUM(i.quantity * i.unit_price_minor), 0) FROM sales s JOIN sale_items i
         ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id WHERE s.tenant_id = ?1 AND s.status = 'completed') AS sales_total_minor,
@@ -626,7 +628,6 @@ async function applyAgentAction(request, env, session) {
   const body = await readJson(request, 4096);
   const action = safeAction(body?.action);
   if (!action) return json({ error: 'invalid_action' }, 400);
-  const db = env.TENANT_DATA_DB;
   const tenantId = session.store;
   const requestId = crypto.randomUUID();
   const auditId = crypto.randomUUID();
@@ -641,6 +642,7 @@ async function applyAgentAction(request, env, session) {
       theme: action.theme ?? session.storeInfo.theme ?? 'orange' } });
   }
   if (await tenantDataBackendForStore(env, tenantId) === 'postgres') return applyPostgresTenantAction(request, env, session, action);
+  const db = await tenantD1DatabaseForStore(env, tenantId);
   if (action.type === 'create_product_and_purchase') {
     const productId = crypto.randomUUID();
     const purchaseId = crypto.randomUUID();

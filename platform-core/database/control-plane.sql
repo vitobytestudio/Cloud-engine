@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS data_shards (
   shard_key TEXT PRIMARY KEY CHECK (length(shard_key) BETWEEN 1 AND 48),
   state TEXT NOT NULL CHECK (state IN ('ready', 'draining', 'disabled')),
   backend TEXT NOT NULL DEFAULT 'd1' CHECK (backend IN ('d1', 'postgres')),
+  binding_name TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE TABLE IF NOT EXISTS store_shard_assignments (

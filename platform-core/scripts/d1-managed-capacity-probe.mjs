@@ -83,6 +83,7 @@ async function resolveProductionD1Config() {
   };
   const controlId = lookup('sayyer-control-plane');
   const tenantId = lookup('sayyer-tenant-shard-primary');
+  const tenantId02 = lookup('sayyer-tenant-shard-02');
   await writeFile(generatedProductionConfig, `name = "sayyer-capacity-readonly"
 compatibility_date = "2026-11-29"
 [[d1_databases]]
@@ -94,6 +95,11 @@ migrations_dir = "${path.join(root, 'database/control-plane-migrations')}"
 binding = "TENANT_DATA_DB"
 database_name = "sayyer-tenant-shard-primary"
 database_id = "${tenantId}"
+migrations_dir = "${path.join(root, 'database/tenant-shard-migrations')}"
+[[d1_databases]]
+binding = "TENANT_DATA_DB_02"
+database_name = "sayyer-tenant-shard-02"
+database_id = "${tenantId02}"
 migrations_dir = "${path.join(root, 'database/tenant-shard-migrations')}"
 `, { mode: 0o600 });
 }
@@ -212,12 +218,22 @@ try {
   report.accountPlan = await getPlan();
   report.production.controlPlane = await infoForProductionDatabase('CONTROL_PLANE_DB', generatedProductionConfig);
   report.production.tenantShard = await infoForProductionDatabase('TENANT_DATA_DB', generatedProductionConfig);
+  report.production.tenantShard02 = await infoForProductionDatabase('TENANT_DATA_DB_02', generatedProductionConfig);
 
-  const tenantCountPayload = parseJson(wrangler([
-    'd1', 'execute', 'TENANT_DATA_DB', '--remote', '--config', generatedProductionConfig,
-    '--command', 'SELECT COUNT(*) AS tenantCount FROM (SELECT 1 FROM tenant_state LIMIT 201);', '--json',
-  ], 'Read tenant count for bounded aggregate'), 'Tenant-count query');
-  const productionTenantCount = finiteNumber(firstResult(tenantCountPayload)?.tenantCount);
+  const readShardTenantCount = binding => {
+    const payload = parseJson(wrangler([
+      'd1', 'execute', binding, '--remote', '--config', generatedProductionConfig,
+      '--command', 'SELECT COUNT(*) AS tenantCount FROM (SELECT 1 FROM tenant_state LIMIT 201);', '--json',
+    ], `Read tenant count for ${binding}`), `${binding} tenant-count query`);
+    return finiteNumber(firstResult(payload)?.tenantCount);
+  };
+  const shardTenantCounts = [
+    { binding: 'TENANT_DATA_DB', tenantCount: readShardTenantCount('TENANT_DATA_DB') },
+    { binding: 'TENANT_DATA_DB_02', tenantCount: readShardTenantCount('TENANT_DATA_DB_02') },
+  ];
+  const productionTenantCount = shardTenantCounts.every(item => item.tenantCount !== null)
+    ? shardTenantCounts.reduce((sum, item) => sum + item.tenantCount, 0)
+    : null;
   const merchantLimit = 200;
   if (productionTenantCount !== null && productionTenantCount <= merchantLimit) {
     const today = new Date();
@@ -226,26 +242,31 @@ try {
       const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
       return [start.toISOString().slice(0, 10), end.toISOString().slice(0, 10)];
     });
-    const activityPayload = parseJson(wrangler([
-      'd1', 'execute', 'TENANT_DATA_DB', '--remote', '--config', generatedProductionConfig,
-      '--command', readOnlyMerchantActivityQuery(dayRows, merchantLimit), '--json',
-    ], 'Read-only anonymized seven-day merchant activity aggregate'), 'Production activity aggregate');
-    const activity = firstResult(activityPayload);
-    if (!activity) throw new Error('Anonymized production activity query returned no result.');
+    const perShard = [];
+    for (const shard of shardTenantCounts) {
+      const activityPayload = parseJson(wrangler([
+        'd1', 'execute', shard.binding, '--remote', '--config', generatedProductionConfig,
+        '--command', readOnlyMerchantActivityQuery(dayRows, merchantLimit), '--json',
+      ], `Read-only activity aggregate for ${shard.binding}`), `${shard.binding} activity aggregate`);
+      const activity = firstResult(activityPayload);
+      if (!activity) throw new Error(`Anonymized activity query for ${shard.binding} returned no result.`);
+      perShard.push({ binding: shard.binding, tenantCount: shard.tenantCount, activity });
+    }
     report.anonymizedMerchantActivity7d = {
-      status: 'measured',
-      tenantCount: productionTenantCount,
+      status: 'measured-per-shard',
+      totalTenantCount: productionTenantCount,
       merchantLimit,
       perTablePerMerchantDayCap: 50,
       capMeaning: 'Counts are capped at 50 sales and 50 received purchases per merchant-day; cappedMerchantDays identifies affected days.',
       windowUtcDays: dayRows.map(([day]) => day),
-      ...activity,
+      shards: perShard,
     };
   } else {
     report.anonymizedMerchantActivity7d = {
       status: 'skipped-to-bound-read-cost',
       reason: productionTenantCount === null ? 'tenant-count-unavailable' : 'more-than-200-tenants',
       tenantCountAtMost: productionTenantCount,
+      shardTenantCounts,
     };
   }
 

@@ -11,6 +11,7 @@ const controlMigration4 = await readFile(new URL('../database/control-plane-migr
 const controlMigration5 = await readFile(new URL('../database/control-plane-migrations/0005_merchant_ai_daily_usage.sql', import.meta.url), 'utf8');
 const controlMigration6 = await readFile(new URL('../database/control-plane-migrations/0006_merchant_store_theme.sql', import.meta.url), 'utf8');
 const controlMigration7 = await readFile(new URL('../database/control-plane-migrations/0007_data_shard_backend.sql', import.meta.url), 'utf8');
+const controlMigration8 = await readFile(new URL('../database/control-plane-migrations/0008_d1_shard_binding.sql', import.meta.url), 'utf8');
 const tenantMigration = await readFile(new URL('../database/tenant-shard-migrations/0001_initial.sql', import.meta.url), 'utf8');
 assert.equal(tenantMigration, tenantSql, 'tenant-shard baseline migration matches the tested schema');
 const control = new DatabaseSync(':memory:');
@@ -28,12 +29,13 @@ migratedControl.exec(controlMigration5);
 migratedControl.exec(controlMigration6);
 migratedControl.prepare('INSERT INTO data_shards (shard_key, state) VALUES (?, ?)').run('legacy-shard', 'ready');
 migratedControl.exec(controlMigration7);
+migratedControl.exec(controlMigration8);
 data.exec(tenantSql);
 
 assert.deepEqual(control.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
   ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005']);
 assert.deepEqual(migratedControl.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
-  ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007']);
+  ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008']);
 assert.equal(data.prepare('SELECT version FROM schema_migrations').get().version, 'tenant-shard-0001');
 assert.equal(control.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 14, 'control-plane creates the expected fourteen tables');
 assert.deepEqual(
@@ -44,6 +46,7 @@ assert.deepEqual(
 assert.equal(migratedControl.prepare("SELECT dflt_value FROM pragma_table_info('stores') WHERE name = 'theme'").get().dflt_value, "'orange'");
 assert.equal(migratedControl.prepare("SELECT dflt_value FROM pragma_table_info('data_shards') WHERE name = 'backend'").get().dflt_value, "'d1'");
 assert.equal(migratedControl.prepare('SELECT backend FROM data_shards WHERE shard_key = ?').get('legacy-shard').backend, 'd1', 'existing shards stay on D1 after migration');
+assert.equal(migratedControl.prepare('SELECT binding_name FROM data_shards WHERE shard_key = ?').get('legacy-shard').binding_name, 'TENANT_DATA_DB', 'existing D1 shard assignments keep the primary binding');
 assert.equal(migratedControl.prepare('PRAGMA foreign_key_check').all().length, 0);
 assert.equal(data.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 10, 'tenant shard creates the expected ten tables');
 assert.equal(control.prepare('SELECT role FROM admin_accounts WHERE admin_id = ?').get('platform-owner').role, 'owner');

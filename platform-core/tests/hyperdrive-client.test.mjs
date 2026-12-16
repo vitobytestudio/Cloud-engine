@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { queryClientForReservedConnection, withHyperdriveClient } from '../database/postgres/hyperdrive-client.js';
-import { tenantDataBackendConfigured, tenantDataBackendForStore } from '../database/tenant-data-backend.js';
+import { initializeTenantData, removeTenantDataRegistry, selectTenantD1Shard, tenantD1DatabaseForStore, tenantDataBackendConfigured, tenantDataBackendForStore } from '../database/tenant-data-backend.js';
 
 test('reserved Hyperdrive adapter preserves parameterization and PostgreSQL row counts', async () => {
   const calls = [];
@@ -26,6 +26,9 @@ test('Hyperdrive client fails closed when its binding is absent', async () => {
 test('tenant shard backend configuration keeps D1 as the default and validates PostgreSQL bindings', () => {
   assert.equal(tenantDataBackendConfigured({ TENANT_DATA_DB: {} }), true);
   assert.equal(tenantDataBackendConfigured({ TENANT_DATA_DB: {} }, 'd1'), true);
+  assert.equal(tenantDataBackendConfigured({ TENANT_DATA_DB_02: {} }, 'd1', 'TENANT_DATA_DB_02'), true);
+  assert.equal(tenantDataBackendConfigured({ TENANT_DATA_DB_02: {} }, 'd1', 'CONTROL_PLANE_DB'), false);
+  assert.equal(tenantDataBackendConfigured({ TENANT_DATA_DB_02: {} }, 'd1', 'TENANT_DATA_DB_99'), false);
   assert.equal(tenantDataBackendConfigured({ TENANT_POSTGRES: { connectionString: 'postgres://pool/tenant' } }, 'postgres'), true);
   assert.equal(tenantDataBackendConfigured({ TENANT_POSTGRES: {} }, 'postgres'), false);
   assert.equal(tenantDataBackendConfigured({ TENANT_POSTGRES: { connectionString: 'https://not-postgres.invalid' } }, 'postgres'), false);
@@ -52,4 +55,55 @@ test('tenant backend is resolved from the authenticated store shard, not request
     tenantDataBackendForStore({}, 'tenant-a'),
     /tenant_data_unavailable/u,
   );
+});
+
+
+test('D1 shard allocation chooses only configured physical bindings and remains stable per tenant', async () => {
+  const primaryDb = { name: 'primary-db' };
+  const secondaryDb = { name: 'secondary-db' };
+  const shards = [
+    { shard_key: 'sayyer-primary', binding_name: 'TENANT_DATA_DB' },
+    { shard_key: 'sayyer-d1-02', binding_name: 'TENANT_DATA_DB_02' },
+    { shard_key: 'sayyer-d1-03', binding_name: 'TENANT_DATA_DB_03' },
+  ];
+  const env = {
+    CONTROL_PLANE_DB: { prepare() { return { all: async () => ({ results: shards }) }; } },
+    TENANT_DATA_DB: primaryDb,
+    TENANT_DATA_DB_02: secondaryDb,
+  };
+  const first = await selectTenantD1Shard(env, 'tenant-alpha');
+  const again = await selectTenantD1Shard(env, 'tenant-alpha');
+  assert.equal(first.shard_key, again.shard_key);
+  assert.equal(first.binding_name, again.binding_name);
+  const many = await Promise.all(Array.from({ length: 48 }, (_, index) => selectTenantD1Shard(env, `tenant-${index}`)));
+  assert(many.some(shard => shard.binding_name === 'TENANT_DATA_DB'));
+  assert(many.some(shard => shard.binding_name === 'TENANT_DATA_DB_02'));
+  assert(many.every(shard => shard.binding_name !== 'TENANT_DATA_DB_03'));
+});
+
+test('D1 tenant lookup resolves the binding stored with its control-plane shard assignment', async () => {
+  const secondaryDb = { name: 'secondary-db' };
+  const env = {
+    TENANT_DATA_DB_02: secondaryDb,
+    CONTROL_PLANE_DB: { prepare() { return { bind() { return { first: async () => ({ backend: 'd1', binding_name: 'TENANT_DATA_DB_02' }) }; } }; } },
+  };
+  assert.equal(await tenantD1DatabaseForStore(env, 'tenant-from-session'), secondaryDb);
+});
+
+
+test('D1 tenant initialization and compensation use the selected shard binding', async () => {
+  const calls = [];
+  const secondaryDb = {
+    prepare(sql) {
+      return { bind(tenantId) { return { run: async () => { calls.push({ sql, tenantId }); return { success: true }; } }; } };
+    },
+  };
+  const env = { TENANT_DATA_DB_02: secondaryDb };
+  await initializeTenantData(env, 'synthetic-store', 'd1', 'TENANT_DATA_DB_02');
+  await removeTenantDataRegistry(env, 'synthetic-store', 'd1', 'TENANT_DATA_DB_02');
+  assert.deepEqual(calls.map(call => call.sql), [
+    'INSERT INTO tenant_state (tenant_id) VALUES (?1)',
+    'DELETE FROM tenant_state WHERE tenant_id = ?1',
+  ]);
+  assert(calls.every(call => call.tenantId === 'synthetic-store'));
 });

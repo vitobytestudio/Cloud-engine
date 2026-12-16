@@ -85,22 +85,21 @@ jobs:
         id: prepare
         env:
           SAYYER_WORKER_NAME: sayyer
-          SAYYER_POSTGRES_SHARD_APPROVED: 'yes'
+          SAYYER_POSTGRES_SHARD_APPROVED: 'no'
           SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
-          CLOUDFLARE_HYPERDRIVE_ID: ${{ steps.hyperdrive.outputs.hyperdrive_id }}
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
       - name: Check production control-plane schema and initial shard
         working-directory: platform-core
         shell: bash
         run: |
           set -euo pipefail
-          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('control-plane-0001','control-plane-0002','control-plane-0003','control-plane-0004','control-plane-0005','control-plane-0006','control-plane-0007')) AS expected_migrations, (SELECT state FROM data_shards WHERE shard_key='sayyer-primary') AS initial_shard_state, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('stores','store_shard_assignments','data_shards','merchant_accounts','merchant_ai_daily_usage','merchant_login_attempts','platform_audit_events','admin_accounts')) AS required_tables;" --json)
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('control-plane-0001','control-plane-0002','control-plane-0003','control-plane-0004','control-plane-0005','control-plane-0006','control-plane-0007','control-plane-0008')) AS expected_migrations, (SELECT state FROM data_shards WHERE shard_key='sayyer-primary') AS initial_shard_state, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('stores','store_shard_assignments','data_shards','merchant_accounts','merchant_ai_daily_usage','merchant_login_attempts','platform_audit_events','admin_accounts')) AS required_tables;" --json)
           printf '%s' "$result" | node --input-type=module -e '
             let input = ""; for await (const chunk of process.stdin) input += chunk;
             const row = JSON.parse(input)?.[0]?.results?.[0];
             if (!row) throw new Error("Control-plane diagnostic returned no row.");
             console.log(`::notice title=Production control plane::${JSON.stringify(row)}`);
-            if (row.expected_migrations !== 7 || row.initial_shard_state !== "ready" || row.required_tables !== 8) process.exit(1);
+            if (row.expected_migrations !== 8 || row.initial_shard_state !== "ready" || row.required_tables !== 8) process.exit(1);
           '
       - name: Check production tenant-shard schema
         working-directory: platform-core
@@ -113,6 +112,19 @@ jobs:
             const row = JSON.parse(input)?.[0]?.results?.[0];
             if (!row) throw new Error("Tenant-shard diagnostic returned no row.");
             console.log(`::notice title=Production tenant shard::${JSON.stringify(row)}`);
+            if (row.expected_migration !== 1 || row.required_tables !== 9) process.exit(1);
+          '
+      - name: Check secondary production tenant-shard schema
+        working-directory: platform-core
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-02 --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version='tenant-shard-0001') AS expected_migration, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','sync_receipts','tenant_audit_events')) AS required_tables;" --json)
+          printf '%s' "$result" | node --input-type=module -e '
+            let input = ""; for await (const chunk of process.stdin) input += chunk;
+            const row = JSON.parse(input)?.[0]?.results?.[0];
+            if (!row) throw new Error("Secondary tenant-shard diagnostic returned no row.");
+            console.log(`::notice title=Production secondary tenant shard::${JSON.stringify(row)}`);
             if (row.expected_migration !== 1 || row.required_tables !== 9) process.exit(1);
           '
       - name: Check production signup throttling table
@@ -174,9 +186,10 @@ jobs:
             set +e
             store_id=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT store_id FROM stores WHERE slug='${slug}';" --json | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const row=JSON.parse(input)?.[0]?.results?.[0]; if(row?.store_id) process.stdout.write(row.store_id);')
             if [[ "$store_id" =~ ^[A-Za-z0-9-]{8,64}$ ]]; then
+              tenant_db=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT CASE binding_name WHEN 'TENANT_DATA_DB_02' THEN 'sayyer-tenant-shard-02' ELSE 'sayyer-tenant-shard-primary' END AS database_name FROM store_shard_assignments a JOIN data_shards d ON d.shard_key=a.shard_key WHERE a.store_id='${store_id}' AND a.retired_at IS NULL;" --json | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const name=JSON.parse(input)?.[0]?.results?.[0]?.database_name; if(!["sayyer-tenant-shard-primary","sayyer-tenant-shard-02"].includes(name)) process.exit(1); process.stdout.write(name)')
               npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "DELETE FROM platform_audit_events WHERE store_id='${store_id}'; DELETE FROM merchant_accounts WHERE store_id='${store_id}'; DELETE FROM store_shard_assignments WHERE store_id='${store_id}'; DELETE FROM stores WHERE store_id='${store_id}';" >/dev/null
-              npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "DELETE FROM tenant_state WHERE tenant_id='${store_id}';" >/dev/null
-              echo '::notice title=Registration probe cleanup::Synthetic signup rows removed from both production databases.'
+              npx --yes wrangler@4.173.1 d1 execute "$tenant_db" --remote --config wrangler.production.generated.toml --command "DELETE FROM tenant_state WHERE tenant_id='${store_id}';" >/dev/null
+              echo '::notice title=Registration probe cleanup::Synthetic signup rows removed from the assigned D1 shard and control plane.'
             else
               echo '::notice title=Registration probe cleanup::No synthetic control-plane store row remained to remove.'
             fi
@@ -426,10 +439,12 @@ jobs:
           set -euo pipefail
           npx --yes wrangler@4.173.1 d1 migrations apply sayyer-control-plane --remote --config wrangler.production.generated.toml
           npx --yes wrangler@4.173.1 d1 migrations apply sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml
-          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state, backend) VALUES ('sayyer-primary', 'ready', 'd1')"
+          npx --yes wrangler@4.173.1 d1 migrations apply sayyer-tenant-shard-02 --remote --config wrangler.production.generated.toml
+          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state, backend, binding_name) VALUES ('sayyer-primary', 'ready', 'd1', 'TENANT_DATA_DB')"
+          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state, backend, binding_name) VALUES ('sayyer-d1-02', 'ready', 'd1', 'TENANT_DATA_DB_02')"
           npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state, backend) VALUES ('sayyer-postgres-primary', 'ready', 'postgres')"
-          shard_backend=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT backend FROM data_shards WHERE shard_key='sayyer-postgres-primary' AND state='ready';" --json | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const backend=JSON.parse(input)?.[0]?.results?.[0]?.backend; if(backend!=="postgres") process.exit(1); process.stdout.write(backend)')
-          [[ "$shard_backend" == postgres ]]
+          shard_check=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT SUM(CASE WHEN shard_key='sayyer-primary' AND backend='d1' AND binding_name='TENANT_DATA_DB' THEN 1 ELSE 0 END) AS primary_ok, SUM(CASE WHEN shard_key='sayyer-d1-02' AND backend='d1' AND binding_name='TENANT_DATA_DB_02' THEN 1 ELSE 0 END) AS secondary_ok, SUM(CASE WHEN shard_key='sayyer-postgres-primary' AND backend='postgres' THEN 1 ELSE 0 END) AS postgres_ok FROM data_shards WHERE state='ready' AND shard_key IN ('sayyer-primary','sayyer-d1-02','sayyer-postgres-primary');" --json | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const row=JSON.parse(input)?.[0]?.results?.[0]; if(row?.primary_ok!==1 || row?.secondary_ok!==1 || row?.postgres_ok!==1) process.exit(1); process.stdout.write("ready")')
+          [[ "$shard_check" == ready ]]
       - name: Deploy the Sayyer Worker and dashboard
         working-directory: platform-core
         shell: bash
