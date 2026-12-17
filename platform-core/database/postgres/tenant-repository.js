@@ -8,13 +8,17 @@ export class TenantDataError extends Error {
   }
 }
 
-async function tenantTransaction(client, tenantId, callback) {
+export async function tenantTransaction(client, tenantId, callback, lockTenantState = false) {
   if (typeof tenantId !== 'string' || tenantId.length < 8 || tenantId.length > 64) {
     throw new TenantDataError('invalid_tenant');
   }
   await client.query('BEGIN');
   try {
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    if (lockTenantState) {
+      const state = await client.query('SELECT revision FROM tenant_state WHERE tenant_id = $1 FOR UPDATE', [tenantId]);
+      if (!state.rows[0]) throw new TenantDataError('tenant_not_initialized');
+    }
     const result = await callback(client);
     await client.query('COMMIT');
     return result;
@@ -37,6 +41,29 @@ function parseJsonArray(value) {
   } catch { return []; }
 }
 
+function compactRecords(rows) {
+  const records = [];
+  for (const row of rows || []) {
+    const payload = typeof row.payload_json === 'string' ? JSON.parse(row.payload_json) : row.payload_json;
+    const voidedIds = new Set(row.voided_ids || []);
+    for (const [index, invoice] of (payload?.invoices || []).entries()) {
+      const isSale = invoice.type === 'sale';
+      const items = (invoice.items || []).map(item => isSale
+        ? { productId: item.productId, name: item.productNameSnapshot, quantity: Number(item.quantity),
+          unitPriceMinor: Number(item.unitPriceMinor), unitCostMinor: item.unitCostMinor == null ? null : Number(item.unitCostMinor) }
+        : { productId: item.productId, name: item.productNameSnapshot, quantity: Number(item.quantity),
+          unitCostMinor: Number(item.unitCostMinor) });
+      const total = items.reduce((sum, item) => sum + item.quantity * (isSale ? item.unitPriceMinor : item.unitCostMinor), 0);
+      records.push({ ...(isSale ? { sale_id: invoice.invoiceId, customer_type: invoice.customerType || 'retail' }
+        : { purchase_id: invoice.invoiceId, supplier_name: invoice.supplierName }),
+        status: voidedIds.has(invoice.invoiceId) ? 'voided' : (isSale ? 'completed' : 'received'),
+        currency: invoice.currency || 'DZD', occurred_at: invoice.occurredAt, total_minor: total, items,
+        _compact: true, _batch_id: row.batch_id, _batch_index: index });
+    }
+  }
+  return records;
+}
+
 export async function ensureTenantState(client, tenantId) {
   return tenantTransaction(client, tenantId, async tx => {
     await tx.query('INSERT INTO tenant_state (tenant_id) VALUES ($1) ON CONFLICT (tenant_id) DO NOTHING', [tenantId]);
@@ -52,7 +79,7 @@ export async function deleteTenantState(client, tenantId) {
 
 export async function loadTenantWorkspace(client, tenantId) {
   return tenantTransaction(client, tenantId, async tx => {
-    const [statsResult, productsResult, salesResult, purchasesResult, summaryResult] = await Promise.all([
+    const [statsResult, productsResult, salesResult, purchasesResult, summaryResult, compactResult] = await Promise.all([
       tx.query(`SELECT COUNT(*)::int AS product_count,
           COALESCE(SUM(stock_on_hand), 0)::bigint AS total_stock,
           COUNT(*) FILTER (WHERE stock_on_hand <= 5)::int AS low_stock_count
@@ -93,6 +120,12 @@ export async function loadTenantWorkspace(client, tenantId) {
             WHERE p.tenant_id = $1 AND p.status = 'received') AS purchase_total_minor,
           revision AS current_revision
         FROM tenant_state WHERE tenant_id = $1`, [tenantId]),
+      tx.query(`SELECT b.batch_id, b.payload_json,
+          COALESCE(array_agg(v.invoice_id) FILTER (WHERE v.invoice_id IS NOT NULL), ARRAY[]::text[]) AS voided_ids
+        FROM tenant_invoice_batches b LEFT JOIN tenant_invoice_voids v ON v.tenant_id = b.tenant_id AND v.invoice_id IN (
+          SELECT invoice->>'invoiceId' FROM jsonb_array_elements(b.payload_json->'invoices') invoice
+        )
+        WHERE b.tenant_id = $1 GROUP BY b.tenant_id, b.batch_id ORDER BY b.created_at DESC`, [tenantId]),
     ]);
     const toRecords = result => (result.rows || []).map(row => {
       const { items_json: itemsJson, ...safe } = row;
@@ -107,6 +140,18 @@ export async function loadTenantWorkspace(client, tenantId) {
       completed_sales: 0, sales_total_minor: 0, completed_purchases: 0, purchase_total_minor: 0, current_revision: 0,
     };
     const { current_revision: revision, ...summaryValues } = summary;
+    const compact = compactRecords(compactResult.rows);
+    const compactSales = compact.filter(record => record.sale_id);
+    const compactPurchases = compact.filter(record => record.purchase_id);
+    for (const sale of compactSales.filter(record => record.status === 'completed')) {
+      summaryValues.completed_sales = Number(summaryValues.completed_sales || 0) + 1;
+      summaryValues.sales_total_minor = Number(summaryValues.sales_total_minor || 0) + sale.total_minor;
+    }
+    for (const purchase of compactPurchases.filter(record => record.status === 'received')) {
+      summaryValues.completed_purchases = Number(summaryValues.completed_purchases || 0) + 1;
+      summaryValues.purchase_total_minor = Number(summaryValues.purchase_total_minor || 0) + purchase.total_minor;
+    }
+    const sortRecent = records => records.sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at))).slice(0, 200);
     return {
       revision: Number(revision || 0),
       stats: { ...stats, total_stock: number(stats.total_stock) },
@@ -118,8 +163,8 @@ export async function loadTenantWorkspace(client, tenantId) {
         stock_on_hand: number(row.stock_on_hand),
         active: row.active === true,
       })),
-      sales: toRecords(salesResult),
-      purchases: toRecords(purchasesResult),
+      sales: sortRecent([...toRecords(salesResult), ...compactSales]),
+      purchases: sortRecent([...toRecords(purchasesResult), ...compactPurchases]),
       summary: {
         ...summaryValues,
         sales_total_minor: number(summaryValues.sales_total_minor),
@@ -155,17 +200,35 @@ export async function loadTenantSalesTrend(client, tenantId, range) {
   const period = periods[range];
   if (!period) throw new TypeError('invalid_analytics_range');
   return tenantTransaction(client, tenantId, async tx => {
-    const result = await tx.query(`SELECT ${period.key} AS period_key,
-        COALESCE(SUM(i.quantity * i.unit_price_minor), 0)::bigint AS total_minor,
-        COUNT(DISTINCT s.sale_id)::int AS sales_count
-      FROM sales s JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id
-      WHERE s.tenant_id = $1 AND s.status = 'completed'
-        AND s.occurred_at >= (${period.start}) AND s.occurred_at < (${period.end})
-      GROUP BY period_key ORDER BY period_key`, [tenantId]);
-    return { range, points: (result.rows || []).map(row => ({
-      ...row,
-      total_minor: number(row.total_minor),
-    })) };
+    const timeExpression = "(i.value->>'occurredAt')::timestamptz";
+    const compactKey = period.key.replaceAll('s.occurred_at', timeExpression);
+    const [result, compactResult] = await Promise.all([
+      tx.query(`SELECT ${period.key} AS period_key,
+          COALESCE(SUM(i.quantity * i.unit_price_minor), 0)::bigint AS total_minor,
+          COUNT(DISTINCT s.sale_id)::int AS sales_count
+        FROM sales s JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id
+        WHERE s.tenant_id = $1 AND s.status = 'completed'
+          AND s.occurred_at >= (${period.start}) AND s.occurred_at < (${period.end})
+        GROUP BY period_key ORDER BY period_key`, [tenantId]),
+      tx.query(`SELECT ${compactKey} AS period_key,
+          COALESCE(SUM((item.value->>'quantity')::bigint * (item.value->>'unitPriceMinor')::bigint), 0)::bigint AS total_minor,
+          COUNT(DISTINCT i.value->>'invoiceId')::int AS sales_count
+        FROM tenant_invoice_batches b
+        CROSS JOIN LATERAL jsonb_array_elements(b.payload_json->'invoices') i(value)
+        LEFT JOIN tenant_invoice_voids v ON v.tenant_id = b.tenant_id AND v.invoice_id = i.value->>'invoiceId'
+        LEFT JOIN LATERAL jsonb_array_elements(i.value->'items') item(value) ON TRUE
+        WHERE b.tenant_id = $1 AND i.value->>'type' = 'sale' AND v.invoice_id IS NULL
+          AND ${timeExpression} >= (${period.start}) AND ${timeExpression} < (${period.end})
+        GROUP BY period_key ORDER BY period_key`, [tenantId]),
+    ]);
+    const merged = new Map();
+    for (const row of [...(result.rows || []), ...(compactResult.rows || [])]) {
+      const point = merged.get(row.period_key) || { period_key: row.period_key, total_minor: 0, sales_count: 0 };
+      point.total_minor += Number(row.total_minor || 0);
+      point.sales_count += Number(row.sales_count || 0);
+      merged.set(row.period_key, point);
+    }
+    return { range, points: [...merged.values()].sort((a, b) => a.period_key.localeCompare(b.period_key)) };
   });
 }
 
@@ -194,7 +257,7 @@ export async function createTenantProduct(client, tenantId, data) {
     }
     await bumpRevisionAndAudit(tx, tenantId, data.auditId, data.actorId, 'product.created', data.requestId);
     return { productId: data.productId };
-  });
+  }, true);
 }
 
 export async function createTenantProductAndPurchase(client, tenantId, data) {
@@ -233,7 +296,7 @@ export async function createTenantProductAndPurchase(client, tenantId, data) {
       data.purchaseAuditId, data.idempotencyKey,
     ]);
     return { productId: data.productId, purchaseId: data.purchaseId };
-  });
+  }, true);
 }
 
 export async function updateTenantProduct(client, tenantId, data) {
@@ -254,7 +317,7 @@ export async function updateTenantProduct(client, tenantId, data) {
     if (updated.rowCount !== 1) throw new TenantDataError('product_not_found');
     await bumpRevisionAndAudit(tx, tenantId, data.auditId, data.actorId, 'product.updated', data.requestId);
     return { productId: data.productId };
-  });
+  }, true);
 }
 
 export async function archiveTenantProduct(client, tenantId, data) {
@@ -264,7 +327,7 @@ export async function archiveTenantProduct(client, tenantId, data) {
     if (archived.rowCount !== 1) throw new TenantDataError('product_not_found');
     await bumpRevisionAndAudit(tx, tenantId, data.auditId, data.actorId, 'product.archived', data.requestId);
     return { productId: data.productId };
-  });
+  }, true);
 }
 
 export async function voidTenantInvoice(client, tenantId, data) {
@@ -312,7 +375,7 @@ export async function voidTenantInvoice(client, tenantId, data) {
     await bumpRevisionAndAudit(tx, tenantId, data.auditId, data.actorId,
       isSale ? 'sale.voided' : 'purchase.voided', data.requestId);
     return { recordId: data.recordId };
-  });
+  }, true);
 }
 
 export async function recordTenantInvoiceAction(client, tenantId, data) {
@@ -345,5 +408,5 @@ export async function adjustTenantStock(client, tenantId, data) {
     ]);
     await bumpRevisionAndAudit(tx, tenantId, data.auditId, data.actorId, 'inventory.adjusted', data.requestId);
     return { stock: number(changed.rows[0].stock_on_hand) };
-  });
+  }, true);
 }

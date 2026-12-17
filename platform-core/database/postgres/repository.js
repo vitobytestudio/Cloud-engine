@@ -52,6 +52,8 @@ export async function recordTenantInvoice(client, input) {
   await client.query('BEGIN');
   try {
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    const tenantState = await client.query('SELECT revision FROM tenant_state WHERE tenant_id = $1 FOR UPDATE', [tenantId]);
+    if (!tenantState.rows.length) throw new TenantInvoiceError('tenant_not_initialized');
     const productIds = items.map(item => item.productId);
     const productResult = await client.query(`SELECT product_id, name, stock_on_hand, cost_price_minor
       FROM products WHERE product_id = ANY($1::text[]) AND active = TRUE FOR UPDATE`, [productIds]);

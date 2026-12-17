@@ -17,6 +17,7 @@ import {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const schema = await readFile(path.join(root, 'database/postgres/migrations/0001_tenant_data.sql'), 'utf8');
+const invoiceBatchMigration = await readFile(path.join(root, 'database/postgres/migrations/0004_invoice_batch_storage.sql'), 'utf8');
 
 test('PostgreSQL tenant repository atomically creates, reads, adjusts, and voids tenant records under RLS', async () => {
   const db = new PGlite();
@@ -26,8 +27,9 @@ test('PostgreSQL tenant repository atomically creates, reads, adjusts, and voids
     await db.exec(schema);
     await db.exec(`CREATE ROLE sayyer_app NOLOGIN NOSUPERUSER NOBYPASSRLS;
       GRANT USAGE ON SCHEMA public TO sayyer_app;
-      GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO sayyer_app;
-      SET ROLE sayyer_app;`);
+      GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO sayyer_app;`);
+    await db.exec(invoiceBatchMigration);
+    await db.exec(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO sayyer_app; SET ROLE sayyer_app;`);
     await ensureTenantState(client, tenantId);
     await createTenantProduct(client, tenantId, {
       productId: 'product-1', sku: 'SKU-1', name: 'Initial product', description: '', unitCode: 'unit',

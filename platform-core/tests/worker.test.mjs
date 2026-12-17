@@ -58,6 +58,8 @@ function makeDatabase() {
     );
     INSERT INTO store_shard_assignments (assignment_id, store_id, shard_key)
       VALUES ('test-assignment-1', 'tenant_test_0001', 'test-shard');
+    UPDATE d1_write_budget SET status='normal', rows_written_24h=0,
+      sampled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE budget_id='account';
   `);
   const db = sqliteBinding(sqlite);
   const tenantDb = sqliteBinding(tenantSqlite);

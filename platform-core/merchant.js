@@ -4,9 +4,11 @@ import { withHyperdriveClient } from './database/postgres/hyperdrive-client.js';
 import { D1InvoiceBatchError, listD1CompactInvoices, recordD1InvoiceBatch, summarizeD1CompactInvoices,
   trendD1CompactInvoices, voidD1CompactInvoice } from './database/invoice-batch-d1.js';
 import { MAX_DISTINCT_PRODUCTS_PER_BATCH, MAX_INVOICES_PER_BATCH } from './database/invoice-batch.js';
+import { d1TenantWritesAllowed } from './database/d1-write-budget.js';
+import { PostgresInvoiceBatchError, recordPostgresInvoiceBatch, voidPostgresCompactInvoice } from './database/postgres/invoice-batch-repository.js';
 import {
-  initializeTenantData, removeTenantDataRegistry, selectTenantD1Shard, tenantDataBackendConfigured,
-  tenantDataBackendForStore, tenantD1DatabaseForStore,
+  initializeTenantData, removeTenantDataRegistry, selectTenantD1Shard, selectTenantShardForRegistration,
+  tenantDataBackendConfigured, tenantDataBackendForStore, tenantD1DatabaseForStore,
 } from './database/tenant-data-backend.js';
 import {
   archiveTenantProduct,
@@ -237,8 +239,10 @@ async function register(request, env) {
   const prior = await env.CONTROL_PLANE_DB.prepare('SELECT 1 AS found FROM stores WHERE slug = ?1').bind(slug).first();
   if (prior) return json({ error: 'slug_unavailable' }, 409);
   const storeId = crypto.randomUUID();
-  const shard = await selectTenantD1Shard(env, storeId);
-  if (!shard || !tenantDataBackendConfigured(env, 'd1', shard.binding_name)) {
+  let shard;
+  try { shard = await selectTenantShardForRegistration(env, storeId); }
+  catch { return json({ error: 'registration_unavailable' }, 503); }
+  if (!shard || !tenantDataBackendConfigured(env, shard.backend, shard.binding_name)) {
     return json({ error: 'registration_unavailable' }, 503);
   }
   const merchantId = crypto.randomUUID();
@@ -370,14 +374,18 @@ async function applyMerchantInvoiceBatch(request, env, session) {
   }
   if (new Set(invoices.map(invoice => invoice.invoiceId)).size !== invoices.length) return json({ error: 'duplicate_invoice_id' }, 400);
   try {
-    if (await tenantDataBackendForStore(env, session.store) !== 'd1') return json({ error: 'batch_sync_d1_only' }, 409);
-    const db = await tenantD1DatabaseForStore(env, session.store);
-    const result = await recordD1InvoiceBatch(db, session.store, session.sub, {
-      batchId: body.batchId, requestId: body.requestId, baseRevision: body.baseRevision, invoices,
-    });
+    const backend = await tenantDataBackendForStore(env, session.store);
+    if (backend === 'd1') {
+      const budget = await d1TenantWritesAllowed(env.CONTROL_PLANE_DB);
+      if (!budget.allowed) return json({ error: 'd1_write_budget_paused', retryable: true }, 503);
+    }
+    const input = { batchId: body.batchId, requestId: body.requestId, baseRevision: body.baseRevision, invoices };
+    const result = backend === 'postgres'
+      ? await withHyperdriveClient(env, client => recordPostgresInvoiceBatch(client, session.store, session.sub, input))
+      : await recordD1InvoiceBatch(await tenantD1DatabaseForStore(env, session.store), session.store, session.sub, input);
     return json({ ok: true, ...result });
   } catch (error) {
-    if (error instanceof D1InvoiceBatchError) {
+    if (error instanceof D1InvoiceBatchError || error instanceof PostgresInvoiceBatchError) {
       const status = ['revision_conflict', 'stock_conflict', 'invoice_id_conflict', 'idempotency_key_reused', 'batch_id_reused'].includes(error.code) ? 409
         : error.code === 'product_not_found' ? 404 : 400;
       return json({ error: error.code, ...error.details }, status);
@@ -674,10 +682,13 @@ async function applyPostgresTenantAction(request, env, session, action) {
         return json({ ok: true, action: 'product.archived' });
       }
       if (action.type === 'void_sale' || action.type === 'void_purchase') {
-        await voidTenantInvoice(client, tenantId, {
-          type: action.type === 'void_sale' ? 'sale' : 'purchase', recordId: action.recordId,
-          auditId, actorId: session.sub, requestId, occurredAt: new Date().toISOString(),
-        });
+        const voidInput = { type: action.type === 'void_sale' ? 'sale' : 'purchase', recordId: action.recordId,
+          auditId, actorId: session.sub, requestId, occurredAt: new Date().toISOString() };
+        try { await voidTenantInvoice(client, tenantId, voidInput); }
+        catch (error) {
+          if (!(error instanceof TenantDataError) || error.code !== 'record_not_found_or_already_voided') throw error;
+          await voidPostgresCompactInvoice(client, tenantId, voidInput);
+        }
         return json({ ok: true, action: action.type === 'void_sale' ? 'sale.voided' : 'purchase.voided', recordId: action.recordId });
       }
       if (action.type === 'record_sale' || action.type === 'record_purchase') {
@@ -727,6 +738,8 @@ async function applyAgentAction(request, env, session) {
       theme: action.theme ?? session.storeInfo.theme ?? 'orange' } });
   }
   if (await tenantDataBackendForStore(env, tenantId) === 'postgres') return applyPostgresTenantAction(request, env, session, action);
+  const budget = await d1TenantWritesAllowed(env.CONTROL_PLANE_DB);
+  if (!budget.allowed) return json({ error: 'd1_write_budget_paused', retryable: true }, 503);
   const db = await tenantD1DatabaseForStore(env, tenantId);
   if (action.type === 'create_product_and_purchase') {
     const productId = crypto.randomUUID();

@@ -12,6 +12,7 @@ const controlMigration5 = await readFile(new URL('../database/control-plane-migr
 const controlMigration6 = await readFile(new URL('../database/control-plane-migrations/0006_merchant_store_theme.sql', import.meta.url), 'utf8');
 const controlMigration7 = await readFile(new URL('../database/control-plane-migrations/0007_data_shard_backend.sql', import.meta.url), 'utf8');
 const controlMigration8 = await readFile(new URL('../database/control-plane-migrations/0008_d1_shard_binding.sql', import.meta.url), 'utf8');
+const controlMigration9 = await readFile(new URL('../database/control-plane-migrations/0009_d1_write_budget.sql', import.meta.url), 'utf8');
 const tenantMigration = await readFile(new URL('../database/tenant-shard-migrations/0001_initial.sql', import.meta.url), 'utf8');
 const tenantMigration2 = await readFile(new URL('../database/tenant-shard-migrations/0002_invoice_batch_storage.sql', import.meta.url), 'utf8');
 const tenantMigration3 = await readFile(new URL('../database/tenant-shard-migrations/0003_invoice_batch_returns.sql', import.meta.url), 'utf8');
@@ -35,6 +36,7 @@ migratedControl.exec(controlMigration6);
 migratedControl.prepare('INSERT INTO data_shards (shard_key, state) VALUES (?, ?)').run('legacy-shard', 'ready');
 migratedControl.exec(controlMigration7);
 migratedControl.exec(controlMigration8);
+migratedControl.exec(controlMigration9);
 data.exec(tenantMigration);
 data.exec(tenantMigration2);
 data.exec(tenantMigration3);
@@ -51,9 +53,9 @@ legacyTenant.exec(tenantMigration3);
 legacyTenant.exec(tenantMigration3);
 
 assert.deepEqual(control.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
-  ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005']);
+  ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008', 'control-plane-0009']);
 assert.deepEqual(migratedControl.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
-  ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008']);
+  ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008', 'control-plane-0009']);
 assert.deepEqual(data.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version),
   ['tenant-shard-0001', 'tenant-shard-0002', 'tenant-shard-0003']);
 assert.deepEqual(
@@ -67,7 +69,7 @@ assert.equal(legacyTenant.prepare('SELECT stock_on_hand FROM products WHERE tena
   'the invoice-batch migration preserves legacy product stock');
 assert.equal(legacyTenant.prepare('SELECT COUNT(*) AS n FROM tenant_invoice_batches').get().n, 0,
   'the additive migration does not rewrite legacy invoices into batch storage');
-assert.equal(control.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 14, 'control-plane creates the expected fourteen tables');
+assert.equal(control.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 15, 'control-plane creates the expected fifteen tables');
 assert.deepEqual(
   migratedControl.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all(),
   control.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all(),

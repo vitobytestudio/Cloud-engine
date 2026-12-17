@@ -1,5 +1,6 @@
 import { tenantPostgresConnectionString, withHyperdriveClient } from './postgres/hyperdrive-client.js';
 import { deleteTenantState, ensureTenantState } from './postgres/tenant-repository.js';
+import { readD1WriteBudget } from './d1-write-budget.js';
 
 const D1_BINDING_PATTERN = /^TENANT_DATA_DB(?:_[A-Z0-9]{1,8})?$/u;
 
@@ -51,7 +52,7 @@ function stableShardIndex(value, count) {
 export async function selectTenantD1Shard(env, tenantId) {
   if (!env?.CONTROL_PLANE_DB || typeof tenantId !== 'string' || !tenantId) return null;
   const result = await env.CONTROL_PLANE_DB.prepare(`
-    SELECT shard_key, binding_name
+    SELECT shard_key, backend, binding_name
     FROM data_shards
     WHERE state = 'ready' AND backend = 'd1'
     ORDER BY shard_key
@@ -66,6 +67,31 @@ export async function selectTenantD1Shard(env, tenantId) {
   const candidates = [...byBinding.values()].sort((a, b) => a.shard_key.localeCompare(b.shard_key));
   if (candidates.length === 0) return null;
   return candidates[stableShardIndex(tenantId, candidates.length)];
+}
+
+export async function selectReadyPostgresTenantShard(env, runWithPostgres = withHyperdriveClient) {
+  if (!env?.CONTROL_PLANE_DB || !tenantDataBackendConfigured(env, 'postgres')) return null;
+  const result = await env.CONTROL_PLANE_DB.prepare(`SELECT shard_key, backend
+    FROM data_shards WHERE state = 'ready' AND backend = 'postgres' ORDER BY shard_key LIMIT 1`).first();
+  if (!result) return null;
+  try {
+    const schema = await runWithPostgres(env, client => client.query(`SELECT
+      to_regclass('public.tenant_invoice_batches') IS NOT NULL AS batches_ready,
+      to_regclass('public.tenant_invoice_voids') IS NOT NULL AS returns_ready`));
+    if (schema.rows[0]?.batches_ready !== true || schema.rows[0]?.returns_ready !== true) return null;
+  } catch { return null; }
+  return { ...result, binding_name: 'TENANT_POSTGRES' };
+}
+
+export async function selectTenantShardForRegistration(env, tenantId, postgresSelector = selectReadyPostgresTenantShard) {
+  const budget = await readD1WriteBudget(env?.CONTROL_PLANE_DB);
+  if (budget.status === 'normal') {
+    const d1Shard = await selectTenantD1Shard(env, tenantId);
+    if (d1Shard) return d1Shard;
+  }
+  const postgresShard = await postgresSelector(env);
+  if (postgresShard) return postgresShard;
+  throw new Error(budget.status === 'normal' ? 'tenant_d1_shard_unavailable' : 'postgres_tenant_shard_unavailable');
 }
 
 export async function initializeTenantData(env, tenantId, backend = 'd1', bindingName = 'TENANT_DATA_DB') {

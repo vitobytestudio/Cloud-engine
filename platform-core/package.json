@@ -8,11 +8,14 @@
     "verify:tenant-backup": "node scripts/verify-tenant-shard-export.mjs",
     "test:postgres-schema": "node --test tests/postgres-schema.test.mjs",
     "test:postgres-tenant": "node --test tests/postgres-tenant-repository.test.mjs",
+    "test:postgres-invoice-batch": "node --test tests/postgres-invoice-batch.test.mjs",
+    "test:d1-write-budget": "node --test tests/d1-write-budget.test.mjs",
     "test:hyperdrive-client": "node --test tests/hyperdrive-client.test.mjs",
     "benchmark:postgres-capacity": "node scripts/benchmark-postgres-capacity.mjs",
     "benchmark:d1-storage-local": "node scripts/benchmark-d1-storage-local.mjs",
     "benchmark:invoice-batch-local": "node scripts/benchmark-invoice-batch-local.mjs",
     "benchmark:invoice-batch-d1-managed": "node scripts/d1-invoice-batch-capacity-probe.mjs",
+    "meter:d1-write-budget": "node scripts/update-d1-write-budget.mjs",
     "test:worker": "node --test tests/worker.test.mjs",
     "test:merchant-agent": "node --test tests/merchant-agent.test.mjs",
     "test:crypto": "node --test tests/field-crypto.test.mjs",
@@ -20,7 +23,7 @@
     "apply:shard-local": "npx --yes wrangler@4.173.1 d1 migrations apply cloud-engine-tenant-shard-local-test --local --config wrangler.tenant-shard.toml && npx --yes wrangler@4.173.1 d1 migrations apply cloud-engine-tenant-shard-local-test-02 --local --config wrangler.tenant-shard-02.local.toml",
     "apply:both-local": "npm run apply:control-local && npm run apply:shard-local",
     "dev:local": "npx --yes wrangler@4.173.1 dev --local --config wrangler.worker.local.toml --ip 0.0.0.0 --port 8787",
-    "check": "npm run test:schema && npm run test:postgres-schema && npm run test:postgres-tenant && npm run test:hyperdrive-client && npm run test:crypto && npm run test:merchant-agent && npm run test:worker"
+    "check": "npm run test:schema && npm run test:d1-write-budget && npm run test:postgres-schema && npm run test:postgres-tenant && npm run test:postgres-invoice-batch && npm run test:hyperdrive-client && npm run test:crypto && npm run test:merchant-agent && npm run test:worker"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3"

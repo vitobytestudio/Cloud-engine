@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { queryClientForReservedConnection, withHyperdriveClient } from '../database/postgres/hyperdrive-client.js';
-import { initializeTenantData, removeTenantDataRegistry, selectTenantD1Shard, tenantD1DatabaseForStore, tenantDataBackendConfigured, tenantDataBackendForStore } from '../database/tenant-data-backend.js';
+import { initializeTenantData, removeTenantDataRegistry, selectReadyPostgresTenantShard, selectTenantD1Shard,
+  selectTenantShardForRegistration, tenantD1DatabaseForStore, tenantDataBackendConfigured, tenantDataBackendForStore } from '../database/tenant-data-backend.js';
 
 test('reserved Hyperdrive adapter preserves parameterization and PostgreSQL row counts', async () => {
   const calls = [];
@@ -79,6 +80,48 @@ test('D1 shard allocation chooses only configured physical bindings and remains 
   assert(many.some(shard => shard.binding_name === 'TENANT_DATA_DB'));
   assert(many.some(shard => shard.binding_name === 'TENANT_DATA_DB_02'));
   assert(many.every(shard => shard.binding_name !== 'TENANT_DATA_DB_03'));
+});
+
+test('new tenant registration keeps existing D1 allocation below the route threshold and routes only new registrations to ready PostgreSQL above it', async () => {
+  const db = { prepare(sql) {
+    if (sql.includes('d1_write_budget')) return { first: async () => ({
+      status: 'normal', rows_written_24h: 59_999, route_threshold: 60_000, pause_threshold: 75_000,
+      daily_limit: 100_000, source_database_count: 2, sampled_at: new Date().toISOString(),
+    }) };
+    return { all: async () => ({ results: [{ shard_key: 'd1-primary', backend: 'd1', binding_name: 'TENANT_DATA_DB' }] }) };
+  } };
+  const d1 = { name: 'd1' };
+  const env = { CONTROL_PLANE_DB: db, TENANT_DATA_DB: d1 };
+  let postgresChecks = 0;
+  const postgresSelector = async () => { postgresChecks += 1; return { shard_key: 'pg-primary', backend: 'postgres', binding_name: 'TENANT_POSTGRES' }; };
+  const belowThreshold = await selectTenantShardForRegistration(env, 'new-store-1', postgresSelector);
+  assert.equal(belowThreshold.backend, 'd1');
+  assert.equal(belowThreshold.binding_name, 'TENANT_DATA_DB');
+  assert.equal(postgresChecks, 0);
+
+  db.prepare = sql => sql.includes('d1_write_budget')
+    ? { first: async () => ({ status: 'route_postgres', rows_written_24h: 60_000, route_threshold: 60_000,
+      pause_threshold: 75_000, daily_limit: 100_000, source_database_count: 2, sampled_at: new Date().toISOString() }) }
+    : { all: async () => ({ results: [{ shard_key: 'd1-primary', backend: 'd1', binding_name: 'TENANT_DATA_DB' }] }) };
+  const atThreshold = await selectTenantShardForRegistration(env, 'new-store-2', postgresSelector);
+  assert.deepEqual(atThreshold, { shard_key: 'pg-primary', backend: 'postgres', binding_name: 'TENANT_POSTGRES' });
+  assert.equal(postgresChecks, 1);
+  assert.equal(await tenantDataBackendForStore({ TENANT_DATA_DB: d1, CONTROL_PLANE_DB: {
+    prepare() { return { bind() { return { first: async () => ({ backend: 'd1' }) }; } }; },
+  } }, 'existing-d1-store'), 'd1', 'existing authenticated store assignments are not rewritten by threshold routing');
+});
+
+test('PostgreSQL signup readiness requires both compact batch and return schemas', async () => {
+  const env = { CONTROL_PLANE_DB: { prepare() { return { first: async () => ({ shard_key: 'pg-primary', backend: 'postgres' }) }; } },
+    TENANT_POSTGRES: { connectionString: 'postgres://pool/tenant' } };
+  const ready = await selectReadyPostgresTenantShard(env, async (_env, callback) => callback({
+    query: async () => ({ rows: [{ batches_ready: true, returns_ready: true }] }),
+  }));
+  assert.equal(ready.binding_name, 'TENANT_POSTGRES');
+  const unready = await selectReadyPostgresTenantShard(env, async (_env, callback) => callback({
+    query: async () => ({ rows: [{ batches_ready: true, returns_ready: false }] }),
+  }));
+  assert.equal(unready, null);
 });
 
 test('D1 tenant lookup resolves the binding stored with its control-plane shard assignment', async () => {
