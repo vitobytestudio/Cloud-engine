@@ -227,7 +227,9 @@ try {
   });
   if (voidResult.response.status !== 200 || voidResult.body.recordId !== invoiceId) throw new Error(`Compact invoice return failed with HTTP ${voidResult.response.status} (${voidResult.body.error || 'unexpected_response'}).`);
   currentPhase = 'verify return workspace reads';
-  const overviewAfterVoid = await requestJson(`${baseUrl}/api/merchant/overview`, { headers: { Origin: origin, Cookie: cookie } });
+  const overviewAfterVoid = await requestJson(`${baseUrl}/api/merchant/overview`, { headers: {
+    Origin: origin, Cookie: cookie, 'X-Integration-Diagnostic-Record-ID': invoiceId,
+  } });
   const returnedInvoice = overviewAfterVoid.body.sales?.find(sale => sale.sale_id === invoiceId);
   const stockAfterVoid = overviewAfterVoid.body.products?.find(product => product.product_id === productId)?.stock_on_hand;
   if (returnedInvoice?.status !== 'voided' || Number(stockAfterVoid) !== 5
@@ -285,6 +287,7 @@ try {
       latest('route-merchant-action'),
       latest('compact-return-return-context-before-legacy-lookup'),
       latest('compact-return-compact-return-context-before-lookup'),
+      latest('compact-return-return-complete'),
     ].filter(Boolean);
   }
   const formattedFocusedTrace = formatTraceRows(focusedTrace);
