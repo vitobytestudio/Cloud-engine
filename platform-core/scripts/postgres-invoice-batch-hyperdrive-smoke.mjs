@@ -196,7 +196,8 @@ try {
   currentPhase = 'verify atomic rollback reads';
   const overviewAfterFailure = await requestJson(`${baseUrl}/api/merchant/overview`, { headers: { Origin: origin, Cookie: cookie } });
   const stockAfterFailure = overviewAfterFailure.body.products?.find(product => product.product_id === productId)?.stock_on_hand;
-  if (Number(stockAfterFailure) !== 3 || overviewAfterFailure.body.sales?.some(sale => atomicBatch.invoices.some(invoice => invoice.invoiceId === sale.sale_id))) {
+  const originalSale = overviewAfterFailure.body.sales?.find(sale => sale.sale_id === invoiceId && sale.status === 'completed');
+  if (!originalSale || Number(stockAfterFailure) !== 3 || overviewAfterFailure.body.sales?.some(sale => atomicBatch.invoices.some(invoice => invoice.invoiceId === sale.sale_id))) {
     throw new Error('A rejected multi-invoice batch partially changed stock or appeared in reads.');
   }
 
@@ -240,7 +241,10 @@ try {
         .map(entry => `${entry.stage}@${Number(entry.elapsed_ms) || 0}ms`);
     } catch { /* trace table may be unreachable while the preview is unhealthy */ }
   }
-  const traceSummary = traceRows.length ? `; worker_trace=${traceRows.join('|').slice(-5000)}` : '; worker_trace=empty_or_unreachable';
+  const focusedTrace = currentPhase.includes('return')
+    ? traceRows.filter(entry => entry.startsWith('compact-return-'))
+    : traceRows.slice(-20);
+  const traceSummary = focusedTrace.length ? `; worker_trace=${focusedTrace.join('|').slice(-1800)}` : '; worker_trace=empty_or_unreachable';
   const diagnostic = `phase=${currentPhase}; request_elapsed_ms=${lastRequestElapsedMs ?? 'unavailable'}; ${chain.join(' <- ')}${traceSummary}`;
   console.error(`Non-production Hyperdrive endpoint smoke failed: ${diagnostic}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
