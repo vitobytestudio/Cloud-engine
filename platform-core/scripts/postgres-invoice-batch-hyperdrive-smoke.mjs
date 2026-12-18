@@ -121,7 +121,8 @@ try {
   }
 
   const sessionSecret = randomUUID() + randomUUID();
-  const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "../worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "http://127.0.0.1:${port}"\nHYPERDRIVE_INTEGRATION_SMOKE = "true"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "../database/control-plane-migrations"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
+  const integrationToken = randomUUID() + randomUUID();
+  const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "../worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "http://127.0.0.1:${port}"\nHYPERDRIVE_INTEGRATION_SMOKE = "true"\nHYPERDRIVE_INTEGRATION_TOKEN = "${integrationToken}"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "../database/control-plane-migrations"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
   await writeFile(configPath, config, { mode: 0o600 });
   wrangler(['d1', 'migrations', 'apply', databaseName, '--remote', '--config', configPath], 'Apply isolated control-plane migrations');
   await executeD1('CREATE TABLE integration_registration_trace (stage TEXT NOT NULL, elapsed_ms INTEGER NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
@@ -134,6 +135,13 @@ try {
   currentPhase = 'remote Worker preview startup';
   const baseUrl = await startWorker();
   const origin = baseUrl;
+  currentPhase = 'direct Hyperdrive connectivity probe';
+  const directProbe = await requestJson(`${baseUrl}/api/__integration/hyperdrive-direct`, {
+    method: 'POST', headers: { Authorization: `Bearer ${integrationToken}` }, signal: AbortSignal.timeout(20_000),
+  });
+  if (!directProbe.response.ok || directProbe.body.ready !== true) {
+    throw new Error(`Direct Hyperdrive connectivity probe failed (${directProbe.body.error || directProbe.body.code || `HTTP ${directProbe.response.status}`}; worker_elapsed_ms=${directProbe.body.elapsedMs ?? 'unknown'}).`);
+  }
   currentPhase = 'merchant registration through Worker';
   const signup = await requestJson(`${baseUrl}/api/merchant/register`, {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
