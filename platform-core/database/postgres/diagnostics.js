@@ -38,6 +38,7 @@ export async function recordPostgresTenantContext(client, trace, {
       LEFT JOIN pg_class c ON c.oid = to_regclass($1)`, [table]);
     let matchCount = null;
     let idMatch = null, typeMatch = null, exactMatch = null, visibleInvoiceIds = null;
+    let rawInvoiceEvidence = null;
     if (recordId != null) {
       if (table === 'public.tenant_invoice_batches') {
         const result = await client.query(`SELECT count(*)::int AS invoice_count,
@@ -54,6 +55,20 @@ export async function recordPostgresTenantContext(client, trace, {
         typeMatch = scan.type_match === true;
         exactMatch = scan.exact_match === true;
         visibleInvoiceIds = Array.isArray(scan.visible_invoice_ids) ? scan.visible_invoice_ids.slice(0, 8).map(bounded) : [];
+        const raw = await client.query(`SELECT b.batch_id, b.payload_json->'invoices' AS invoices
+          FROM tenant_invoice_batches b WHERE b.tenant_id = $1`, [tenantId]);
+        const rawInvoices = (raw.rows || []).flatMap(row => {
+          let invoices = row.invoices;
+          if (typeof invoices === 'string') { try { invoices = JSON.parse(invoices); } catch { invoices = []; } }
+          return Array.isArray(invoices) ? invoices : [];
+        });
+        rawInvoiceEvidence = {
+          batch_rows: raw.rows?.length || 0,
+          invoice_ids: rawInvoices.slice(0, 8).map(invoice => bounded(invoice?.invoiceId)),
+          id_match: rawInvoices.some(invoice => invoice?.invoiceId === recordId),
+          type_match: rawInvoices.some(invoice => invoice?.type === recordType),
+          exact_match: rawInvoices.some(invoice => invoice?.invoiceId === recordId && invoice?.type === recordType),
+        };
       } else {
         const idColumn = table === 'public.sales' ? 'sale_id' : 'purchase_id';
         const result = await client.query(`SELECT count(*)::int AS count FROM ${table}
@@ -88,6 +103,7 @@ export async function recordPostgresTenantContext(client, trace, {
       type_match: typeMatch,
       exact_match: exactMatch,
       visible_invoice_ids: visibleInvoiceIds,
+      raw_invoice_evidence: rawInvoiceEvidence,
       observed: observed && typeof observed === 'object' ? observed : null,
       route: bounded(route),
       origin: bounded(origin),
@@ -106,6 +122,7 @@ export async function recordPostgresTenantContext(client, trace, {
     try {
       await trace('postgres-context-diagnostic-failed', {
         table: bounded(table), category: /^[0-9A-Z]{5}$/u.test(String(error?.code || '')) ? String(error.code) : 'diagnostic_error',
+        reason: bounded(error?.message || 'context_query_failed'),
       });
     } catch { /* telemetry failure is deliberately non-fatal */ }
   }

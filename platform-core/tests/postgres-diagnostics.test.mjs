@@ -15,6 +15,8 @@ test('PostgreSQL tenant diagnostics capture bounded RLS, search path, route, and
       backend_pid: '412', server_fingerprint: 'opaque-fingerprint', resolved_table: 'tenant_invoice_batches', rls_enabled: true,
       rls_forced: true, rls_active: true, policy_names: '{tenant_isolation}',
     }] };
+    if (sql.includes('SELECT b.batch_id')) return { rows: [{ batch_id: 'batch-test-12345678',
+      invoices: [{ invoiceId: 'invoice-test-12345678', type: 'sale' }] }] };
     return { rows: [{ invoice_count: 1, id_match: true, type_match: true, exact_match: true,
       visible_invoice_ids: ['invoice-test-12345678'] }] };
   } };
@@ -24,7 +26,7 @@ test('PostgreSQL tenant diagnostics capture bounded RLS, search path, route, and
     recordType: 'sale', table: 'public.tenant_invoice_batches', route: 'invoice-batch-write',
     origin: 'https://preview.example', originHeader: 'https://preview.example',
   });
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
   assert.deepEqual(calls[2].values, ['tenant-test-12345678', 'invoice-test-12345678', 'sale']);
   assert.equal(traces[0].stage, 'batch-context');
   assert.deepEqual({
@@ -36,13 +38,14 @@ test('PostgreSQL tenant diagnostics capture bounded RLS, search path, route, and
     rlsActive: traces[0].detail.rls_active,
     matchCount: traces[0].detail.match_count,
     visibleIds: traces[0].detail.visible_invoice_ids,
+    rawIdsMatch: traces[0].detail.raw_invoice_evidence.exact_match,
     route: traces[0].detail.route,
     origin: traces[0].detail.origin,
     originHeader: traces[0].detail.origin_header,
   }, {
     tenant: 'tenant-test-12345678', rlsTenant: 'tenant-test-12345678', record: 'invoice-test-12345678',
     table: 'tenant_invoice_batches', searchPath: '$user, public', rlsActive: true, matchCount: 1,
-    visibleIds: ['invoice-test-12345678'],
+    visibleIds: ['invoice-test-12345678'], rawIdsMatch: true,
     route: 'invoice-batch-write', origin: 'https://preview.example', originHeader: 'https://preview.example',
   });
 });
@@ -60,7 +63,7 @@ test('PostgreSQL context SQL executes inside an RLS-scoped transaction and prese
   const client = { query: (sql, values = []) => db.query(sql, values) };
   try {
     await db.exec(`CREATE ROLE sayyer_app;
-      CREATE TABLE tenant_invoice_batches (tenant_id text, payload_json jsonb);
+      CREATE TABLE tenant_invoice_batches (tenant_id text, batch_id text, payload_json jsonb);
       ALTER TABLE tenant_invoice_batches ENABLE ROW LEVEL SECURITY;
       ALTER TABLE tenant_invoice_batches FORCE ROW LEVEL SECURITY;
       CREATE POLICY tenant_isolation ON tenant_invoice_batches
@@ -70,8 +73,8 @@ test('PostgreSQL context SQL executes inside an RLS-scoped transaction and prese
     await client.query('BEGIN');
     await client.query("SELECT set_config('app.tenant_id', $1, true)", ['tenant-test-12345678']);
     await client.query('SET LOCAL ROLE sayyer_app');
-    await client.query('INSERT INTO tenant_invoice_batches VALUES ($1, $2::jsonb)', [
-      'tenant-test-12345678', JSON.stringify({ invoices: [{ invoiceId: 'invoice-test-12345678', type: 'sale' }] }),
+    await client.query('INSERT INTO tenant_invoice_batches (tenant_id, batch_id, payload_json) VALUES ($1, $2, $3::jsonb)', [
+      'tenant-test-12345678', 'batch-test-12345678', JSON.stringify({ invoices: [{ invoiceId: 'invoice-test-12345678', type: 'sale' }] }),
     ]);
     const traces = [];
     await recordPostgresTenantContext(client, async (stage, detail) => traces.push({ stage, detail }), {

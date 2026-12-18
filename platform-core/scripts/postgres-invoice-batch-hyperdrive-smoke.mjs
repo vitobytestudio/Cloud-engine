@@ -71,7 +71,7 @@ async function readTraceRows() {
 function formatTraceRows(rows) {
   const keys = ['tenant_id', 'rls_tenant_id', 'record_id', 'record_type', 'table', 'resolved_table', 'database',
     'schema', 'search_path', 'current_user', 'row_security', 'rls_enabled', 'rls_forced', 'rls_active', 'policies',
-    'match_count', 'id_match', 'type_match', 'exact_match', 'visible_invoice_ids', 'observed', 'route', 'backend',
+    'match_count', 'id_match', 'type_match', 'exact_match', 'visible_invoice_ids', 'raw_invoice_evidence', 'observed', 'route', 'backend',
     'shard_key', 'shard_binding_name', 'effective_binding', 'origin', 'origin_header', 'connection_path',
     'transaction_wrapper', 'server_fingerprint'];
   return rows.map(entry => {
@@ -266,13 +266,28 @@ try {
   }
   let traceRows = [];
   if (databaseCreated) {
-    try { traceRows = formatTraceRows(await readTraceRows()); }
+    try { traceRows = await readTraceRows(); }
     catch { /* trace table may be unreachable while the preview is unhealthy */ }
   }
-  const focusedTrace = currentPhase.includes('return')
-    ? traceRows.filter(entry => /route-(?:invoice-batch|workspace-overview|merchant-action)|workspace-context|compact-batch-context|return-context|compact-return-context/u.test(entry))
-    : traceRows.slice(-20);
-  const traceSummary = focusedTrace.length ? `; worker_trace=${focusedTrace.join('|').slice(-3600)}` : '; worker_trace=empty_or_unreachable';
+  let focusedTrace = traceRows.slice(-20);
+  if (currentPhase.includes('return')) {
+    const latest = stage => [...traceRows].reverse().find(entry => entry.stage === stage);
+    const earliest = stage => traceRows.find(entry => entry.stage === stage);
+    const workspace = [...traceRows].reverse().find(entry => entry.stage === 'workspace-context-after-compact-read'
+      && entry.detail?.record_id != null);
+    focusedTrace = [
+      earliest('route-invoice-batch'),
+      earliest('compact-batch-compact-batch-context-after-insert'),
+      [...traceRows].reverse().find(entry => entry.stage === 'route-workspace-overview'),
+      workspace,
+      latest('route-merchant-action'),
+      latest('compact-return-return-context-before-legacy-lookup'),
+      latest('compact-return-compact-return-context-before-lookup'),
+    ].filter(Boolean);
+  }
+  const formattedFocusedTrace = formatTraceRows(focusedTrace);
+  const traceSummary = formattedFocusedTrace.length
+    ? `; worker_trace=${formattedFocusedTrace.join('|').slice(-3600)}` : '; worker_trace=empty_or_unreachable';
   const diagnostic = `phase=${currentPhase}; request_elapsed_ms=${lastRequestElapsedMs ?? 'unavailable'}; ${chain.join(' <- ')}${traceSummary}`;
   console.error(`Non-production Hyperdrive endpoint smoke failed: ${diagnostic}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
