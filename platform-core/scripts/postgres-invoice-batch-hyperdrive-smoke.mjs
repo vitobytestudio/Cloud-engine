@@ -58,27 +58,19 @@ function parseJson(text, label) {
   try { return JSON.parse(text); } catch { throw new Error(`${label} returned invalid JSON.`); }
 }
 function sqlText(value) { return `'${String(value).replaceAll("'", "''")}'`; }
-async function resolveWorkerOrigin() {
-  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/subdomain`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const payload = await response.json().catch(() => ({}));
-  const subdomain = payload?.result?.subdomain;
-  if (!response.ok || payload.success !== true || typeof subdomain !== 'string' || !/^[a-z0-9-]+$/u.test(subdomain)) {
-    throw new Error('The Cloudflare workers.dev origin could not be resolved for the isolated preview.');
-  }
-  return `https://${workerName}.${subdomain}.workers.dev`;
-}
 async function executeD1(command) {
   const result = wrangler(['d1', 'execute', 'CONTROL_PLANE_DB', '--remote', '--config', configPath, '--command', command, '--json'], 'D1 integration fixture query');
   return parseJson(result.stdout, 'D1 integration fixture query');
 }
 async function stopWorker() {
-  if (!workerProcess || workerProcess.exitCode !== null) return;
-  workerProcess.kill('SIGTERM');
-  await Promise.race([new Promise(resolve => workerProcess.once('exit', resolve)), new Promise(resolve => setTimeout(resolve, 5000))]);
-  if (workerProcess.exitCode === null) workerProcess.kill('SIGKILL');
+  if (!workerProcess) return;
+  if (workerProcess.exitCode === null) {
+    workerProcess.kill('SIGTERM');
+    await Promise.race([new Promise(resolve => workerProcess.once('exit', resolve)), new Promise(resolve => setTimeout(resolve, 5000))]);
+    if (workerProcess.exitCode === null) workerProcess.kill('SIGKILL');
+  }
   workerProcess = null;
+  if (workerLog) { await workerLog.close().catch(() => {}); workerLog = null; }
 }
 async function requestJson(url, options = {}) {
   const response = await fetch(url, options);
@@ -87,7 +79,42 @@ async function requestJson(url, options = {}) {
   try { body = JSON.parse(text); } catch { body = { error: 'invalid_json_response' }; }
   return { response, body };
 }
-async function startWorker(workerOrigin) {
+async function startOriginProbe() {
+  const probePort = port;
+  const probeFile = path.join(root, '.wrangler', `origin-probe-${runId}.mjs`);
+  const probeConfig = path.join(root, '.wrangler', `origin-probe-${runId}.toml`);
+  await writeFile(probeFile, `export default { fetch(request) { return Response.json({ requestOrigin: new URL(request.url).origin }); } };\n`, { mode: 0o600 });
+  await writeFile(probeConfig, `name = "${workerName}"\nmain = "${path.basename(probeFile)}"\ncompatibility_date = "2026-11-29"\nworkers_dev = true\n`, { mode: 0o600 });
+  workerLog = await open(logPath, 'w', 0o600);
+  workerProcess = spawn('npx', ['--yes', 'wrangler@4.173.1', 'dev', '--remote', '--config', probeConfig, '--ip', '127.0.0.1', '--port', String(probePort)], {
+    cwd: root, env: process.env, stdio: ['ignore', workerLog.fd, workerLog.fd],
+  });
+  const proxyUrl = `http://127.0.0.1:${probePort}`;
+  try {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (workerProcess.exitCode !== null) throw new Error('Origin-probe Worker exited before becoming ready.');
+      try {
+        const response = await fetch(`${proxyUrl}/origin`, { headers: { Origin: proxyUrl } });
+        if (response.ok) {
+          const body = await response.json();
+          const origin = new URL(body.requestOrigin);
+          if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password
+            || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Worker origin probe returned an invalid origin.');
+          return origin.origin;
+        }
+      } catch (error) {
+        if (error.message.includes('invalid origin')) throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+    throw new Error('The canonical origin for the isolated remote Worker could not be resolved.');
+  } finally {
+    await stopWorker();
+    await rm(probeFile, { force: true });
+    await rm(probeConfig, { force: true });
+  }
+}
+async function startWorker() {
   workerLog = await open(logPath, 'w', 0o600);
   workerProcess = spawn('npx', ['--yes', 'wrangler@4.173.1', 'dev', '--remote', '--config', configPath, '--ip', '127.0.0.1', '--port', String(port)], {
     cwd: root, env: process.env, stdio: ['ignore', workerLog.fd, workerLog.fd],
@@ -97,18 +124,15 @@ async function startWorker(workerOrigin) {
     if (workerProcess.exitCode !== null) throw new Error('Isolated remote Worker preview exited before becoming ready.');
     try {
       const response = await fetch(`${proxyUrl}/api/health`);
-      if (response.ok) break;
+      if (response.ok) return proxyUrl;
     } catch { /* wait for remote preview startup */ }
     await new Promise(resolve => setTimeout(resolve, 2000));
-    if (attempt === 59) throw new Error('Isolated remote Worker preview did not become ready.');
   }
-  const publicHealth = await fetch(`${workerOrigin}/api/health`).catch(() => null);
-  if (!publicHealth?.ok) throw new Error('The isolated remote Worker public origin is not reachable for same-origin authentication checks.');
-  return workerOrigin;
+  throw new Error('Isolated remote Worker preview did not become ready.');
 }
 
 try {
-  const workerOrigin = await resolveWorkerOrigin();
+  const workerOrigin = await startOriginProbe();
   await mkdir(tempDir, { recursive: true, mode: 0o700 });
   await mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
   const createResult = wrangler(['d1', 'create', databaseName, '--binding', 'CONTROL_PLANE_DB'], 'Create temporary isolated control-plane D1');
@@ -131,7 +155,7 @@ try {
       source_database_count=1, sampled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE budget_id='account';`;
   wrangler(['d1', 'execute', databaseName, '--remote', '--config', configPath, '--command', seedSql], 'Seed isolated PostgreSQL routing fixture');
 
-  const baseUrl = await startWorker(workerOrigin);
+  const baseUrl = await startWorker();
   const origin = workerOrigin;
   const signup = await requestJson(`${baseUrl}/api/merchant/register`, {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
