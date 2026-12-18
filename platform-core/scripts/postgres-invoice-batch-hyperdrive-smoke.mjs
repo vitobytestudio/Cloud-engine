@@ -242,7 +242,7 @@ try {
     } catch { /* trace table may be unreachable while the preview is unhealthy */ }
   }
   const focusedTrace = currentPhase.includes('return')
-    ? traceRows.filter(entry => entry.startsWith('compact-return-'))
+    ? traceRows.filter(entry => entry.startsWith('compact-return-') || entry.startsWith('compact-batch-'))
     : traceRows.slice(-20);
   const traceSummary = focusedTrace.length ? `; worker_trace=${focusedTrace.join('|').slice(-1800)}` : '; worker_trace=empty_or_unreachable';
   const diagnostic = `phase=${currentPhase}; request_elapsed_ms=${lastRequestElapsedMs ?? 'unavailable'}; ${chain.join(' <- ')}${traceSummary}`;
