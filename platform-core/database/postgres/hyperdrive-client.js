@@ -12,10 +12,14 @@ function safeErrorLabel(error) {
         : /timeout|timed out/u.test(message) ? 'timeout'
           : /tls|ssl|certificate/u.test(message) ? 'tls'
             : /authentication|password|role/u.test(message) ? 'authentication'
-              : /connect|socket|network/u.test(message) ? 'connectivity'
-                : /^[a-z]+error$/iu.test(String(current.name || '')) ? String(current.name).replace(/Error$/u, '').toLowerCase()
-                  : 'unknown';
-    chain.push(sqlState || category);
+              : /transaction.*aborted|aborted.*transaction/u.test(message) ? 'transaction_aborted'
+                : /connect|socket|network/u.test(message) ? 'connectivity'
+                  : /^[a-z]+error$/iu.test(String(current.name || '')) ? String(current.name).replace(/Error$/u, '').toLowerCase() || 'error'
+                    : 'unknown';
+    const detail = message.replace(/postgres(?:ql)?:\/\/[^\s]+/giu, '[db-url]')
+      .replace(/'[^']*'/gu, '[value]').replace(/\b[a-f0-9-]{16,}\b/giu, '[id]')
+      .replace(/[^a-z0-9 ]/gu, ' ').trim().replace(/\s+/gu, '_').slice(0, 40);
+    chain.push(sqlState || `${category}${detail ? `_${detail}` : ''}`);
   }
   return chain.join('_').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 48) || 'unknown';
 }
