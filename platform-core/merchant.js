@@ -400,7 +400,9 @@ async function applyMerchantInvoiceBatch(request, env, session) {
       const budget = await d1TenantWritesAllowed(env.CONTROL_PLANE_DB);
       if (!budget.allowed) return json({ error: 'd1_write_budget_paused', retryable: true }, 503);
     }
-    const input = { batchId: body.batchId, requestId: body.requestId, baseRevision: body.baseRevision, invoices };
+    const input = { batchId: body.batchId, requestId: body.requestId, baseRevision: body.baseRevision, invoices,
+      trace: env.HYPERDRIVE_INTEGRATION_SMOKE === 'true'
+        ? stage => recordRegistrationTrace(env, `compact-batch-${stage}`) : undefined };
     const result = backend === 'postgres'
       ? await withHyperdriveClient(env, client => recordPostgresInvoiceBatch(client, session.store, session.sub, input))
       : await recordD1InvoiceBatch(await tenantD1DatabaseForStore(env, session.store), session.store, session.sub, input);

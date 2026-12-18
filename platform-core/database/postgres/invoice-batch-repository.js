@@ -127,6 +127,15 @@ export async function recordPostgresInvoiceBatch(client, tenantId, actorId, inpu
       canonical.invoiceCount, canonical.payloadJson, canonical.payloadBytes]);
     await tx.query(`INSERT INTO tenant_audit_events (tenant_id, event_id, actor_id, action, request_id)
       VALUES ($1,$2,$3,'invoice_batch.committed',$4)`, [tenantId, `batch-${input.batchId}`, actorId || null, input.requestId]);
+    const visible = input.trace ? await tx.query(`SELECT count(*)::int AS invoice_count,
+        COALESCE(bool_or(i.value->>'invoiceId' = $2), false) AS id_match,
+        COALESCE(bool_or(i.value->>'type' = $3), false) AS type_match
+      FROM tenant_invoice_batches b CROSS JOIN LATERAL jsonb_array_elements(b.payload_json->'invoices') i(value)
+      WHERE b.tenant_id = $1`, [tenantId, input.payload.invoices[0].invoiceId, input.payload.invoices[0].type]) : null;
+    if (visible) {
+      const row = visible.rows[0] || {};
+      await input.trace(`batch-write-visible-count-${row.invoice_count}-id-${row.id_match}-type-${row.type_match}`);
+    }
     return { duplicate: false, revision: nextRevision, invoiceIds };
   });
 }
