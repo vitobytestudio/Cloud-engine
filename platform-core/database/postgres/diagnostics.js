@@ -37,13 +37,14 @@ export async function recordPostgresTenantContext(client, trace, {
       FROM (SELECT 1) seed
       LEFT JOIN pg_class c ON c.oid = to_regclass($1)`, [table]);
     let matchCount = null;
-    let idMatch = null, typeMatch = null, exactMatch = null;
+    let idMatch = null, typeMatch = null, exactMatch = null, visibleInvoiceIds = null;
     if (recordId != null) {
       if (table === 'public.tenant_invoice_batches') {
         const result = await client.query(`SELECT count(*)::int AS invoice_count,
             COALESCE(bool_or(i.value->>'invoiceId' = $2), false) AS id_match,
             COALESCE(bool_or(i.value->>'type' = $3), false) AS type_match,
-            COALESCE(bool_or(i.value->>'invoiceId' = $2 AND i.value->>'type' = $3), false) AS exact_match
+            COALESCE(bool_or(i.value->>'invoiceId' = $2 AND i.value->>'type' = $3), false) AS exact_match,
+            COALESCE(array_agg(i.value->>'invoiceId') FILTER (WHERE i.value->>'invoiceId' IS NOT NULL), ARRAY[]::text[]) AS visible_invoice_ids
           FROM tenant_invoice_batches b
           CROSS JOIN LATERAL jsonb_array_elements(b.payload_json->'invoices') i(value)
           WHERE b.tenant_id = $1`, [tenantId, recordId, recordType]);
@@ -52,6 +53,7 @@ export async function recordPostgresTenantContext(client, trace, {
         idMatch = scan.id_match === true;
         typeMatch = scan.type_match === true;
         exactMatch = scan.exact_match === true;
+        visibleInvoiceIds = Array.isArray(scan.visible_invoice_ids) ? scan.visible_invoice_ids.slice(0, 8).map(bounded) : [];
       } else {
         const idColumn = table === 'public.sales' ? 'sale_id' : 'purchase_id';
         const result = await client.query(`SELECT count(*)::int AS count FROM ${table}
@@ -85,6 +87,7 @@ export async function recordPostgresTenantContext(client, trace, {
       id_match: idMatch,
       type_match: typeMatch,
       exact_match: exactMatch,
+      visible_invoice_ids: visibleInvoiceIds,
       observed: observed && typeof observed === 'object' ? observed : null,
       route: bounded(route),
       origin: bounded(origin),

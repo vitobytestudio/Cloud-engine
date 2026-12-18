@@ -263,7 +263,7 @@ try {
   const focusedTrace = currentPhase.includes('return')
     ? traceRows.filter(entry => /route-(?:invoice-batch|workspace-overview|merchant-action)|workspace-context|compact-batch-context|return-context|compact-return-context/u.test(entry))
     : traceRows.slice(-20);
-  const traceSummary = focusedTrace.length ? `; worker_trace=${focusedTrace.join('|').slice(-4500)}` : '; worker_trace=empty_or_unreachable';
+  const traceSummary = focusedTrace.length ? `; worker_trace=${focusedTrace.join('|').slice(-9000)}` : '; worker_trace=empty_or_unreachable';
   const diagnostic = `phase=${currentPhase}; request_elapsed_ms=${lastRequestElapsedMs ?? 'unavailable'}; ${chain.join(' <- ')}${traceSummary}`;
   console.error(`Non-production Hyperdrive endpoint smoke failed: ${diagnostic}`);
   if (process.env.GITHUB_STEP_SUMMARY) {

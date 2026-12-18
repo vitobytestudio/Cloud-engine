@@ -15,7 +15,8 @@ test('PostgreSQL tenant diagnostics capture bounded RLS, search path, route, and
       backend_pid: '412', server_fingerprint: 'opaque-fingerprint', resolved_table: 'tenant_invoice_batches', rls_enabled: true,
       rls_forced: true, rls_active: true, policy_names: '{tenant_isolation}',
     }] };
-    return { rows: [{ invoice_count: 1, id_match: true, type_match: true, exact_match: true }] };
+    return { rows: [{ invoice_count: 1, id_match: true, type_match: true, exact_match: true,
+      visible_invoice_ids: ['invoice-test-12345678'] }] };
   } };
   const traces = [];
   await recordPostgresTenantContext(client, async (stage, detail) => traces.push({ stage, detail }), {
@@ -34,12 +35,14 @@ test('PostgreSQL tenant diagnostics capture bounded RLS, search path, route, and
     searchPath: traces[0].detail.search_path,
     rlsActive: traces[0].detail.rls_active,
     matchCount: traces[0].detail.match_count,
+    visibleIds: traces[0].detail.visible_invoice_ids,
     route: traces[0].detail.route,
     origin: traces[0].detail.origin,
     originHeader: traces[0].detail.origin_header,
   }, {
     tenant: 'tenant-test-12345678', rlsTenant: 'tenant-test-12345678', record: 'invoice-test-12345678',
     table: 'tenant_invoice_batches', searchPath: '$user, public', rlsActive: true, matchCount: 1,
+    visibleIds: ['invoice-test-12345678'],
     route: 'invoice-batch-write', origin: 'https://preview.example', originHeader: 'https://preview.example',
   });
 });
