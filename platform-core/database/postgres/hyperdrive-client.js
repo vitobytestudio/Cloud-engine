@@ -1,7 +1,5 @@
 import { recordRegistrationTrace } from '../registration-trace.js';
 
-const poolsByConnectionString = new Map();
-
 function safeErrorLabel(error) {
   const chain = [];
   for (let current = error, depth = 0; current && depth < 4; current = current.cause, depth += 1) {
@@ -38,29 +36,18 @@ export function tenantPostgresConnectionString(env) {
 }
 
 async function poolFor(connectionString, env, startedAt) {
-  let poolPromise = poolsByConnectionString.get(connectionString);
-  if (!poolPromise) {
-    poolPromise = (async () => {
-      await recordRegistrationTrace(env, 'hyperdrive-before-postgres-import', startedAt);
-      const { default: postgres } = await import('postgres');
-      await recordRegistrationTrace(env, 'hyperdrive-after-postgres-import', startedAt);
-      return postgres(connectionString, {
-        // Hyperdrive owns upstream pooling. Keep each Worker isolate's client small.
-        max: 5,
-        idle_timeout: 20,
-        connect_timeout: 10,
-        prepare: false,
-        fetch_types: false,
-      });
-    })();
-    poolsByConnectionString.set(connectionString, poolPromise);
-  }
-  try {
-    return await poolPromise;
-  } catch (error) {
-    poolsByConnectionString.delete(connectionString);
-    throw error;
-  }
+  await recordRegistrationTrace(env, 'hyperdrive-before-postgres-import', startedAt);
+  const { default: postgres } = await import('postgres');
+  await recordRegistrationTrace(env, 'hyperdrive-after-postgres-import', startedAt);
+  // Construct per request: Hyperdrive owns upstream pooling, while Worker TCP
+  // sockets must stay within the request execution context that created them.
+  return postgres(connectionString, {
+    max: 1,
+    idle_timeout: 5,
+    connect_timeout: 10,
+    prepare: false,
+    fetch_types: false,
+  });
 }
 
 export function queryClientForReservedConnection(connection, { transactionManaged = false, trace = null } = {}) {
@@ -132,5 +119,7 @@ export async function withHyperdriveClient(env, callback) {
     if (error === rollbackSignal) return rollbackValue;
     await trace(`transaction-failed-${safeErrorLabel(error)}`);
     throw error;
+  } finally {
+    await pool.end({ timeout: 5 }).catch(() => {});
   }
 }
