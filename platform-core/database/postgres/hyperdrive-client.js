@@ -2,6 +2,24 @@ import { recordRegistrationTrace } from '../registration-trace.js';
 
 const poolsByConnectionString = new Map();
 
+function safeErrorLabel(error) {
+  const chain = [];
+  for (let current = error, depth = 0; current && depth < 4; current = current.cause, depth += 1) {
+    const sqlState = /^[0-9A-Z]{5}$/u.test(String(current.code || '')) ? String(current.code) : '';
+    const message = String(current.message || '').toLowerCase();
+    const category = /too many connections|remaining connection slots/u.test(message) ? 'connection_limit'
+      : /connection.*closed|closed.*connection/u.test(message) ? 'connection_closed'
+        : /timeout|timed out/u.test(message) ? 'timeout'
+          : /tls|ssl|certificate/u.test(message) ? 'tls'
+            : /authentication|password|role/u.test(message) ? 'authentication'
+              : /connect|socket|network/u.test(message) ? 'connectivity'
+                : /^[a-z]+error$/iu.test(String(current.name || '')) ? String(current.name).replace(/Error$/u, '').toLowerCase()
+                  : 'unknown';
+    chain.push(sqlState || category);
+  }
+  return chain.join('_').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 48) || 'unknown';
+}
+
 export function postgresTenantBackendEnabled(env) {
   return env?.TENANT_DATA_BACKEND === 'postgres';
 }
@@ -60,7 +78,7 @@ export function queryClientForReservedConnection(connection, { transactionManage
         return { rows, rowCount: Number(rows.count ?? rows.length) };
       } catch (error) {
         const kind = String(text.match(/^\s*([A-Za-z]+)/u)?.[1] || 'other').toLowerCase();
-        const reason = String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 24);
+        const reason = safeErrorLabel(error);
         if (typeof trace === 'function') await trace(`query-${kind}-failed-${reason}`);
         throw error;
       }
@@ -102,13 +120,13 @@ export async function withHyperdriveClient(env, callback) {
         }
         return result;
       } catch (error) {
-        await trace(`callback-failed-${String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 24)}`);
+        await trace(`callback-failed-${safeErrorLabel(error)}`);
         throw error;
       }
     });
   } catch (error) {
     if (error === rollbackSignal) return rollbackValue;
-    await trace(`transaction-failed-${String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 24)}`);
+    await trace(`transaction-failed-${safeErrorLabel(error)}`);
     throw error;
   }
 }
