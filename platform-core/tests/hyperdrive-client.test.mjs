@@ -4,7 +4,7 @@ import { queryClientForReservedConnection, withHyperdriveClient } from '../datab
 import { initializeTenantData, removeTenantDataRegistry, selectReadyPostgresTenantShard, selectTenantD1Shard,
   selectTenantShardForRegistration, tenantD1DatabaseForStore, tenantDataBackendConfigured, tenantDataBackendForStore } from '../database/tenant-data-backend.js';
 
-test('reserved Hyperdrive adapter preserves parameterization and PostgreSQL row counts', async () => {
+test('transaction-bound Hyperdrive adapter preserves parameterization and PostgreSQL row counts', async () => {
   const calls = [];
   const rows = Object.assign([{ product_id: 'product-1' }], { count: 1 });
   const client = queryClientForReservedConnection({
@@ -18,6 +18,20 @@ test('reserved Hyperdrive adapter preserves parameterization and PostgreSQL row 
   assert.equal(result.rows, rows);
   assert.equal(result.rowCount, 1);
   await assert.rejects(client.query('SELECT 1', 'not-an-array'), /invalid shape/u);
+});
+
+test('managed Hyperdrive transactions keep legacy BEGIN/COMMIT calls inside pool.begin and suppress nested transaction control', async () => {
+  const calls = [];
+  const client = queryClientForReservedConnection({
+    async unsafe(sql, values) {
+      calls.push({ sql, values });
+      return [];
+    },
+  }, { transactionManaged: true });
+  assert.deepEqual(await client.query('BEGIN'), { rows: [], rowCount: 0 });
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", ['tenant-one']);
+  assert.deepEqual(await client.query('COMMIT'), { rows: [], rowCount: 0 });
+  assert.deepEqual(calls, [{ sql: "SELECT set_config('app.tenant_id', $1, true)", values: ['tenant-one'] }]);
 });
 
 test('Hyperdrive client fails closed when its binding is absent', async () => {

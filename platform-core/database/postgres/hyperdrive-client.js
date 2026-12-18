@@ -41,14 +41,17 @@ async function poolFor(connectionString, env, startedAt) {
   }
 }
 
-export function queryClientForReservedConnection(connection) {
+export function queryClientForReservedConnection(connection, { transactionManaged = false } = {}) {
   if (!connection || typeof connection.unsafe !== 'function') {
-    throw new TypeError('A reserved PostgreSQL connection is required.');
+    throw new TypeError('A PostgreSQL connection is required.');
   }
   return {
     async query(text, values = []) {
       if (typeof text !== 'string' || !Array.isArray(values)) {
         throw new TypeError('PostgreSQL query and values have an invalid shape.');
+      }
+      if (transactionManaged && /^(?:BEGIN|COMMIT|ROLLBACK)\s*;?$/iu.test(text.trim())) {
+        return { rows: [], rowCount: 0 };
       }
       const rows = await connection.unsafe(text, values);
       return { rows, rowCount: Number(rows.count ?? rows.length) };
@@ -57,8 +60,8 @@ export function queryClientForReservedConnection(connection) {
 }
 
 /**
- * Run work on one Hyperdrive-reserved connection. This is required for the
- * BEGIN/SET LOCAL/COMMIT sequence used by tenant RLS transactions.
+ * Run work inside one transaction-bound Hyperdrive connection. postgres.js
+ * pool.begin pins tenant RLS and multi-query writes to the same session.
  */
 export async function withHyperdriveClient(env, callback) {
   const startedAt = Date.now();
@@ -72,18 +75,22 @@ export async function withHyperdriveClient(env, callback) {
   await trace('before-pool');
   const pool = await poolFor(connectionString, env, startedAt);
   await trace('after-pool');
-  await trace('before-reserve');
-  const connection = await pool.reserve();
-  await trace('after-reserve');
+  await trace('before-begin');
   try {
-    await trace('before-query-callback');
-    const result = await callback(queryClientForReservedConnection(connection));
-    await trace('after-query-callback');
-    return result;
+    return await pool.begin(async transaction => {
+      await trace('after-begin');
+      try {
+        await trace('before-query-callback');
+        const result = await callback(queryClientForReservedConnection(transaction, { transactionManaged: true }));
+        await trace('after-query-callback');
+        return result;
+      } catch (error) {
+        await trace(`callback-failed-${String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 24)}`);
+        throw error;
+      }
+    });
   } catch (error) {
-    await trace(`callback-failed-${String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 24)}`);
+    await trace(`transaction-failed-${String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 24)}`);
     throw error;
-  } finally {
-    connection.release();
   }
 }
