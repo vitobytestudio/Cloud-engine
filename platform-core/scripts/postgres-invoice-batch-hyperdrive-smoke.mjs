@@ -79,41 +79,6 @@ async function requestJson(url, options = {}) {
   try { body = JSON.parse(text); } catch { body = { error: 'invalid_json_response' }; }
   return { response, body };
 }
-async function startOriginProbe() {
-  const probePort = port;
-  const probeFile = path.join(root, '.wrangler', `origin-probe-${runId}.mjs`);
-  const probeConfig = path.join(root, '.wrangler', `origin-probe-${runId}.toml`);
-  await writeFile(probeFile, `export default { fetch(request) { return Response.json({ requestOrigin: new URL(request.url).origin }); } };\n`, { mode: 0o600 });
-  await writeFile(probeConfig, `name = "${workerName}"\nmain = "${path.basename(probeFile)}"\ncompatibility_date = "2026-11-29"\nworkers_dev = true\n`, { mode: 0o600 });
-  workerLog = await open(logPath, 'w', 0o600);
-  workerProcess = spawn('npx', ['--yes', 'wrangler@4.173.1', 'dev', '--remote', '--config', probeConfig, '--ip', '127.0.0.1', '--port', String(probePort)], {
-    cwd: root, env: process.env, stdio: ['ignore', workerLog.fd, workerLog.fd],
-  });
-  const proxyUrl = `http://127.0.0.1:${probePort}`;
-  try {
-    for (let attempt = 0; attempt < 60; attempt += 1) {
-      if (workerProcess.exitCode !== null) throw new Error('Origin-probe Worker exited before becoming ready.');
-      try {
-        const response = await fetch(`${proxyUrl}/origin`, { headers: { Origin: proxyUrl } });
-        if (response.ok) {
-          const body = await response.json();
-          const origin = new URL(body.requestOrigin);
-          if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password
-            || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Worker origin probe returned an invalid origin.');
-          return origin.origin;
-        }
-      } catch (error) {
-        if (error.message.includes('invalid origin')) throw error;
-      }
-      await new Promise(resolve => setTimeout(resolve, 2000));
-    }
-    throw new Error('The canonical origin for the isolated remote Worker could not be resolved.');
-  } finally {
-    await stopWorker();
-    await rm(probeFile, { force: true });
-    await rm(probeConfig, { force: true });
-  }
-}
 async function startWorker() {
   workerLog = await open(logPath, 'w', 0o600);
   workerProcess = spawn('npx', ['--yes', 'wrangler@4.173.1', 'dev', '--remote', '--config', configPath, '--ip', '127.0.0.1', '--port', String(port)], {
@@ -134,7 +99,6 @@ async function startWorker() {
 try {
   await mkdir(tempDir, { recursive: true, mode: 0o700 });
   await mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
-  const workerOrigin = await startOriginProbe();
   const createResult = wrangler(['d1', 'create', databaseName, '--binding', 'CONTROL_PLANE_DB'], 'Create temporary isolated control-plane D1');
   if (!createResult.stdout) throw new Error('Cloudflare did not confirm temporary D1 creation.');
   databaseCreated = true;
@@ -146,7 +110,7 @@ try {
   }
 
   const sessionSecret = randomUUID() + randomUUID();
-  const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "../worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "${workerOrigin}"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "../database/control-plane-migrations"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
+  const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "../worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "http://127.0.0.1:${port}"\nHYPERDRIVE_INTEGRATION_SMOKE = "true"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "../database/control-plane-migrations"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
   await writeFile(configPath, config, { mode: 0o600 });
   wrangler(['d1', 'migrations', 'apply', databaseName, '--remote', '--config', configPath], 'Apply isolated control-plane migrations');
   const seedSql = `INSERT INTO data_shards (shard_key, state, backend) VALUES ('sayyer-postgres-primary','ready','postgres');
@@ -156,7 +120,13 @@ try {
   wrangler(['d1', 'execute', databaseName, '--remote', '--config', configPath, '--command', seedSql], 'Seed isolated PostgreSQL routing fixture');
 
   const baseUrl = await startWorker();
-  const origin = workerOrigin;
+  const originProbe = await requestJson(`${baseUrl}/api/__integration/origin`);
+  const parsedOrigin = new URL(originProbe.body.origin || '');
+  if (!originProbe.response.ok || !['http:', 'https:'].includes(parsedOrigin.protocol)
+    || parsedOrigin.username || parsedOrigin.password || parsedOrigin.pathname !== '/' || parsedOrigin.search || parsedOrigin.hash) {
+    throw new Error('The isolated Worker did not return a valid request origin for the same-origin smoke test.');
+  }
+  const origin = parsedOrigin.origin;
   const signup = await requestJson(`${baseUrl}/api/merchant/register`, {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ slug, displayName: 'Isolated batch test', password: 'isolated-postgres-batch-test-9843' }),
