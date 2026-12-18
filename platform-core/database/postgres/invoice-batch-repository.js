@@ -173,6 +173,16 @@ export async function voidPostgresCompactInvoice(client, tenantId, data) {
     if (!state.rows[0]) throw new TenantDataError('tenant_not_initialized');
     const currentRevision = Number(state.rows[0].revision);
     await data.trace?.(`tenant-state-ready-revision-${currentRevision}`);
+    if (data.trace) {
+      const scan = await tx.query(`SELECT count(*)::int AS invoice_count,
+          COALESCE(bool_or(i.value->>'invoiceId' = $2), false) AS id_match,
+          COALESCE(bool_or(i.value->>'type' = $3), false) AS type_match,
+          COALESCE(bool_or(i.value->>'invoiceId' = $2 AND i.value->>'type' = $3), false) AS exact_match
+        FROM tenant_invoice_batches b CROSS JOIN LATERAL jsonb_array_elements(b.payload_json->'invoices') i(value)
+        WHERE b.tenant_id = $1`, [tenantId, data.recordId, data.type]);
+      const row = scan.rows[0] || {};
+      await data.trace(`invoice-scan-count-${row.invoice_count}-id-${row.id_match}-type-${row.type_match}-exact-${row.exact_match}`);
+    }
     await data.trace?.('before-batch-invoice-lookup');
     const batchResult = await tx.query(`SELECT b.payload_json, b.batch_id, i.value AS invoice_json
       FROM tenant_invoice_batches b CROSS JOIN LATERAL jsonb_array_elements(b.payload_json->'invoices') i(value)
