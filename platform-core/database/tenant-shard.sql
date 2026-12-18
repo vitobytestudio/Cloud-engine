@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 INSERT OR IGNORE INTO schema_migrations (version) VALUES ('tenant-shard-0001');
 INSERT OR IGNORE INTO schema_migrations (version) VALUES ('tenant-shard-0002');
 INSERT OR IGNORE INTO schema_migrations (version) VALUES ('tenant-shard-0003');
+INSERT OR IGNORE INTO schema_migrations (version) VALUES ('tenant-shard-0004');
+INSERT OR IGNORE INTO schema_migrations (version) VALUES ('tenant-shard-0005');
 
 CREATE TABLE IF NOT EXISTS tenant_state (
   tenant_id TEXT PRIMARY KEY CHECK (length(tenant_id) BETWEEN 8 AND 64),
@@ -166,8 +168,9 @@ CREATE TABLE IF NOT EXISTS tenant_invoice_batches (
   PRIMARY KEY (tenant_id, batch_id),
   UNIQUE (tenant_id, request_id)
 );
-CREATE INDEX IF NOT EXISTS tenant_invoice_batches_time_idx
-  ON tenant_invoice_batches (tenant_id, created_at DESC, batch_id);
+-- The invoice list is intentionally scanned in created_at order instead of
+-- maintaining another index row on every compact batch insert. The bounded UI
+-- page limits returned invoices; preserve writes for durable IDs/idempotency.
 
 CREATE TABLE IF NOT EXISTS tenant_batch_write_guards (
   tenant_id TEXT PRIMARY KEY REFERENCES tenant_state(tenant_id) ON DELETE RESTRICT,

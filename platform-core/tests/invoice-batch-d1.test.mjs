@@ -144,6 +144,20 @@ test('D1 compact invoice batches commit atomically, acknowledge exact retries, a
       .get(tenantId, 'product_0003');
     assert.equal(zeroCostProduct.stock_on_hand, 2);
     assert.equal(zeroCostProduct.cost_price_minor, 0);
+
+    const repeatedProductSale = { ...invoice('repeated_sale_0001'), items: [
+      { productId: 'product_0003', quantity: 1, unitPriceMinor: 100 },
+    ] };
+    const repeatedProductPurchase = { ...invoice('repeated_purchase_01', 'purchase'), items: [
+      { productId: 'product_0003', quantity: 2, unitPriceMinor: 50 },
+    ] };
+    const repeated = await recordD1InvoiceBatch(db, tenantId, actorId,
+      input(5, 'repeatedproduct', [repeatedProductSale, repeatedProductPurchase]));
+    assert.equal(repeated.revision, 6);
+    assert.equal(db.lastBatchWriteRows, 3,
+      'repeated product lines across invoices aggregate to exactly one changed product row');
+    assert.equal(sqlite.prepare('SELECT stock_on_hand, cost_price_minor FROM products WHERE tenant_id = ? AND product_id = ?')
+      .get(tenantId, 'product_0003').stock_on_hand, 3);
   } finally {
     sqlite.close();
   }

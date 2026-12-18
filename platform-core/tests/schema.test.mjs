@@ -17,6 +17,7 @@ const tenantMigration = await readFile(new URL('../database/tenant-shard-migrati
 const tenantMigration2 = await readFile(new URL('../database/tenant-shard-migrations/0002_invoice_batch_storage.sql', import.meta.url), 'utf8');
 const tenantMigration3 = await readFile(new URL('../database/tenant-shard-migrations/0003_invoice_batch_returns.sql', import.meta.url), 'utf8');
 const tenantMigration4 = await readFile(new URL('../database/tenant-shard-migrations/0004_batch_write_fence_on_tenant_state.sql', import.meta.url), 'utf8');
+const tenantMigration5 = await readFile(new URL('../database/tenant-shard-migrations/0005_remove_invoice_batch_time_index.sql', import.meta.url), 'utf8');
 const control = new DatabaseSync(':memory:');
 const data = new DatabaseSync(':memory:');
 const tenantSnapshot = new DatabaseSync(':memory:');
@@ -42,6 +43,7 @@ data.exec(tenantMigration);
 data.exec(tenantMigration2);
 data.exec(tenantMigration3);
 data.exec(tenantMigration4);
+data.exec(tenantMigration5);
 tenantSnapshot.exec(tenantSql);
 legacyTenant.exec(tenantMigration);
 legacyTenant.prepare('INSERT INTO tenant_state (tenant_id) VALUES (?)').run('legacy-tenant-0001');
@@ -54,13 +56,14 @@ legacyTenant.exec(tenantMigration2);
 legacyTenant.exec(tenantMigration3);
 legacyTenant.exec(tenantMigration3);
 legacyTenant.exec(tenantMigration4);
+legacyTenant.exec(tenantMigration5);
 
 assert.deepEqual(control.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
   ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008', 'control-plane-0009']);
 assert.deepEqual(migratedControl.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
   ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008', 'control-plane-0009']);
 assert.deepEqual(data.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version),
-  ['tenant-shard-0001', 'tenant-shard-0002', 'tenant-shard-0003', 'tenant-shard-0004']);
+  ['tenant-shard-0001', 'tenant-shard-0002', 'tenant-shard-0003', 'tenant-shard-0004', 'tenant-shard-0005']);
 assert.deepEqual(
   data.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != 'tenant_state' ORDER BY type, name").all(),
   tenantSnapshot.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != 'tenant_state' ORDER BY type, name").all(),
@@ -105,6 +108,8 @@ for (const [storeId, slug] of [['tenant_alpha_0001', 'alpha-market'], ['tenant_b
 }
 assert.equal(control.prepare('SELECT count(*) AS n FROM store_shard_assignments WHERE shard_key = ? AND retired_at IS NULL').get('tenant-shard-01').n, 2, 'multiple stores can share a shard');
 assert.equal(data.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'tenant_invoice_batches'").get().n, 1);
+assert.equal(data.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'index' AND name = 'tenant_invoice_batches_time_idx'").get().n, 0,
+  'compact batch inserts do not maintain a redundant chronological index');
 const batchPayload = JSON.stringify({ version: 1, tenantId: 'tenant_alpha_0001', invoices: [{ invoiceId: 'batch-sale-0001' }] });
 data.prepare(`INSERT INTO tenant_invoice_batches (tenant_id, batch_id, request_id, request_hash, base_revision, invoice_count, payload_json, payload_bytes)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run('tenant_alpha_0001', 'batch-test-000001', 'batch-request-test-0001', 'a'.repeat(64), 0, 1, batchPayload, Buffer.byteLength(batchPayload));
