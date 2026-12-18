@@ -140,11 +140,13 @@ try {
 
   const sessionSecret = randomUUID() + randomUUID();
   const integrationToken = randomUUID() + randomUUID();
-  const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "../worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "http://127.0.0.1:${port}"\nHYPERDRIVE_INTEGRATION_SMOKE = "true"\nHYPERDRIVE_INTEGRATION_TOKEN = "${integrationToken}"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "../database/control-plane-migrations"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
+  const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "../worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "http://127.0.0.1:${port}"\nHYPERDRIVE_INTEGRATION_SMOKE = "true"\nHYPERDRIVE_INTEGRATION_TOKEN = "${integrationToken}"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "../database/control-plane-migrations"\n\n[[d1_databases]]\nbinding = "TENANT_DATA_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
   await writeFile(configPath, config, { mode: 0o600 });
   wrangler(['d1', 'migrations', 'apply', databaseName, '--remote', '--config', configPath], 'Apply isolated control-plane migrations');
+  wrangler(['d1', 'execute', databaseName, '--remote', '--config', configPath, '--file', 'database/tenant-shard.sql'], 'Apply isolated D1 tenant-shard schema');
   await executeD1('CREATE TABLE integration_registration_trace (stage TEXT NOT NULL, elapsed_ms INTEGER NOT NULL, detail_json TEXT, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
-  const seedSql = `INSERT INTO data_shards (shard_key, state, backend) VALUES ('sayyer-postgres-primary','ready','postgres');
+  const seedSql = `INSERT INTO data_shards (shard_key, state, backend, binding_name) VALUES ('sayyer-primary','ready','d1','TENANT_DATA_DB');
+    INSERT INTO data_shards (shard_key, state, backend, binding_name) VALUES ('sayyer-postgres-primary','ready','postgres',NULL);
     UPDATE d1_write_budget SET status='route_postgres', rows_written_24h=60000,
       route_threshold=60000, pause_threshold=75000, daily_limit=100000,
       source_database_count=1, sampled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE budget_id='account';`;
@@ -170,6 +172,14 @@ try {
   const cookie = setCookie.split(';', 1)[0];
   const csrf = signup.body.csrfToken;
   if (!cookie || !csrf) throw new Error('Merchant registration did not return the test session and CSRF token.');
+  const registeredStore = await executeD1(`SELECT store_id FROM stores WHERE slug=${sqlText(slug)}`);
+  storeId = registeredStore?.[0]?.results?.[0]?.store_id;
+  if (typeof storeId !== 'string' || storeId.length < 8) throw new Error('The isolated D1 signup fixture could not be resolved.');
+  await executeD1(`UPDATE store_shard_assignments SET shard_key='sayyer-postgres-primary' WHERE store_id=${sqlText(storeId)} AND retired_at IS NULL`);
+  await pgAdmin.begin(async tx => {
+    await tx`SELECT set_config('app.tenant_id', ${storeId}, true)`;
+    await tx`INSERT INTO tenant_state (tenant_id) VALUES (${storeId}) ON CONFLICT (tenant_id) DO NOTHING`;
+  });
   const headers = { Origin: origin, Cookie: cookie, 'X-CSRF-Token': csrf, 'Content-Type': 'application/json' };
   currentPhase = 'create product fixture';
   const createProduct = await requestJson(`${baseUrl}/api/merchant/agent/action`, {
@@ -258,7 +268,7 @@ try {
     await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY, contextReport);
   }
   testResult = { result: 'passed', target: 'nonprod', hyperdrive: 'remote worker binding',
-    cases: ['signup-to-postgres', 'batch-registration', 'exact-retry', 'revision-conflict-409', 'atomic-stock-conflict-409',
+    cases: ['signup-on-d1', 'explicit-test-only-postgres-assignment', 'batch-registration', 'exact-retry', 'revision-conflict-409', 'atomic-stock-conflict-409',
       'compact-return', 'workspace-read', 'analytics-read'] };
 } catch (error) {
   const chain = [];
