@@ -269,7 +269,7 @@ async function register(request, env) {
   const storeId = crypto.randomUUID();
   let shard;
   await trace('before-shard-selection');
-  try { shard = await selectTenantShardForRegistration(env, storeId, undefined, startedAt); }
+  try { shard = await selectTenantShardForRegistration(env, storeId, startedAt); }
   catch { await trace('shard-selection-failed'); return json({ error: 'registration_unavailable' }, 503); }
   await trace(`after-shard-selection-${shard?.backend || 'none'}`);
   if (!shard || !tenantDataBackendConfigured(env, shard.backend, shard.binding_name)) {

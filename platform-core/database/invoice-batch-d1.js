@@ -100,34 +100,47 @@ export async function recordD1InvoiceBatch(db, tenantId, actorId, input) {
   const deltaMap = new Map(stock.deltas);
   const touchedProductIds = [...uniqueProductIds].sort();
   const stockDeltas = touchedProductIds.map(productId => [productId, deltaMap.get(productId) || 0]);
-  const stockDeltasJson = JSON.stringify(stockDeltas.map(([productId, delta]) => ({ productId, delta })));
-  const touchedProductIdsJson = JSON.stringify(touchedProductIds);
   const stockGuard = buildStockGuard(tenantId, stockDeltas);
+  const nextCostByProduct = new Map();
+  for (const invoice of canonical.payload.invoices) {
+    if (invoice.type !== 'purchase') continue;
+    for (const item of invoice.items) nextCostByProduct.set(item.productId, item.unitCostMinor);
+  }
+  const productsToWrite = touchedProductIds.filter(productId => {
+    const stockDelta = deltaMap.get(productId) || 0;
+    const nextCost = nextCostByProduct.get(productId);
+    const currentCost = productMap.get(productId)?.cost_price_minor;
+    const sameCost = currentCost == null ? nextCost == null : Number(currentCost) === nextCost;
+    return stockDelta !== 0 || (nextCost !== undefined && !sameCost);
+  });
+  const stockDeltasJson = JSON.stringify(productsToWrite.map(productId => ({
+    productId, delta: deltaMap.get(productId) || 0,
+  })));
+  const productsToWriteJson = JSON.stringify(productsToWrite);
   const nextRevision = input.baseRevision + 1, writeToken = crypto.randomUUID();
-  const statements = [db.prepare(`UPDATE tenant_state SET revision = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-    WHERE tenant_id = ? AND revision = ? ${stockGuard.sql}`)
-    .bind(nextRevision, tenantId, input.baseRevision, ...stockGuard.values)];
-  statements.push(db.prepare(`INSERT INTO tenant_batch_write_guards (tenant_id, write_token)
-    SELECT ?, ? WHERE changes() = 1
-    ON CONFLICT(tenant_id) DO UPDATE SET write_token = excluded.write_token, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`)
-    .bind(tenantId, writeToken));
-  statements.push(db.prepare(`UPDATE products SET stock_on_hand = stock_on_hand + CAST((
-        SELECT json_extract(delta.value, '$.delta') FROM json_each(?) delta
-        WHERE json_extract(delta.value, '$.productId') = products.product_id
-      ) AS INTEGER),
-      cost_price_minor = COALESCE((SELECT CAST(json_extract(item.value, '$.unitCostMinor') AS INTEGER)
-        FROM json_each(?, '$.invoices') inv, json_each(inv.value, '$.items') item
-        WHERE json_extract(inv.value, '$.type') = 'purchase'
-          AND json_extract(item.value, '$.productId') = products.product_id
-        ORDER BY CAST(inv.key AS INTEGER) DESC LIMIT 1), cost_price_minor),
+  const statements = [db.prepare(`UPDATE tenant_state SET revision = ?, batch_write_token = ?,
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-    WHERE tenant_id = ? AND product_id IN (SELECT value FROM json_each(?))
-      AND EXISTS (SELECT 1 FROM tenant_batch_write_guards WHERE tenant_id = ? AND write_token = ?)`)
-    .bind(stockDeltasJson, canonical.payloadJson, tenantId, touchedProductIdsJson, tenantId, writeToken));
+    WHERE tenant_id = ? AND revision = ? ${stockGuard.sql}`)
+    .bind(nextRevision, writeToken, tenantId, input.baseRevision, ...stockGuard.values)];
+  if (productsToWrite.length) {
+    statements.push(db.prepare(`UPDATE products SET stock_on_hand = stock_on_hand + COALESCE((
+          SELECT CAST(json_extract(delta.value, '$.delta') AS INTEGER) FROM json_each(?) delta
+          WHERE json_extract(delta.value, '$.productId') = products.product_id
+        ), 0),
+        cost_price_minor = COALESCE((SELECT CAST(json_extract(item.value, '$.unitCostMinor') AS INTEGER)
+          FROM json_each(?, '$.invoices') inv, json_each(inv.value, '$.items') item
+          WHERE json_extract(inv.value, '$.type') = 'purchase'
+            AND json_extract(item.value, '$.productId') = products.product_id
+          ORDER BY CAST(inv.key AS INTEGER) DESC LIMIT 1), cost_price_minor),
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE tenant_id = ? AND product_id IN (SELECT value FROM json_each(?))
+        AND EXISTS (SELECT 1 FROM tenant_state WHERE tenant_id = ? AND batch_write_token = ?)`)
+      .bind(stockDeltasJson, canonical.payloadJson, tenantId, productsToWriteJson, tenantId, writeToken));
+  }
   statements.push(db.prepare(`INSERT INTO tenant_invoice_batches
       (tenant_id, batch_id, request_id, request_hash, base_revision, invoice_count, payload_json, payload_bytes)
     SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
-      SELECT 1 FROM tenant_batch_write_guards WHERE tenant_id = ? AND write_token = ?)`)
+      SELECT 1 FROM tenant_state WHERE tenant_id = ? AND batch_write_token = ?)`)
     .bind(tenantId, input.batchId, input.requestId, fingerprint, input.baseRevision, canonical.invoiceCount,
       canonical.payloadJson, canonical.payloadBytes, tenantId, writeToken));
   const result = await db.batch(statements);
@@ -256,19 +269,16 @@ export async function voidD1CompactInvoice(db, tenantId, actorId, auditId, reque
   if (!state) throw new D1InvoiceBatchError('tenant_not_initialized');
   const baseRevision = Number(state.revision), nextRevision = baseRevision + 1;
   const guard = buildStockGuard(tenantId, [...deltas], false), writeToken = crypto.randomUUID();
-  const statements = [db.prepare(`UPDATE tenant_state SET revision = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-    WHERE tenant_id = ? AND revision = ? ${guard.sql}`).bind(nextRevision, tenantId, baseRevision, ...guard.values)];
-  statements.push(db.prepare(`INSERT INTO tenant_batch_write_guards (tenant_id, write_token)
-    SELECT ?, ? WHERE changes() = 1
-    ON CONFLICT(tenant_id) DO UPDATE SET write_token = excluded.write_token, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`)
-    .bind(tenantId, writeToken));
+  const statements = [db.prepare(`UPDATE tenant_state SET revision = ?, batch_write_token = ?,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE tenant_id = ? AND revision = ? ${guard.sql}`).bind(nextRevision, writeToken, tenantId, baseRevision, ...guard.values)];
   for (const [productId, delta] of deltas) {
     statements.push(db.prepare(`UPDATE products SET stock_on_hand = stock_on_hand + ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-      WHERE tenant_id = ? AND product_id = ? AND EXISTS (SELECT 1 FROM tenant_batch_write_guards WHERE tenant_id = ? AND write_token = ?)`)
+      WHERE tenant_id = ? AND product_id = ? AND EXISTS (SELECT 1 FROM tenant_state WHERE tenant_id = ? AND batch_write_token = ?)`)
       .bind(delta, tenantId, productId, tenantId, writeToken));
   }
   statements.push(db.prepare(`INSERT INTO tenant_invoice_voids (tenant_id, invoice_id, invoice_type, request_id, actor_id, base_revision)
-    SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM tenant_batch_write_guards WHERE tenant_id = ? AND write_token = ?)`)
+    SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM tenant_state WHERE tenant_id = ? AND batch_write_token = ?)`)
     .bind(tenantId, invoiceId, type, requestId, actorId, baseRevision, tenantId, writeToken));
   const result = await db.batch(statements);
   if (changes(result[0]) !== 1) throw new D1InvoiceBatchError('revision_conflict');

@@ -12,6 +12,7 @@ INSERT OR IGNORE INTO schema_migrations (version) VALUES ('tenant-shard-0003');
 CREATE TABLE IF NOT EXISTS tenant_state (
   tenant_id TEXT PRIMARY KEY CHECK (length(tenant_id) BETWEEN 8 AND 64),
   revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+  batch_write_token TEXT CHECK (batch_write_token IS NULL OR length(batch_write_token) BETWEEN 16 AND 128),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );

@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { buildInvoiceBatchProbeSql } from '../scripts/invoice-batch-capacity-probe-sql.mjs';
 
 const schema = await readFile(new URL('../database/tenant-shard.sql', import.meta.url), 'utf8');
-test('managed-D1 probe SQL atomically stores a compact batch and updates the intended 32 products', () => {
+test('managed-D1 probe SQL atomically stores a compact batch and skips 18 net-zero product updates', () => {
   const db = new DatabaseSync(':memory:');
   try {
     db.exec('PRAGMA foreign_keys = ON');
@@ -25,13 +25,17 @@ test('managed-D1 probe SQL atomically stores a compact batch and updates the int
     assert.equal(batch.purchaseCount, 10);
     assert.equal(batch.lineCount, 60);
     assert.equal(batch.distinctProductCount, 32);
+    assert.equal(batch.productRowsUpdated, 14);
+    assert.equal(batch.noOpProductRowsSkipped, 18);
     assert.ok(batch.payloadBytes < 1_000_000);
     const statementChanges = batch.sql.split(';').map(statement => statement.trim()).filter(Boolean)
       .map(statement => Number(db.prepare(statement).run().changes));
-    assert.deepEqual(statementChanges, [1, 1, 32, 1]);
+    assert.deepEqual(statementChanges, [1, 14, 1]);
 
     assert.equal(db.prepare('SELECT revision FROM tenant_state WHERE tenant_id = ?').get('capacity-tenant-0001').revision, 1);
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM tenant_batch_write_guards WHERE tenant_id = ?').get('capacity-tenant-0001').count, 1);
+    assert.equal(db.prepare('SELECT batch_write_token FROM tenant_state WHERE tenant_id = ?').get('capacity-tenant-0001').batch_write_token, 'capacity-write-00000001');
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM tenant_batch_write_guards WHERE tenant_id = ?').get('capacity-tenant-0001').count, 0,
+      'the revision row carries the batch fence without a redundant guard-table write');
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM tenant_invoice_batches WHERE tenant_id = ?').get('capacity-tenant-0001').count, 1);
     assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM products WHERE tenant_id = ? AND stock_on_hand != 100000`)
       .get('capacity-tenant-0001').count, 14);

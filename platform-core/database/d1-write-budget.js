@@ -42,9 +42,8 @@ export async function readD1WriteBudget(controlPlaneDb, now = Date.now()) {
 
 export async function d1TenantWritesAllowed(controlPlaneDb, now = Date.now()) {
   const budget = await readD1WriteBudget(controlPlaneDb, now);
-  // Unknown telemetry must not unexpectedly stop existing D1 merchants. Only a
-  // fresh, valid measurement at the explicit pause threshold gates their writes.
-  // Registration routing remains conservative and sends new tenants to PostgreSQL
-  // (or fails closed when PostgreSQL is not ready).
-  return { ...budget, allowed: budget.status !== 'pause_d1' };
+  // These account-level thresholds are planning/alert signals, not a runtime
+  // circuit breaker: an abrupt 503 at a sampled threshold would halt merchants.
+  // Keep writes flowing and surface the measured state for operator monitoring.
+  return { ...budget, allowed: true, warning: budget.status === 'pause_d1' || budget.status === 'unknown' };
 }

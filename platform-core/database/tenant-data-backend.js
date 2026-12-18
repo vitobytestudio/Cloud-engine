@@ -96,22 +96,19 @@ export async function selectReadyPostgresTenantShard(env, runWithPostgres = with
   return { ...result, binding_name: 'TENANT_POSTGRES' };
 }
 
-export async function selectTenantShardForRegistration(env, tenantId, postgresSelector = selectReadyPostgresTenantShard, startedAt = Date.now()) {
+export async function selectTenantShardForRegistration(env, tenantId, startedAt = Date.now()) {
   const trace = stage => recordRegistrationTrace(env, `shard-selector-${stage}`, startedAt);
   await trace('before-budget-d1');
   const budget = await readD1WriteBudget(env?.CONTROL_PLANE_DB);
   await trace(`after-budget-d1-${budget.status}`);
-  if (budget.status === 'normal') {
-    await trace('before-d1-shard-list');
-    const d1Shard = await selectTenantD1Shard(env, tenantId);
-    await trace(`after-d1-shard-list-${d1Shard ? 'found' : 'empty'}`);
-    if (d1Shard) return d1Shard;
-  }
-  await trace('before-postgres-selector');
-  const postgresShard = await postgresSelector(env, undefined, startedAt);
-  await trace(`after-postgres-selector-${postgresShard ? 'found' : 'empty'}`);
-  if (postgresShard) return postgresShard;
-  throw new Error(budget.status === 'normal' ? 'tenant_d1_shard_unavailable' : 'postgres_tenant_shard_unavailable');
+  // PostgreSQL invoice-batch synchronization is not enabled for merchants yet.
+  // Keep all automatic registrations on a configured D1 shard regardless of
+  // advisory account thresholds; never assign a new tenant to an inactive path.
+  await trace('before-d1-shard-list');
+  const d1Shard = await selectTenantD1Shard(env, tenantId);
+  await trace(`after-d1-shard-list-${d1Shard ? 'found' : 'empty'}`);
+  if (d1Shard) return d1Shard;
+  throw new Error('tenant_d1_shard_unavailable');
 }
 
 export async function initializeTenantData(env, tenantId, backend = 'd1', bindingName = 'TENANT_DATA_DB') {

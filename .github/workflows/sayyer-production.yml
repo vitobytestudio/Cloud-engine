@@ -37,11 +37,6 @@ on:
         type: boolean
         required: false
         default: false
-      confirm_d1_write_pause:
-        description: Separately approve deploying while a fresh D1 measurement is at/above the pause threshold (existing D1 tenant writes will return 503)
-        type: boolean
-        required: false
-        default: false
       manager_path:
         description: Hidden admin route to check (only used by admin-route-check)
         type: string
@@ -276,10 +271,16 @@ jobs:
       compact_rows_written: ${{ steps.measure.outputs.compact_rows_written }}
       rows_per_batch: ${{ steps.measure.outputs.rows_per_batch }}
       rows_per_invoice: ${{ steps.measure.outputs.rows_per_invoice }}
+      rows_per_batch_revision_fence: ${{ steps.measure.outputs.rows_per_batch_revision_fence }}
+      rows_per_batch_stock: ${{ steps.measure.outputs.rows_per_batch_stock }}
+      rows_per_batch_payload: ${{ steps.measure.outputs.rows_per_batch_payload }}
+      rows_per_batch_legacy: ${{ steps.measure.outputs.rows_per_batch_legacy }}
       projection_200: ${{ steps.measure.outputs.projection_200 }}
       projection_240: ${{ steps.measure.outputs.projection_240 }}
       projection_280: ${{ steps.measure.outputs.projection_280 }}
       projection_400: ${{ steps.measure.outputs.projection_400 }}
+      rows_per_merchant_500: ${{ steps.measure.outputs.rows_per_merchant_500 }}
+      merchants_at_100k_500: ${{ steps.measure.outputs.merchants_at_100k_500 }}
       cleanup: ${{ steps.measure.outputs.cleanup }}
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
@@ -298,23 +299,31 @@ jobs:
     if: ${{ always() && needs.d1-capacity-probe.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-capacity-probe' }}
     needs: d1-capacity-probe
     runs-on: ubuntu-latest
-    name: "D1 measured ${{ needs.d1-capacity-probe.outputs.compact_rows_written }} rows; daily projections at 200/240/280/400 invoices = ${{ needs.d1-capacity-probe.outputs.projection_200 }}/${{ needs.d1-capacity-probe.outputs.projection_240 }}/${{ needs.d1-capacity-probe.outputs.projection_280 }}/${{ needs.d1-capacity-probe.outputs.projection_400 }}"
+    name: "D1 measured ${{ needs.d1-capacity-probe.outputs.compact_rows_written }} rows; at 500 invoices/merchant: ${{ needs.d1-capacity-probe.outputs.rows_per_merchant_500 }} rows/merchant, approx ${{ needs.d1-capacity-probe.outputs.merchants_at_100k_500 }} merchants at 100k"
     steps:
       - name: Surface verified managed-D1 results
         env:
           MEASURED_ROWS: ${{ needs.d1-capacity-probe.outputs.compact_rows_written }}
           ROWS_PER_BATCH: ${{ needs.d1-capacity-probe.outputs.rows_per_batch }}
           ROWS_PER_INVOICE: ${{ needs.d1-capacity-probe.outputs.rows_per_invoice }}
+          ROWS_PER_BATCH_REVISION_FENCE: ${{ needs.d1-capacity-probe.outputs.rows_per_batch_revision_fence }}
+          ROWS_PER_BATCH_STOCK: ${{ needs.d1-capacity-probe.outputs.rows_per_batch_stock }}
+          ROWS_PER_BATCH_PAYLOAD: ${{ needs.d1-capacity-probe.outputs.rows_per_batch_payload }}
+          ROWS_PER_BATCH_LEGACY: ${{ needs.d1-capacity-probe.outputs.rows_per_batch_legacy }}
           PROJECTION_200: ${{ needs.d1-capacity-probe.outputs.projection_200 }}
           PROJECTION_240: ${{ needs.d1-capacity-probe.outputs.projection_240 }}
           PROJECTION_280: ${{ needs.d1-capacity-probe.outputs.projection_280 }}
           PROJECTION_400: ${{ needs.d1-capacity-probe.outputs.projection_400 }}
+          ROWS_PER_MERCHANT_500: ${{ needs.d1-capacity-probe.outputs.rows_per_merchant_500 }}
+          MERCHANTS_AT_100K_500: ${{ needs.d1-capacity-probe.outputs.merchants_at_100k_500 }}
         run: |
           {
             echo '## Measured D1 invoice-batch writes'
             echo "- Synthetic workload rows_written: ${MEASURED_ROWS} across 8,000 invoices."
             echo "- Measured per 20-invoice batch: ${ROWS_PER_BATCH} rows; per invoice: ${ROWS_PER_INVOICE}."
+            echo "- Per-batch breakdown (D1 metadata): revision/fence=${ROWS_PER_BATCH_REVISION_FENCE}; stock products=${ROWS_PER_BATCH_STOCK}; compact payload=${ROWS_PER_BATCH_PAYLOAD}; legacy writes=${ROWS_PER_BATCH_LEGACY}."
             echo "- Invoice-only projection for 1,000 merchants (does not include other platform writes): 200/day = ${PROJECTION_200}; 240/day = ${PROJECTION_240}; 280/day = ${PROJECTION_280}; 400/day = ${PROJECTION_400} rows/day."
+            echo "- At 500 invoices/merchant/day: ${ROWS_PER_MERCHANT_500} rows per merchant; approximately ${MERCHANTS_AT_100K_500} merchants reach the 100k planning budget (invoice writes only)."
           } >> "$GITHUB_STEP_SUMMARY"
 
   supabase-production-audit:
@@ -543,11 +552,10 @@ jobs:
           npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state, backend) VALUES ('sayyer-postgres-primary', 'ready', 'postgres')"
           shard_check=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT SUM(CASE WHEN shard_key='sayyer-primary' AND backend='d1' AND binding_name='TENANT_DATA_DB' THEN 1 ELSE 0 END) AS primary_ok, SUM(CASE WHEN shard_key='sayyer-d1-02' AND backend='d1' AND binding_name='TENANT_DATA_DB_02' THEN 1 ELSE 0 END) AS secondary_ok, SUM(CASE WHEN shard_key='sayyer-postgres-primary' AND backend='postgres' THEN 1 ELSE 0 END) AS postgres_ok FROM data_shards WHERE state='ready' AND shard_key IN ('sayyer-primary','sayyer-d1-02','sayyer-postgres-primary');" --json | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const row=JSON.parse(input)?.[0]?.results?.[0]; if(row?.primary_ok!==1 || row?.secondary_ok!==1 || row?.postgres_ok!==1) process.exit(1); process.stdout.write("ready")')
           [[ "$shard_check" == ready ]]
-      - name: Require a fresh, complete D1 budget snapshot before the new Worker can gate existing merchants
+      - name: Publish fresh D1 usage telemetry as an advisory before Worker deployment
         working-directory: platform-core
         env:
           REQUIRE_KNOWN_D1_WRITE_BUDGET: 'true'
-          ALLOW_D1_WRITE_PAUSE_DEPLOY: ${{ inputs.confirm_d1_write_pause }}
         run: node scripts/update-d1-write-budget.mjs
       - name: Deploy the Sayyer Worker and dashboard
         working-directory: platform-core

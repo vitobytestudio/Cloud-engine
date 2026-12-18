@@ -30,6 +30,9 @@ export function buildInvoiceBatchProbeSql({ tenantId, batchNo, baseRevision }) {
   }
   const productIdsJson = JSON.stringify(products);
   const deltasJson = JSON.stringify(products.map(productId => ({ productId, delta: deltas.get(productId) || 0 })));
+  const productsToWrite = products.filter(productId => (deltas.get(productId) || 0) !== 0);
+  const productsToWriteJson = JSON.stringify(productsToWrite);
+  const writeDeltasJson = JSON.stringify(productsToWrite.map(productId => ({ productId, delta: deltas.get(productId) || 0 })));
   const writeToken = `capacity-write-${String(batchNo).padStart(8, '0')}`;
   const guard = `AND (SELECT COUNT(*) FROM products WHERE tenant_id = ${quote(tenantId)} AND active = 1
       AND product_id IN (SELECT value FROM json_each(${quote(productIdsJson)}))) = ${products.length}
@@ -37,29 +40,29 @@ export function buildInvoiceBatchProbeSql({ tenantId, batchNo, baseRevision }) {
       ON p.tenant_id = ${quote(tenantId)} AND p.product_id = json_extract(d.value, '$.productId')
       WHERE p.stock_on_hand + CAST(json_extract(d.value, '$.delta') AS INTEGER) < 0)`;
   const statements = [
-    `UPDATE tenant_state SET revision = ${baseRevision + 1}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    `UPDATE tenant_state SET revision = ${baseRevision + 1}, batch_write_token = ${quote(writeToken)},
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       WHERE tenant_id = ${quote(tenantId)} AND revision = ${baseRevision} ${guard}`,
-    `INSERT INTO tenant_batch_write_guards (tenant_id, write_token)
-      SELECT ${quote(tenantId)}, ${quote(writeToken)} WHERE changes() = 1
-      ON CONFLICT(tenant_id) DO UPDATE SET write_token = excluded.write_token, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-    `UPDATE products SET stock_on_hand = stock_on_hand + CAST((
-        SELECT json_extract(delta.value, '$.delta') FROM json_each(${quote(deltasJson)}) delta
+    `UPDATE products SET stock_on_hand = stock_on_hand + COALESCE((
+        SELECT CAST(json_extract(delta.value, '$.delta') AS INTEGER) FROM json_each(${quote(writeDeltasJson)}) delta
         WHERE json_extract(delta.value, '$.productId') = products.product_id
-      ) AS INTEGER),
+      ), 0),
       cost_price_minor = COALESCE((SELECT CAST(json_extract(item.value, '$.unitCostMinor') AS INTEGER)
         FROM json_each(${quote(payloadJson)}, '$.invoices') inv, json_each(inv.value, '$.items') item
         WHERE json_extract(inv.value, '$.type') = 'purchase'
           AND json_extract(item.value, '$.productId') = products.product_id
         ORDER BY CAST(inv.key AS INTEGER) DESC LIMIT 1), cost_price_minor),
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-      WHERE tenant_id = ${quote(tenantId)} AND product_id IN (SELECT value FROM json_each(${quote(productIdsJson)}))
-        AND EXISTS (SELECT 1 FROM tenant_batch_write_guards WHERE tenant_id = ${quote(tenantId)} AND write_token = ${quote(writeToken)})`,
+      WHERE tenant_id = ${quote(tenantId)} AND product_id IN (SELECT value FROM json_each(${quote(productsToWriteJson)}))
+        AND EXISTS (SELECT 1 FROM tenant_state WHERE tenant_id = ${quote(tenantId)} AND batch_write_token = ${quote(writeToken)})`,
     `INSERT INTO tenant_invoice_batches
       (tenant_id, batch_id, request_id, request_hash, base_revision, invoice_count, payload_json, payload_bytes)
       SELECT ${quote(tenantId)}, ${quote(batchId)}, ${quote(requestId)}, ${quote(String(batchNo).padStart(64, '0'))},
         ${baseRevision}, ${invoices.length}, ${quote(payloadJson)}, ${Buffer.byteLength(payloadJson, 'utf8')}
-      WHERE EXISTS (SELECT 1 FROM tenant_batch_write_guards WHERE tenant_id = ${quote(tenantId)} AND write_token = ${quote(writeToken)})`,
+      WHERE EXISTS (SELECT 1 FROM tenant_state WHERE tenant_id = ${quote(tenantId)} AND batch_write_token = ${quote(writeToken)})`,
   ];
   return { sql: `${statements.join(';')}\n`, invoiceCount: invoices.length, saleCount: 10, purchaseCount: 10,
-    lineCount: 60, distinctProductCount: products.length, payloadBytes: Buffer.byteLength(payloadJson, 'utf8') };
+    lineCount: 60, distinctProductCount: products.length, productRowsUpdated: productsToWrite.length,
+    noOpProductRowsSkipped: products.length - productsToWrite.length,
+    payloadBytes: Buffer.byteLength(payloadJson, 'utf8') };
 }

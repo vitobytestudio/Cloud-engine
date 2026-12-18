@@ -16,6 +16,7 @@ const controlMigration9 = await readFile(new URL('../database/control-plane-migr
 const tenantMigration = await readFile(new URL('../database/tenant-shard-migrations/0001_initial.sql', import.meta.url), 'utf8');
 const tenantMigration2 = await readFile(new URL('../database/tenant-shard-migrations/0002_invoice_batch_storage.sql', import.meta.url), 'utf8');
 const tenantMigration3 = await readFile(new URL('../database/tenant-shard-migrations/0003_invoice_batch_returns.sql', import.meta.url), 'utf8');
+const tenantMigration4 = await readFile(new URL('../database/tenant-shard-migrations/0004_batch_write_fence_on_tenant_state.sql', import.meta.url), 'utf8');
 const control = new DatabaseSync(':memory:');
 const data = new DatabaseSync(':memory:');
 const tenantSnapshot = new DatabaseSync(':memory:');
@@ -40,6 +41,7 @@ migratedControl.exec(controlMigration9);
 data.exec(tenantMigration);
 data.exec(tenantMigration2);
 data.exec(tenantMigration3);
+data.exec(tenantMigration4);
 tenantSnapshot.exec(tenantSql);
 legacyTenant.exec(tenantMigration);
 legacyTenant.prepare('INSERT INTO tenant_state (tenant_id) VALUES (?)').run('legacy-tenant-0001');
@@ -51,17 +53,23 @@ legacyTenant.exec(tenantMigration2);
 legacyTenant.exec(tenantMigration2);
 legacyTenant.exec(tenantMigration3);
 legacyTenant.exec(tenantMigration3);
+legacyTenant.exec(tenantMigration4);
 
 assert.deepEqual(control.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
   ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008', 'control-plane-0009']);
 assert.deepEqual(migratedControl.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
   ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008', 'control-plane-0009']);
 assert.deepEqual(data.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version),
-  ['tenant-shard-0001', 'tenant-shard-0002', 'tenant-shard-0003']);
+  ['tenant-shard-0001', 'tenant-shard-0002', 'tenant-shard-0003', 'tenant-shard-0004']);
 assert.deepEqual(
-  data.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all(),
-  tenantSnapshot.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all(),
-  'the tenant schema snapshot matches the full versioned migration chain',
+  data.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != 'tenant_state' ORDER BY type, name").all(),
+  tenantSnapshot.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != 'tenant_state' ORDER BY type, name").all(),
+  'the tenant schema snapshot matches the full versioned migration chain except for the migrated tenant_state declaration order',
+);
+assert.deepEqual(
+  data.prepare('PRAGMA table_info(tenant_state)').all().map(({ name, type, notnull, dflt_value, pk }) => ({ name, type, notnull, dflt_value, pk })).sort((a, b) => a.name.localeCompare(b.name)),
+  tenantSnapshot.prepare('PRAGMA table_info(tenant_state)').all().map(({ name, type, notnull, dflt_value, pk }) => ({ name, type, notnull, dflt_value, pk })).sort((a, b) => a.name.localeCompare(b.name)),
+  'the tenant_state migration preserves the final column contract',
 );
 assert.equal(legacyTenant.prepare('SELECT COUNT(*) AS n FROM sales WHERE tenant_id = ?').get('legacy-tenant-0001').n, 1,
   'the invoice-batch migration preserves legacy sales');

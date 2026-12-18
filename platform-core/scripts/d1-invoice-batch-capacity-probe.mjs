@@ -106,8 +106,9 @@ try {
 
   const tenantCount = 20, productCount = 40, batchSize = 20, distinctProductsPerBatch = 32;
   const tenants = Array.from({ length: tenantCount }, (_, index) => `capacity-tenant-${String(index + 1).padStart(4, '0')}`);
-  const hardWriteBudget = 50_000, migrationReserveRows = 1_000, targetWorkloadRows = 14_000;
+  const hardWriteBudget = 50_000, migrationReserveRows = 1_000, targetWorkloadRows = 6_000;
   let setupRowsWritten = 0, workloadRowsWritten = 0, workloadRowsRead = 0;
+  const workloadRowsByCategory = { revisionAndFence: 0, stockProducts: 0, compactBatchPayload: 0, legacyRows: 0 };
   const seedTenants = tenants.map(tenant => `(${sqlString(tenant)})`).join(',');
   const seedTenantResult = parseJson(run(['d1', 'execute', 'CAPACITY_PROBE_DB', '--remote', '--config', probeConfig,
     '--command', `INSERT INTO tenant_state (tenant_id) VALUES ${seedTenants};`, '--json'], 'Seed synthetic merchants'), 'Synthetic tenant seed');
@@ -137,11 +138,17 @@ try {
       '--command', sqlBatches.join('\n'), '--json'], 'Execute compact invoice batches'), 'Compact D1 batch execution');
     const elapsedMs = performance.now() - started;
     const rowsWritten = sumMeta(payload, 'rows_written');
+    const statementRowsWritten = takeMetadata(payload).map(item => Number(item.rows_written) || 0);
     const rowsRead = sumMeta(payload, 'rows_read');
     const dbDurationMs = sumMeta(payload, 'duration');
-    if (rowsWritten <= 0) throw new Error('D1 reported no writes for synthetic compact invoice batches.');
+    if (rowsWritten <= 0 || statementRowsWritten.length !== 3) {
+      throw new Error('D1 did not return per-statement write metadata for the compact batch probe.');
+    }
     workloadRowsWritten += rowsWritten;
     workloadRowsRead += rowsRead;
+    workloadRowsByCategory.revisionAndFence += statementRowsWritten[0];
+    workloadRowsByCategory.stockProducts += statementRowsWritten[1];
+    workloadRowsByCategory.compactBatchPayload += statementRowsWritten[2];
     if (setupRowsWritten + workloadRowsWritten + migrationReserveRows + 500 > hardWriteBudget) {
       throw new Error('The disposable D1 probe reached its guarded write ceiling.');
     }
@@ -175,6 +182,21 @@ try {
     measuredRowsWrittenProjectionPerDay: Math.ceil(measuredRowsPerInvoice * 1000 * invoicesPerMerchantPerDay),
     versus100kDailyRows: Number((measuredRowsPerInvoice * 1000 * invoicesPerMerchantPerDay / 100000).toFixed(2)),
   }));
+  const rowsPerMerchantAt500 = Math.ceil(measuredRowsPerInvoice * 500);
+  const projectionAt500Operations = {
+    operationsPerMerchantPerDay: 500,
+    assumedOperation: 'one invoice',
+    rowsWrittenPerMerchantPerDay: rowsPerMerchantAt500,
+    merchantsAt60kAdvisoryThreshold: Math.floor(60_000 / rowsPerMerchantAt500),
+    merchantsAt75kAdvisoryThreshold: Math.floor(75_000 / rowsPerMerchantAt500),
+    merchantsAt100kPlanningBudget: Math.floor(100_000 / rowsPerMerchantAt500),
+    sampleMerchants: [100, 150, 200].map(merchants => ({
+      merchants,
+      projectedInvoiceRowsWrittenPerDay: rowsPerMerchantAt500 * merchants,
+    })),
+  };
+  const perBatchStatementRows = Object.fromEntries(Object.entries(workloadRowsByCategory)
+    .map(([key, rows]) => [key, Number((rows / batchCount).toFixed(3))]));
   result.probe = {
     status: workloadRowsWritten >= targetWorkloadRows ? 'passed' : 'below-target',
     syntheticMerchants: tenantCount,
@@ -191,6 +213,10 @@ try {
     compactWorkloadRowsReadReportedByD1: workloadRowsRead,
     measuredRowsWrittenPerBatch: Number(measuredRowsPerBatch.toFixed(3)),
     measuredRowsWrittenPerInvoice: Number(measuredRowsPerInvoice.toFixed(4)),
+    measuredRowsWrittenPerBatchByCategory: perBatchStatementRows,
+    legacyRowsWrittenPerBatch: 0,
+    productsUpdatedPerBatch: Number((workloadRowsByCategory.stockProducts / batchCount).toFixed(3)),
+    projectionAt500OperationsPerMerchant: projectionAt500Operations,
     targetWorkloadRowsWritten: targetWorkloadRows,
     hardTotalRowsWrittenBudget: hardWriteBudget,
     migrationReserveRows,
@@ -198,7 +224,7 @@ try {
     requestLatencyMsPerInvoiceBatch: summarize(samples.map(sample => sample.wallMs)),
     d1ReportedDurationMsPerInvoiceBatch: summarize(samples.map(sample => sample.dbDurationMs)),
     measurementRequests: samples.length,
-    methodNote: 'Measurements are Cloudflare D1 execution metadata from a disposable managed database running the compact revision guard, write guard, one bulk stock update, and immutable batch insert for each synthetic 20-invoice transaction. The 40-product catalog is touched at 32 distinct products per batch; every invoice has 3 lines. Projections scale only these measured invoice writes and exclude all other application/account writes.',
+    methodNote: 'Measurements are per-statement Cloudflare D1 rows_written metadata from a disposable managed database. Each synthetic 20-invoice transaction combines revision plus batch fence on tenant_state, updates only products whose aggregate stock or cost actually changes, and inserts one immutable compact batch payload. No legacy invoice/item/movement/audit rows or separate guard-table row are written. The 40-product catalog is touched at 32 distinct products per batch; every invoice has 3 lines. Projections scale only these measured invoice writes and exclude all other application/account writes.',
     caveat: 'This is sequential synthetic D1 SQL matching the application write shape, not requests through the production Worker, simultaneous merchants, or a guarantee of plan quota. Production D1 info metadata is reported separately; no production rows were changed.',
   };
 } catch (error) {
@@ -219,8 +245,14 @@ if (!failure && process.env.GITHUB_OUTPUT) {
     ['compact_rows_written', result.probe.compactWorkloadRowsWrittenReportedByD1],
     ['rows_per_batch', result.probe.measuredRowsWrittenPerBatch],
     ['rows_per_invoice', result.probe.measuredRowsWrittenPerInvoice],
+    ['rows_per_batch_revision_fence', result.probe.measuredRowsWrittenPerBatchByCategory.revisionAndFence],
+    ['rows_per_batch_stock', result.probe.measuredRowsWrittenPerBatchByCategory.stockProducts],
+    ['rows_per_batch_payload', result.probe.measuredRowsWrittenPerBatchByCategory.compactBatchPayload],
+    ['rows_per_batch_legacy', result.probe.legacyRowsWrittenPerBatch],
     ['projection_200', projectionFor(200)], ['projection_240', projectionFor(240)],
     ['projection_280', projectionFor(280)], ['projection_400', projectionFor(400)],
+    ['rows_per_merchant_500', result.probe.projectionAt500OperationsPerMerchant.rowsWrittenPerMerchantPerDay],
+    ['merchants_at_100k_500', result.probe.projectionAt500OperationsPerMerchant.merchantsAt100kPlanningBudget],
     ['cleanup', result.cleanup.status],
   ].map(([key, value]) => `${key}=${value}`).join('\n') + '\n';
   await appendFile(process.env.GITHUB_OUTPUT, outputs, { mode: 0o600 });

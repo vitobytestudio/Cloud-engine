@@ -54,15 +54,18 @@ test('D1 compact invoice batches commit atomically, acknowledge exact retries, a
   const db = new D1(sqlite);
   sqlite.prepare('INSERT INTO tenant_state (tenant_id) VALUES (?)').run(tenantId);
   sqlite.prepare(`INSERT INTO products (tenant_id, product_id, name, retail_price_minor, cost_price_minor, stock_on_hand)
-    VALUES (?, ?, ?, 500, 100, ?), (?, ?, ?, 600, 200, ?)`)
-    .run(tenantId, 'product_0001', 'One', 8, tenantId, 'product_0002', 'Two', 4);
+    VALUES (?, ?, ?, 500, 100, ?), (?, ?, ?, 600, 200, ?), (?, ?, ?, 700, NULL, ?)`)
+    .run(tenantId, 'product_0001', 'One', 8, tenantId, 'product_0002', 'Two', 4,
+      tenantId, 'product_0003', 'Three', 1);
 
   try {
     const batch = input(0, 'firstbatch', [invoice('sale_00000001')]);
     const committed = await recordD1InvoiceBatch(db, tenantId, actorId, batch);
     assert.deepEqual(committed, { duplicate: false, revision: 1, invoiceIds: ['sale_00000001'] });
-    assert.equal(db.lastBatchWriteRows, 5,
-      'one two-line sale updates tenant revision, guard, two product rows, and one compact payload; the old path wrote nine changed rows including header, lines, movements, and audit');
+    assert.equal(db.lastBatchWriteRows, 4,
+      'one two-line sale updates the revision/fence row, two product rows, and one compact payload; no legacy header, line, movement, audit, or guard row is written');
+    assert.match(sqlite.prepare('SELECT batch_write_token FROM tenant_state WHERE tenant_id = ?').get(tenantId).batch_write_token, /^[0-9a-f-]{36}$/u);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM tenant_batch_write_guards WHERE tenant_id = ?').get(tenantId).n, 0);
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM tenant_invoice_batches WHERE tenant_id = ?').get(tenantId).n, 1);
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM sales WHERE tenant_id = ?').get(tenantId).n, 0,
       'new invoice headers are not duplicated into legacy normalized tables');
@@ -117,6 +120,30 @@ test('D1 compact invoice batches commit atomically, acknowledge exact retries, a
     assert.equal(purchasedProduct.stock_on_hand, 12);
     assert.equal(purchasedProduct.cost_price_minor, 250);
     assert.equal((await summarizeD1CompactInvoices(db, tenantId)).completed_purchases, 1);
+
+    const balancedSale = { ...invoice('balanced_sale_0001', 'sale'), items: [
+      { productId: 'product_0001', quantity: 1, unitPriceMinor: 300 },
+    ] };
+    const balancedPurchase = { ...invoice('balanced_purchase_01', 'purchase'), items: [
+      { productId: 'product_0001', quantity: 1, unitPriceMinor: 250 },
+    ] };
+    const balanced = await recordD1InvoiceBatch(db, tenantId, actorId,
+      input(3, 'balancedbatch', [balancedSale, balancedPurchase]));
+    assert.equal(balanced.revision, 4);
+    assert.equal(db.lastBatchWriteRows, 2,
+      'a net-zero stock and unchanged-cost batch needs only one revision/fence row and one compact batch row');
+    assert.equal(sqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
+      .get(tenantId, 'product_0001').stock_on_hand, 12);
+
+    const zeroCostPurchase = { ...invoice('purchase_zero_cost_0001', 'purchase'), items: [
+      { productId: 'product_0003', quantity: 1, unitPriceMinor: 0 },
+    ] };
+    await recordD1InvoiceBatch(db, tenantId, actorId, input(4, 'zerocostbatch', [zeroCostPurchase]));
+    assert.equal(db.lastBatchWriteRows, 3, 'a null-to-zero purchase cost is a real product change even if its numeric coercion is zero');
+    const zeroCostProduct = sqlite.prepare('SELECT stock_on_hand, cost_price_minor FROM products WHERE tenant_id = ? AND product_id = ?')
+      .get(tenantId, 'product_0003');
+    assert.equal(zeroCostProduct.stock_on_hand, 2);
+    assert.equal(zeroCostProduct.cost_price_minor, 0);
   } finally {
     sqlite.close();
   }
