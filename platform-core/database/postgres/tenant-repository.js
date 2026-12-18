@@ -128,12 +128,17 @@ export async function loadTenantWorkspace(client, tenantId, diagnostics = {}) {
         )
         WHERE b.tenant_id = $1 GROUP BY b.tenant_id, b.batch_id ORDER BY b.created_at DESC`, [tenantId]),
     ]);
+    const compact = compactRecords(compactResult.rows);
     if (diagnostics.trace) {
+      const observedRecord = diagnostics.recordId
+        ? compact.find(record => record.sale_id === diagnostics.recordId || record.purchase_id === diagnostics.recordId) : null;
       await recordPostgresTenantContext(tx, diagnostics.trace, {
         stage: 'workspace-context-after-compact-read', tenantId, recordId: diagnostics.recordId,
         recordType: diagnostics.recordType, table: 'public.tenant_invoice_batches',
         route: diagnostics.route || 'workspace-overview', origin: diagnostics.origin,
         originHeader: diagnostics.originHeader,
+        observed: { compact_batch_rows: compactResult.rows?.length || 0, compact_invoice_records: compact.length,
+          record_id_in_compact_result: Boolean(observedRecord), record_status: observedRecord?.status || null },
       });
     }
     const toRecords = result => (result.rows || []).map(row => {
@@ -149,7 +154,6 @@ export async function loadTenantWorkspace(client, tenantId, diagnostics = {}) {
       completed_sales: 0, sales_total_minor: 0, completed_purchases: 0, purchase_total_minor: 0, current_revision: 0,
     };
     const { current_revision: revision, ...summaryValues } = summary;
-    const compact = compactRecords(compactResult.rows);
     const compactSales = compact.filter(record => record.sale_id);
     const compactPurchases = compact.filter(record => record.purchase_id);
     for (const sale of compactSales.filter(record => record.status === 'completed')) {

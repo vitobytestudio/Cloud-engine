@@ -10,7 +10,7 @@ function bounded(value) {
 
 export async function recordPostgresTenantContext(client, trace, {
   stage, tenantId, recordId = null, recordType = null, table = 'public.tenant_invoice_batches',
-  route = null, origin = null, originHeader = null,
+  route = null, origin = null, originHeader = null, observed = null,
 }) {
   if (typeof trace !== 'function' || !DIAGNOSTIC_TABLES.has(table)) return;
   let savepointCreated = false;
@@ -37,14 +37,21 @@ export async function recordPostgresTenantContext(client, trace, {
       FROM (SELECT 1) seed
       LEFT JOIN pg_class c ON c.oid = to_regclass($1)`, [table]);
     let matchCount = null;
+    let idMatch = null, typeMatch = null, exactMatch = null;
     if (recordId != null) {
       if (table === 'public.tenant_invoice_batches') {
-        const result = await client.query(`SELECT count(*)::int AS count
+        const result = await client.query(`SELECT count(*)::int AS invoice_count,
+            COALESCE(bool_or(i.value->>'invoiceId' = $2), false) AS id_match,
+            COALESCE(bool_or(i.value->>'type' = $3), false) AS type_match,
+            COALESCE(bool_or(i.value->>'invoiceId' = $2 AND i.value->>'type' = $3), false) AS exact_match
           FROM tenant_invoice_batches b
           CROSS JOIN LATERAL jsonb_array_elements(b.payload_json->'invoices') i(value)
-          WHERE b.tenant_id = $1 AND i.value->>'invoiceId' = $2
-            AND ($3::text IS NULL OR i.value->>'type' = $3)`, [tenantId, recordId, recordType]);
-        matchCount = result.rows?.[0]?.count ?? 0;
+          WHERE b.tenant_id = $1`, [tenantId, recordId, recordType]);
+        const scan = result.rows?.[0] || {};
+        matchCount = Number(scan.invoice_count || 0);
+        idMatch = scan.id_match === true;
+        typeMatch = scan.type_match === true;
+        exactMatch = scan.exact_match === true;
       } else {
         const idColumn = table === 'public.sales' ? 'sale_id' : 'purchase_id';
         const result = await client.query(`SELECT count(*)::int AS count FROM ${table}
@@ -75,6 +82,10 @@ export async function recordPostgresTenantContext(client, trace, {
       backend_pid: bounded(row.backend_pid),
       server_fingerprint: bounded(row.server_fingerprint),
       match_count: matchCount,
+      id_match: idMatch,
+      type_match: typeMatch,
+      exact_match: exactMatch,
+      observed: observed && typeof observed === 'object' ? observed : null,
       route: bounded(route),
       origin: bounded(origin),
       origin_header: bounded(originHeader),

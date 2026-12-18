@@ -208,7 +208,7 @@ try {
   });
   const stockAfterFailure = overviewAfterFailure.body.products?.find(product => product.product_id === productId)?.stock_on_hand;
   const originalSale = overviewAfterFailure.body.sales?.find(sale => sale.sale_id === invoiceId && sale.status === 'completed');
-  if (!originalSale || Number(stockAfterFailure) !== 3 || overviewAfterFailure.body.sales?.some(sale => atomicBatch.invoices.some(invoice => invoice.invoiceId === sale.sale_id))) {
+  if (!originalSale?._compact || Number(stockAfterFailure) !== 3 || overviewAfterFailure.body.sales?.some(sale => atomicBatch.invoices.some(invoice => invoice.invoiceId === sale.sale_id))) {
     throw new Error('A rejected multi-invoice batch partially changed stock or appeared in reads.');
   }
 

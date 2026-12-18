@@ -15,7 +15,7 @@ test('PostgreSQL tenant diagnostics capture bounded RLS, search path, route, and
       backend_pid: '412', server_fingerprint: 'opaque-fingerprint', resolved_table: 'tenant_invoice_batches', rls_enabled: true,
       rls_forced: true, rls_active: true, policy_names: '{tenant_isolation}',
     }] };
-    return { rows: [{ count: 1 }] };
+    return { rows: [{ invoice_count: 1, id_match: true, type_match: true, exact_match: true }] };
   } };
   const traces = [];
   await recordPostgresTenantContext(client, async (stage, detail) => traces.push({ stage, detail }), {
@@ -79,6 +79,9 @@ test('PostgreSQL context SQL executes inside an RLS-scoped transaction and prese
     assert.equal(traces[0].detail.rls_active, true);
     assert.equal(traces[0].detail.rls_tenant_id, 'tenant-test-12345678');
     assert.equal(traces[0].detail.match_count, 1);
+    assert.equal(traces[0].detail.id_match, true);
+    assert.equal(traces[0].detail.type_match, true);
+    assert.equal(traces[0].detail.exact_match, true);
     assert.equal(Number((await client.query('SELECT count(*) AS count FROM tenant_invoice_batches')).rows[0].count), 1);
     await client.query('ROLLBACK');
   } finally {
