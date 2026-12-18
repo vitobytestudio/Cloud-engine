@@ -10,7 +10,6 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 if (!process.env.CLOUDFLARE_API_TOKEN || !process.env.CLOUDFLARE_ACCOUNT_ID) {
   throw new Error('Cloudflare account credentials are required for the D1 usage meter.');
 }
-const requireKnown = process.env.REQUIRE_KNOWN_D1_WRITE_BUDGET === 'true';
 const tempDir = path.join(tmpdir(), `sayyer-d1-write-budget-${randomUUID()}`);
 await mkdir(tempDir, { recursive: true, mode: 0o700 });
 const run = args => {

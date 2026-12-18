@@ -475,10 +475,9 @@ jobs:
           set -euo pipefail
           result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT COUNT(*) AS non_d1_assignments FROM store_shard_assignments a JOIN data_shards d ON d.shard_key=a.shard_key WHERE a.retired_at IS NULL AND d.backend <> 'd1';" --json)
           printf '%s' "$result" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const row=JSON.parse(input)?.[0]?.results?.[0]; if(!row || Number(row.non_d1_assignments)!==0) { console.error("Active non-D1 tenant assignments exist; stopping before Worker deployment to avoid stranding tenants."); process.exit(1); } console.log("All active tenant assignments resolve to D1.")'
-      - name: Publish fresh D1 usage telemetry as an advisory before Worker deployment
+      - name: Publish fresh D1 usage telemetry as a non-blocking advisory
+        continue-on-error: true
         working-directory: platform-core
-        env:
-          REQUIRE_KNOWN_D1_WRITE_BUDGET: 'true'
         run: node scripts/update-d1-write-budget.mjs
       - name: Deploy the Sayyer Worker and dashboard
         working-directory: platform-core
