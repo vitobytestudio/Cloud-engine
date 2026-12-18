@@ -77,10 +77,9 @@ function readCookie(request) {
 }
 function originAllowed(request, env) {
   try {
-    const actual = new URL(request.url).origin;
-    if (env.HYPERDRIVE_INTEGRATION_SMOKE === 'true') return request.headers.get('Origin') === actual;
     const expected = new URL(env.ADMIN_ORIGIN).origin;
-    return actual === expected && request.headers.get('Origin') === expected;
+    if (env.HYPERDRIVE_INTEGRATION_SMOKE === 'true') return request.headers.get('Origin') === expected;
+    return new URL(request.url).origin === expected && request.headers.get('Origin') === expected;
   } catch { return false; }
 }
 function csrfAllowed(request, session, env) {

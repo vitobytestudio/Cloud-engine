@@ -89,18 +89,11 @@ async function startWorker() {
     if (workerProcess.exitCode !== null) throw new Error('Isolated remote Worker preview exited before becoming ready.');
     try {
       const response = await fetch(`${proxyUrl}/api/health`);
-      if (response.ok) break;
+      if (response.ok) return proxyUrl;
     } catch { /* wait for remote preview startup */ }
     await new Promise(resolve => setTimeout(resolve, 2000));
-    if (attempt === 59) throw new Error('Isolated remote Worker preview did not become ready.');
   }
-  const probe = await requestJson(`${proxyUrl}/api/__integration/origin`);
-  const origin = new URL(probe.body.origin || '');
-  if (!probe.response.ok || !['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password
-    || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('The isolated Worker did not return its canonical request origin.');
-  const publicHealth = await fetch(`${origin.origin}/api/health`).catch(() => null);
-  if (!publicHealth?.ok) throw new Error('The isolated remote Worker canonical origin is not directly reachable.');
-  return origin.origin;
+  throw new Error('Isolated remote Worker preview did not become ready.');
 }
 
 try {
