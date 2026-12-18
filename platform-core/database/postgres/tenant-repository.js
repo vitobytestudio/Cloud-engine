@@ -358,7 +358,8 @@ export async function voidTenantInvoice(client, tenantId, data) {
     });
     const header = await tx.query(`SELECT ${idColumn} AS record_id, status FROM ${table}
       WHERE tenant_id = $1 AND ${idColumn} = $2 FOR UPDATE`, [tenantId, data.recordId]);
-    if (!header.rows[0] || header.rows[0].status !== expectedStatus) {
+    if (!header.rows[0]) return null;
+    if (header.rows[0].status !== expectedStatus) {
       throw new TenantDataError('record_not_found_or_already_voided');
     }
     const items = await tx.query(`SELECT product_id, quantity FROM ${itemsTable}

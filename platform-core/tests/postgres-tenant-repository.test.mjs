@@ -82,6 +82,12 @@ test('PostgreSQL tenant repository atomically creates, reads, adjusts, and voids
     });
     assert.equal(adjustment.stock, 21);
 
+    const compactOnlyMiss = await voidTenantInvoice(client, tenantId, {
+      type: 'sale', recordId: 'compact-invoice-not-in-legacy-0001', auditId: 'audit-legacy-miss-01',
+      actorId: 'merchant-1', requestId: 'request-legacy-miss-01', occurredAt: new Date().toISOString(),
+    });
+    assert.equal(compactOnlyMiss, null, 'a missing legacy header must end as a read-only transaction so compact fallback can commit');
+
     await voidTenantInvoice(client, tenantId, {
       type: 'sale', recordId: 'sale-postgres-0001', auditId: 'audit-void-sale-01',
       actorId: 'merchant-1', requestId: 'request-void-sale-01', occurredAt: new Date().toISOString(),

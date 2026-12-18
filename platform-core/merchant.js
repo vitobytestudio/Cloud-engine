@@ -737,11 +737,10 @@ async function applyPostgresTenantAction(request, env, session, action) {
           route: 'merchant-action-return', origin: new URL(request.url).origin, originHeader: request.headers.get('Origin'),
           trace: env.HYPERDRIVE_INTEGRATION_SMOKE === 'true'
             ? (stage, detail) => recordRegistrationTrace(env, `compact-return-${stage}`, Date.now(), detail) : undefined };
-        try {
-          const legacyResult = await voidTenantInvoice(client, tenantId, voidInput);
-          await voidInput.trace?.('return-complete', { path: 'legacy', result: legacyResult || null });
-        } catch (error) {
-          if (!(error instanceof TenantDataError) || error.code !== 'record_not_found_or_already_voided') throw error;
+        const legacyResult = await voidTenantInvoice(client, tenantId, voidInput);
+        if (legacyResult) {
+          await voidInput.trace?.('return-complete', { path: 'legacy', result: legacyResult });
+        } else {
           await voidInput.trace?.('legacy-path-miss');
           const compactResult = await voidPostgresCompactInvoice(client, tenantId, voidInput);
           await voidInput.trace?.('return-complete', { path: 'compact', result: compactResult || null });
