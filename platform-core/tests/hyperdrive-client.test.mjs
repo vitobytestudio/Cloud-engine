@@ -31,6 +31,9 @@ test('managed Hyperdrive transactions keep legacy BEGIN/COMMIT calls inside pool
   assert.deepEqual(await client.query('BEGIN'), { rows: [], rowCount: 0 });
   await client.query("SELECT set_config('app.tenant_id', $1, true)", ['tenant-one']);
   assert.deepEqual(await client.query('COMMIT'), { rows: [], rowCount: 0 });
+  assert.equal(client.rollbackRequested, false);
+  assert.deepEqual(await client.query('ROLLBACK'), { rows: [], rowCount: 0 });
+  assert.equal(client.rollbackRequested, true);
   assert.deepEqual(calls, [{ sql: "SELECT set_config('app.tenant_id', $1, true)", values: ['tenant-one'] }]);
 });
 

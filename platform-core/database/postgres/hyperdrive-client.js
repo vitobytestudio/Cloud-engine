@@ -41,21 +41,31 @@ async function poolFor(connectionString, env, startedAt) {
   }
 }
 
-export function queryClientForReservedConnection(connection, { transactionManaged = false } = {}) {
+export function queryClientForReservedConnection(connection, { transactionManaged = false, trace = null } = {}) {
   if (!connection || typeof connection.unsafe !== 'function') {
     throw new TypeError('A PostgreSQL connection is required.');
   }
+  let rollbackRequested = false;
   return {
     async query(text, values = []) {
       if (typeof text !== 'string' || !Array.isArray(values)) {
         throw new TypeError('PostgreSQL query and values have an invalid shape.');
       }
       if (transactionManaged && /^(?:BEGIN|COMMIT|ROLLBACK)\s*;?$/iu.test(text.trim())) {
+        if (/^ROLLBACK/iu.test(text.trim())) rollbackRequested = true;
         return { rows: [], rowCount: 0 };
       }
-      const rows = await connection.unsafe(text, values);
-      return { rows, rowCount: Number(rows.count ?? rows.length) };
+      try {
+        const rows = await connection.unsafe(text, values);
+        return { rows, rowCount: Number(rows.count ?? rows.length) };
+      } catch (error) {
+        const kind = String(text.match(/^\s*([A-Za-z]+)/u)?.[1] || 'other').toLowerCase();
+        const reason = String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 24);
+        if (typeof trace === 'function') await trace(`query-${kind}-failed-${reason}`);
+        throw error;
+      }
     },
+    get rollbackRequested() { return rollbackRequested; },
   };
 }
 
@@ -76,13 +86,20 @@ export async function withHyperdriveClient(env, callback) {
   const pool = await poolFor(connectionString, env, startedAt);
   await trace('after-pool');
   await trace('before-begin');
+  const rollbackSignal = Symbol('managed-transaction-rollback');
+  let rollbackValue;
   try {
     return await pool.begin(async transaction => {
       await trace('after-begin');
       try {
         await trace('before-query-callback');
-        const result = await callback(queryClientForReservedConnection(transaction, { transactionManaged: true }));
+        const client = queryClientForReservedConnection(transaction, { transactionManaged: true, trace });
+        const result = await callback(client);
         await trace('after-query-callback');
+        if (client.rollbackRequested) {
+          rollbackValue = result;
+          throw rollbackSignal;
+        }
         return result;
       } catch (error) {
         await trace(`callback-failed-${String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 24)}`);
@@ -90,6 +107,7 @@ export async function withHyperdriveClient(env, callback) {
       }
     });
   } catch (error) {
+    if (error === rollbackSignal) return rollbackValue;
     await trace(`transaction-failed-${String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 24)}`);
     throw error;
   }
