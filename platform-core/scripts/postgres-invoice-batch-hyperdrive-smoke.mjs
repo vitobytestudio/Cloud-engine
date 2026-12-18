@@ -89,11 +89,18 @@ async function startWorker() {
     if (workerProcess.exitCode !== null) throw new Error('Isolated remote Worker preview exited before becoming ready.');
     try {
       const response = await fetch(`${proxyUrl}/api/health`);
-      if (response.ok) return proxyUrl;
+      if (response.ok) break;
     } catch { /* wait for remote preview startup */ }
     await new Promise(resolve => setTimeout(resolve, 2000));
+    if (attempt === 59) throw new Error('Isolated remote Worker preview did not become ready.');
   }
-  throw new Error('Isolated remote Worker preview did not become ready.');
+  const probe = await requestJson(`${proxyUrl}/api/__integration/origin`);
+  const origin = new URL(probe.body.origin || '');
+  if (!probe.response.ok || !['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password
+    || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('The isolated Worker did not return its canonical request origin.');
+  const publicHealth = await fetch(`${origin.origin}/api/health`).catch(() => null);
+  if (!publicHealth?.ok) throw new Error('The isolated remote Worker canonical origin is not directly reachable.');
+  return origin.origin;
 }
 
 try {
@@ -120,13 +127,7 @@ try {
   wrangler(['d1', 'execute', databaseName, '--remote', '--config', configPath, '--command', seedSql], 'Seed isolated PostgreSQL routing fixture');
 
   const baseUrl = await startWorker();
-  const originProbe = await requestJson(`${baseUrl}/api/__integration/origin`);
-  const parsedOrigin = new URL(originProbe.body.origin || '');
-  if (!originProbe.response.ok || !['http:', 'https:'].includes(parsedOrigin.protocol)
-    || parsedOrigin.username || parsedOrigin.password || parsedOrigin.pathname !== '/' || parsedOrigin.search || parsedOrigin.hash) {
-    throw new Error('The isolated Worker did not return a valid request origin for the same-origin smoke test.');
-  }
-  const origin = parsedOrigin.origin;
+  const origin = baseUrl;
   const signup = await requestJson(`${baseUrl}/api/merchant/register`, {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ slug, displayName: 'Isolated batch test', password: 'isolated-postgres-batch-test-9843' }),
