@@ -116,6 +116,22 @@ try {
     runtimeRole: 'sayyer_runtime inherits least-privilege sayyer_app',
     tablePrivileges: 'SELECT,INSERT only on batch and return tables/partitions',
     rls: 'forced on both partitioned parents and partitions' }));
+} catch (error) {
+  const chain = [];
+  for (let current = error, depth = 0; current && depth < 5; current = current.cause, depth += 1) {
+    const code = /^[0-9A-Z]{5}$/u.test(String(current.code || '')) ? ` [SQLSTATE ${current.code}]` : '';
+    const message = String(current.message || current).replace(/\bpostgres(?:ql)?:\/\/[^\s"'<>]+/giu, '[database URL redacted]')
+      .replace(/[\r\n\t]+/gu, ' ').slice(0, 1200);
+    chain.push(`${current.name || 'Error'}${code}: ${message}`);
+  }
+  const diagnostic = chain.join(' <- ');
+  console.error(`Non-production PostgreSQL migration verification failed: ${diagnostic}`);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const { appendFile } = await import('node:fs/promises');
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, `\n## PostgreSQL migration 0004 diagnostic\n\n\`${diagnostic.replaceAll('`', "'")}\`\n`);
+  }
+  console.log(`::error title=PostgreSQL migration 0004::${diagnostic.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`);
+  throw error;
 } finally {
   await sql.end({ timeout: 5 }).catch(() => {});
 }
