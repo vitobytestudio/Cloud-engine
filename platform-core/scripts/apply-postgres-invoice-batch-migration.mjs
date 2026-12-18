@@ -43,9 +43,38 @@ if (decodeURIComponent(parsed.pathname.slice(1)) !== 'postgres') {
   throw new Error('The PostgreSQL migration URL must target the postgres database.');
 }
 const migration = await readFile(path.join(root, 'database/postgres/migrations/0004_invoice_batch_storage.sql'), 'utf8');
-const sql = postgres(connectionString, {
-  max: 1, connect_timeout: 15, idle_timeout: 5, ssl: 'require', prepare: false, fetch_types: false,
-});
+const connectionCandidates = [{ url: new URL(connectionString), path: parsed.hostname.endsWith('.pooler.supabase.com') ? 'supabase_pooler' : 'direct_database' }];
+if (target === 'nonprod' && parsed.hostname === directHost && login.split('.')[0] === 'postgres') {
+  const pooler = new URL(connectionString);
+  pooler.hostname = poolerHost;
+  pooler.port = '5432';
+  pooler.username = `postgres.${projectRef}`;
+  connectionCandidates.push({ url: pooler, path: 'supabase_session_pooler' });
+}
+let sql;
+let connectionPath;
+const connectionErrors = [];
+for (const candidate of connectionCandidates) {
+  const client = postgres(candidate.url.href, {
+    max: 1, connect_timeout: 10, idle_timeout: 5, ssl: 'require', prepare: false, fetch_types: false,
+  });
+  try {
+    await client`SELECT 1`;
+    sql = client;
+    connectionPath = candidate.path;
+    break;
+  } catch (error) {
+    connectionErrors.push({ path: candidate.path, error });
+    await client.end({ timeout: 2 }).catch(() => {});
+  }
+}
+if (!sql) {
+  const summaries = connectionErrors.map(({ path: candidatePath, error }) => {
+    const code = /^[0-9A-Z]{5}$/u.test(String(error?.code || '')) ? ` [SQLSTATE ${error.code}]` : '';
+    return `${candidatePath}: ${error?.name || 'Error'}${code}: ${String(error?.message || error).replace(/\bpostgres(?:ql)?:\/\/[^\s"'<>]+/giu, '[database URL redacted]').replace(/[\r\n\t]+/gu, ' ').slice(0, 500)}`;
+  });
+  throw new AggregateError(connectionErrors.map(item => item.error), `All approved ${target} PostgreSQL connection paths failed: ${summaries.join(' | ')}`);
+}
 
 async function assertRuntimeRole(client) {
   const roles = await client`
