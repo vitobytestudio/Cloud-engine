@@ -44,7 +44,12 @@ function wrangler(args, label, allowFailure = false) {
     cwd: root, env: process.env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
   });
   if (result.error || (result.status !== 0 && !allowFailure)) {
-    throw new Error(`${label} failed; command output (which may contain account metadata) was suppressed.`);
+    const detail = [result.stderr, result.stdout, result.error?.message].filter(Boolean).join('\n')
+      .replaceAll(token, '[Cloudflare token redacted]').replaceAll(adminUrl, '[database URL redacted]')
+      .replaceAll(hyperdriveId, '[Hyperdrive ID redacted]').replaceAll(accountId, '[account ID redacted]')
+      .replace(/\b(?:postgres|postgresql):\/\/[^\s"'<>]+/giu, '[database URL redacted]')
+      .replace(/[\r\n\t]+/gu, ' ').slice(-2500);
+    throw new Error(`${label} failed${detail ? `: ${detail}` : '; no CLI diagnostics were returned.'}`);
   }
   return { status: result.status, stdout: result.stdout || '' };
 }
@@ -101,7 +106,7 @@ try {
   }
 
   const sessionSecret = randomUUID() + randomUUID();
-  const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "http://127.0.0.1:${port}"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "database/control-plane-migrations"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
+  const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "../worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "http://127.0.0.1:${port}"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "../database/control-plane-migrations"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
   await writeFile(configPath, config, { mode: 0o600 });
   wrangler(['d1', 'migrations', 'apply', databaseName, '--remote', '--config', configPath], 'Apply isolated control-plane migrations');
   const seedSql = `INSERT INTO data_shards (shard_key, state, backend) VALUES ('sayyer-postgres-primary','ready','postgres');
