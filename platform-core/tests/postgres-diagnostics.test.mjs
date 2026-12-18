@@ -16,7 +16,7 @@ test('PostgreSQL tenant diagnostics capture bounded RLS, search path, route, and
       rls_forced: true, rls_active: true, policy_names: '{tenant_isolation}',
     }] };
     if (sql.includes('SELECT b.batch_id')) return { rows: [{ batch_id: 'batch-test-12345678',
-      invoices: [{ invoiceId: 'invoice-test-12345678', type: 'sale' }] }] };
+      payload_json: { invoices: [{ invoiceId: 'invoice-test-12345678', type: 'sale' }] } }] };
     return { rows: [{ invoice_count: 1, id_match: true, type_match: true, exact_match: true,
       visible_invoice_ids: ['invoice-test-12345678'] }] };
   } };

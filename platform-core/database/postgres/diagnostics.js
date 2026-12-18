@@ -55,12 +55,12 @@ export async function recordPostgresTenantContext(client, trace, {
         typeMatch = scan.type_match === true;
         exactMatch = scan.exact_match === true;
         visibleInvoiceIds = Array.isArray(scan.visible_invoice_ids) ? scan.visible_invoice_ids.slice(0, 8).map(bounded) : [];
-        const raw = await client.query(`SELECT b.batch_id, b.payload_json->'invoices' AS invoices
+        const raw = await client.query(`SELECT b.batch_id, b.payload_json
           FROM tenant_invoice_batches b WHERE b.tenant_id = $1`, [tenantId]);
         const rawInvoices = (raw.rows || []).flatMap(row => {
-          let invoices = row.invoices;
-          if (typeof invoices === 'string') { try { invoices = JSON.parse(invoices); } catch { invoices = []; } }
-          return Array.isArray(invoices) ? invoices : [];
+          let payload = row.payload_json;
+          if (typeof payload === 'string') { try { payload = JSON.parse(payload); } catch { payload = null; } }
+          return Array.isArray(payload?.invoices) ? payload.invoices : [];
         });
         rawInvoiceEvidence = {
           batch_rows: raw.rows?.length || 0,
