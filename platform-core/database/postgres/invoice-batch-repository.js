@@ -161,8 +161,10 @@ export async function listPostgresCompactInvoices(client, tenantId) {
 
 export async function voidPostgresCompactInvoice(client, tenantId, data) {
   return tenantTransaction(client, tenantId, async tx => {
+    await data.trace?.('before-prior-request');
     const priorRequest = await tx.query('SELECT invoice_id FROM tenant_invoice_voids WHERE tenant_id = $1 AND request_id = $2',
       [tenantId, data.requestId]);
+    await data.trace?.(`after-prior-request-${priorRequest.rows[0] ? 'found' : 'empty'}`);
     if (priorRequest.rows[0]?.invoice_id === data.recordId) {
       const state = await tx.query('SELECT revision FROM tenant_state WHERE tenant_id = $1', [tenantId]);
       return { duplicate: true, revision: Number(state.rows[0]?.revision || 0) };
@@ -170,10 +172,13 @@ export async function voidPostgresCompactInvoice(client, tenantId, data) {
     const state = await tx.query('SELECT revision FROM tenant_state WHERE tenant_id = $1 FOR UPDATE', [tenantId]);
     if (!state.rows[0]) throw new TenantDataError('tenant_not_initialized');
     const currentRevision = Number(state.rows[0].revision);
+    await data.trace?.(`tenant-state-ready-revision-${currentRevision}`);
+    await data.trace?.('before-batch-invoice-lookup');
     const batchResult = await tx.query(`SELECT b.payload_json, b.batch_id, i.value AS invoice_json
       FROM tenant_invoice_batches b CROSS JOIN LATERAL jsonb_array_elements(b.payload_json->'invoices') i(value)
       WHERE b.tenant_id = $1 AND i.value->>'invoiceId' = $2 AND i.value->>'type' = $3`,
     [tenantId, data.recordId, data.type]);
+    await data.trace?.(`after-batch-invoice-lookup-${batchResult.rows[0] ? 'found' : 'empty'}`);
     if (!batchResult.rows[0]) throw new TenantDataError('record_not_found_or_already_voided');
     const priorVoid = await tx.query('SELECT invoice_id FROM tenant_invoice_voids WHERE tenant_id = $1 AND invoice_id = $2',
       [tenantId, data.recordId]);

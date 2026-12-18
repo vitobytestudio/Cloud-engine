@@ -704,10 +704,13 @@ async function applyPostgresTenantAction(request, env, session, action) {
       }
       if (action.type === 'void_sale' || action.type === 'void_purchase') {
         const voidInput = { type: action.type === 'void_sale' ? 'sale' : 'purchase', recordId: action.recordId,
-          auditId, actorId: session.sub, requestId, occurredAt: new Date().toISOString() };
+          auditId, actorId: session.sub, requestId, occurredAt: new Date().toISOString(),
+          trace: env.HYPERDRIVE_INTEGRATION_SMOKE === 'true'
+            ? stage => recordRegistrationTrace(env, `compact-return-${stage}`) : undefined };
         try { await voidTenantInvoice(client, tenantId, voidInput); }
         catch (error) {
           if (!(error instanceof TenantDataError) || error.code !== 'record_not_found_or_already_voided') throw error;
+          await voidInput.trace?.('legacy-path-miss');
           await voidPostgresCompactInvoice(client, tenantId, voidInput);
         }
         return json({ ok: true, action: action.type === 'void_sale' ? 'sale.voided' : 'purchase.voided', recordId: action.recordId });
