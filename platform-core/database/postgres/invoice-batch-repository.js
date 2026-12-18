@@ -125,7 +125,7 @@ export async function recordPostgresInvoiceBatch(client, tenantId, actorId, inpu
         (tenant_id, batch_id, request_id, request_hash, base_revision, resulting_revision, invoice_count, payload_json, payload_bytes)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9) RETURNING tenant_id, payload_json`,
     [tenantId, input.batchId, input.requestId, fingerprint, input.baseRevision, nextRevision,
-      canonical.invoiceCount, canonical.payloadJson, canonical.payloadBytes]);
+      canonical.invoiceCount, canonical.payload, canonical.payloadBytes]);
     await tx.query(`INSERT INTO tenant_audit_events (tenant_id, event_id, actor_id, action, request_id)
       VALUES ($1,$2,$3,'invoice_batch.committed',$4)`, [tenantId, `batch-${input.batchId}`, actorId || null, input.requestId]);
     let insertObserved = null;

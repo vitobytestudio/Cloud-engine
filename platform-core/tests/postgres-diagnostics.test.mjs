@@ -89,6 +89,8 @@ test('PostgreSQL context SQL executes inside an RLS-scoped transaction and prese
     assert.equal(traces[0].detail.id_match, true);
     assert.equal(traces[0].detail.type_match, true);
     assert.equal(traces[0].detail.exact_match, true);
+    assert.equal(traces[0].detail.raw_invoice_evidence.payload_json_type, 'object');
+    assert.equal(traces[0].detail.raw_invoice_evidence.invoices_json_type, 'array');
     assert.equal(Number((await client.query('SELECT count(*) AS count FROM tenant_invoice_batches')).rows[0].count), 1);
     await client.query('ROLLBACK');
   } finally {

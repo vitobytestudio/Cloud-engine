@@ -60,6 +60,7 @@ export async function recordPostgresTenantContext(client, trace, {
           CROSS JOIN LATERAL jsonb_array_elements(b.payload_json->'invoices') i(value)
           WHERE b.tenant_id = $1`, [tenantId]);
         const raw = await client.query(`SELECT b.batch_id, b.payload_json,
+            jsonb_typeof(b.payload_json) AS payload_json_type,
             jsonb_typeof(b.payload_json->'invoices') AS invoices_json_type
           FROM tenant_invoice_batches b WHERE b.tenant_id = $1`, [tenantId]);
         const rawInvoices = (raw.rows || []).flatMap(row => {
@@ -69,6 +70,7 @@ export async function recordPostgresTenantContext(client, trace, {
         });
         rawInvoiceEvidence = {
           batch_rows: raw.rows?.length || 0,
+          payload_json_type: bounded(raw.rows?.[0]?.payload_json_type),
           invoices_json_type: bounded(raw.rows?.[0]?.invoices_json_type),
           lateral_row_count: lateral.rows?.length || 0,
           lateral_invoice_ids: (lateral.rows || []).slice(0, 8).map(row => bounded(row.invoice_id)),

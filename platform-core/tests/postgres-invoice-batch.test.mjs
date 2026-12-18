@@ -50,6 +50,12 @@ test('PostgreSQL compact batches are idempotent, revision-guarded, stock-atomic,
     assert.equal(Number((await client.query('SELECT stock_on_hand FROM products WHERE tenant_id=$1 AND product_id=$2', [tenantId, 'product-pg-01'])).rows[0].stock_on_hand), 12);
     assert.equal(Number((await client.query('SELECT stock_on_hand FROM products WHERE tenant_id=$1 AND product_id=$2', [tenantId, 'product-pg-02'])).rows[0].stock_on_hand), 6);
     assert.equal(Number((await client.query('SELECT count(*) AS n FROM tenant_invoice_batches WHERE tenant_id=$1', [tenantId])).rows[0].n), 1);
+    const payloadShape = (await client.query(`SELECT jsonb_typeof(payload_json) AS root_type,
+        jsonb_typeof(payload_json->'invoices') AS invoices_type,
+        (SELECT count(*) FROM jsonb_array_elements(payload_json->'invoices')) AS invoice_count
+      FROM tenant_invoice_batches WHERE tenant_id=$1`, [tenantId])).rows[0];
+    assert.deepEqual(payloadShape, { root_type: 'object', invoices_type: 'array', invoice_count: 2 },
+      'JSONB serializers must preserve the canonical payload as an object rather than a JSON string scalar');
     assert.equal(Number((await client.query('SELECT count(*) AS n FROM inventory_movements WHERE tenant_id=$1', [tenantId])).rows[0].n), 2,
       'compact batches do not create per-line physical movement rows');
 
