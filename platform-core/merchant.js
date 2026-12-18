@@ -9,7 +9,7 @@ import { recordRegistrationTrace } from './database/registration-trace.js';
 import { PostgresInvoiceBatchError, recordPostgresInvoiceBatch, voidPostgresCompactInvoice } from './database/postgres/invoice-batch-repository.js';
 import {
   initializeTenantData, removeTenantDataRegistry, selectTenantD1Shard, selectTenantShardForRegistration,
-  tenantDataBackendConfigured, tenantDataBackendForStore, tenantD1DatabaseForStore,
+  tenantDataBackendConfigured, tenantDataBackendForStore, tenantDataRouteForStore, tenantD1DatabaseForStore,
 } from './database/tenant-data-backend.js';
 import {
   archiveTenantProduct,
@@ -37,6 +37,20 @@ const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 const DAILY_AI_MESSAGE_LIMIT = 250;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RESERVED_SLUGS = new Set(['admin', 'api', 'assets', 'login', 'signup', 'settings', 'help', 'support', 's', 'www']);
+
+async function traceIntegrationRoute(env, stage, request, tenantId, backend, routeInfo = null) {
+  if (env.HYPERDRIVE_INTEGRATION_SMOKE !== 'true') return;
+  await recordRegistrationTrace(env, stage, Date.now(), {
+    tenant_id: tenantId,
+    backend,
+    shard_key: routeInfo?.shard_key || null,
+    binding_name: routeInfo?.binding_name || null,
+    origin: new URL(request.url).origin,
+    origin_header: request.headers.get('Origin'),
+    connection_path: backend === 'postgres' ? 'TENANT_POSTGRES_HYPERDRIVE' : 'D1',
+    transaction_wrapper: backend === 'postgres' ? 'postgres.js_pool.begin+tenantTransaction' : 'D1_binding',
+  });
+}
 
 function json(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), { status, headers: {
@@ -395,14 +409,17 @@ async function applyMerchantInvoiceBatch(request, env, session) {
   }
   if (new Set(invoices.map(invoice => invoice.invoiceId)).size !== invoices.length) return json({ error: 'duplicate_invoice_id' }, 400);
   try {
-    const backend = await tenantDataBackendForStore(env, session.store);
+    const routeInfo = await tenantDataRouteForStore(env, session.store);
+    const backend = routeInfo.backend;
+    await traceIntegrationRoute(env, 'route-invoice-batch', request, session.store, backend, routeInfo);
     if (backend === 'd1') {
       const budget = await d1TenantWritesAllowed(env.CONTROL_PLANE_DB);
       if (!budget.allowed) return json({ error: 'd1_write_budget_paused', retryable: true }, 503);
     }
     const input = { batchId: body.batchId, requestId: body.requestId, baseRevision: body.baseRevision, invoices,
+      route: 'invoice-batch-write', origin: new URL(request.url).origin, originHeader: request.headers.get('Origin'),
       trace: env.HYPERDRIVE_INTEGRATION_SMOKE === 'true'
-        ? stage => recordRegistrationTrace(env, `compact-batch-${stage}`) : undefined };
+        ? (stage, detail) => recordRegistrationTrace(env, `compact-batch-${stage}`, Date.now(), detail) : undefined };
     const result = backend === 'postgres'
       ? await withHyperdriveClient(env, client => recordPostgresInvoiceBatch(client, session.store, session.sub, input))
       : await recordD1InvoiceBatch(await tenantD1DatabaseForStore(env, session.store), session.store, session.sub, input);
@@ -469,9 +486,18 @@ async function loadSalesTrend(env, session, range) {
   return { range, points: [...merged.values()].sort((a, b) => a.period_key.localeCompare(b.period_key)) };
 }
 
-async function loadWorkspace(env, session) {
-  if (await tenantDataBackendForStore(env, session.store) === 'postgres') {
-    return withHyperdriveClient(env, client => loadTenantWorkspace(client, session.store));
+async function loadWorkspace(env, session, diagnostics = {}) {
+  const routeInfo = await tenantDataRouteForStore(env, session.store);
+  const backend = routeInfo.backend;
+  if (diagnostics.request) await traceIntegrationRoute(env, 'route-workspace-overview', diagnostics.request, session.store, backend, routeInfo);
+  if (backend === 'postgres') {
+    const trace = env.HYPERDRIVE_INTEGRATION_SMOKE === 'true'
+      ? (stage, detail) => recordRegistrationTrace(env, stage, Date.now(), detail) : undefined;
+    return withHyperdriveClient(env, client => loadTenantWorkspace(client, session.store, {
+      trace, recordId: diagnostics.recordId, recordType: 'sale', route: 'workspace-overview',
+      origin: diagnostics.request ? new URL(diagnostics.request.url).origin : null,
+      originHeader: diagnostics.request?.headers.get('Origin') || null,
+    }));
   }
   const db = await tenantD1DatabaseForStore(env, session.store);
   const id = session.store;
@@ -707,8 +733,9 @@ async function applyPostgresTenantAction(request, env, session, action) {
       if (action.type === 'void_sale' || action.type === 'void_purchase') {
         const voidInput = { type: action.type === 'void_sale' ? 'sale' : 'purchase', recordId: action.recordId,
           auditId, actorId: session.sub, requestId, occurredAt: new Date().toISOString(),
+          route: 'merchant-action-return', origin: new URL(request.url).origin, originHeader: request.headers.get('Origin'),
           trace: env.HYPERDRIVE_INTEGRATION_SMOKE === 'true'
-            ? stage => recordRegistrationTrace(env, `compact-return-${stage}`) : undefined };
+            ? (stage, detail) => recordRegistrationTrace(env, `compact-return-${stage}`, Date.now(), detail) : undefined };
         try { await voidTenantInvoice(client, tenantId, voidInput); }
         catch (error) {
           if (!(error instanceof TenantDataError) || error.code !== 'record_not_found_or_already_voided') throw error;
@@ -763,7 +790,10 @@ async function applyAgentAction(request, env, session) {
       displayName: action.displayName ?? session.storeInfo.display_name,
       theme: action.theme ?? session.storeInfo.theme ?? 'orange' } });
   }
-  if (await tenantDataBackendForStore(env, tenantId) === 'postgres') return applyPostgresTenantAction(request, env, session, action);
+  const routeInfo = await tenantDataRouteForStore(env, tenantId);
+  const backend = routeInfo.backend;
+  await traceIntegrationRoute(env, 'route-merchant-action', request, tenantId, backend, routeInfo);
+  if (backend === 'postgres') return applyPostgresTenantAction(request, env, session, action);
   const budget = await d1TenantWritesAllowed(env.CONTROL_PLANE_DB);
   if (!budget.allowed) return json({ error: 'd1_write_budget_paused', retryable: true }, 503);
   const db = await tenantD1DatabaseForStore(env, tenantId);
@@ -1069,7 +1099,12 @@ async function api(request, env, pathname) {
   if (pathname === '/api/merchant/invoices/batch' && request.method === 'POST') return applyMerchantInvoiceBatch(request, env, session);
   if (pathname === '/api/merchant/overview' && request.method === 'GET') {
     try {
-      const workspace = await loadWorkspace(env, session);
+      const diagnosticRecordId = env.HYPERDRIVE_INTEGRATION_SMOKE === 'true'
+        ? request.headers.get('X-Integration-Diagnostic-Record-ID') : null;
+      const workspace = await loadWorkspace(env, session, {
+        request,
+        recordId: diagnosticRecordId && /^[A-Za-z0-9_-]{8,128}$/u.test(diagnosticRecordId) ? diagnosticRecordId : null,
+      });
       return json({ store: { slug: session.slug, displayName: session.storeInfo.display_name,
         theme: session.storeInfo.theme || 'orange', status: session.storeInfo.status, trialEndsAt: session.storeInfo.trial_ends_at }, ...workspace });
     } catch { return json({ error: 'workspace_unavailable' }, 503); }

@@ -62,6 +62,15 @@ async function executeD1(command) {
   const result = wrangler(['d1', 'execute', 'CONTROL_PLANE_DB', '--remote', '--config', configPath, '--command', command, '--json'], 'D1 integration fixture query');
   return parseJson(result.stdout, 'D1 integration fixture query');
 }
+async function readTraceRows() {
+  const result = await executeD1('SELECT stage, elapsed_ms, detail_json FROM integration_registration_trace ORDER BY rowid');
+  return result.flatMap(entry => entry?.results || []).filter(entry => /^[a-zA-Z0-9_-]{1,96}$/u.test(String(entry.stage || '')))
+    .map(entry => ({ stage: entry.stage, elapsed_ms: Number(entry.elapsed_ms) || 0,
+      detail: (() => { try { return entry.detail_json ? JSON.parse(entry.detail_json) : null; } catch { return null; } })() }));
+}
+function formatTraceRows(rows) {
+  return rows.map(entry => `${entry.stage}@${entry.elapsed_ms}ms${entry.detail ? ` ${JSON.stringify(entry.detail)}` : ''}`);
+}
 async function stopWorker() {
   if (!workerProcess) return;
   if (workerProcess.exitCode === null) {
@@ -125,7 +134,7 @@ try {
   const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "../worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "http://127.0.0.1:${port}"\nHYPERDRIVE_INTEGRATION_SMOKE = "true"\nHYPERDRIVE_INTEGRATION_TOKEN = "${integrationToken}"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "../database/control-plane-migrations"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
   await writeFile(configPath, config, { mode: 0o600 });
   wrangler(['d1', 'migrations', 'apply', databaseName, '--remote', '--config', configPath], 'Apply isolated control-plane migrations');
-  await executeD1('CREATE TABLE integration_registration_trace (stage TEXT NOT NULL, elapsed_ms INTEGER NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
+  await executeD1('CREATE TABLE integration_registration_trace (stage TEXT NOT NULL, elapsed_ms INTEGER NOT NULL, detail_json TEXT, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
   const seedSql = `INSERT INTO data_shards (shard_key, state, backend) VALUES ('sayyer-postgres-primary','ready','postgres');
     UPDATE d1_write_budget SET status='route_postgres', rows_written_24h=60000,
       route_threshold=60000, pause_threshold=75000, daily_limit=100000,
@@ -194,7 +203,9 @@ try {
   const atomicFailure = await requestJson(`${baseUrl}/api/merchant/invoices/batch`, { method: 'POST', headers, body: JSON.stringify(atomicBatch) });
   if (atomicFailure.response.status !== 409 || atomicFailure.body.error !== 'stock_conflict') throw new Error('Insufficient stock did not reject the entire batch with HTTP 409.');
   currentPhase = 'verify atomic rollback reads';
-  const overviewAfterFailure = await requestJson(`${baseUrl}/api/merchant/overview`, { headers: { Origin: origin, Cookie: cookie } });
+  const overviewAfterFailure = await requestJson(`${baseUrl}/api/merchant/overview`, {
+    headers: { Origin: origin, Cookie: cookie, 'X-Integration-Diagnostic-Record-ID': invoiceId },
+  });
   const stockAfterFailure = overviewAfterFailure.body.products?.find(product => product.product_id === productId)?.stock_on_hand;
   const originalSale = overviewAfterFailure.body.sales?.find(sale => sale.sale_id === invoiceId && sale.status === 'completed');
   if (!originalSale || Number(stockAfterFailure) !== 3 || overviewAfterFailure.body.sales?.some(sale => atomicBatch.invoices.some(invoice => invoice.invoiceId === sale.sale_id))) {
@@ -221,6 +232,18 @@ try {
   const storeLookup = await executeD1(`SELECT store_id FROM stores WHERE slug=${sqlText(slug)}`);
   storeId = storeLookup?.[0]?.results?.[0]?.store_id;
   if (typeof storeId !== 'string' || storeId.length < 8) throw new Error('The isolated merchant fixture could not be resolved for cleanup.');
+  let successTrace = [];
+  try {
+    successTrace = formatTraceRows((await readTraceRows())
+      .filter(entry => ['route-invoice-batch', 'route-workspace-overview', 'workspace-context-after-compact-read',
+        'route-merchant-action', 'compact-batch-context-after-insert', 'return-context-before-legacy-lookup',
+        'compact-return-context-before-lookup'].includes(entry.stage)));
+  } catch { /* context telemetry must not turn a successful smoke into a failure */ }
+  const contextReport = `\n## Hyperdrive route and RLS context comparison\n\n${successTrace.map(line => `- \`${line.replaceAll('`', "'")}\``).join('\n')}\n`;
+  console.log(contextReport);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY, contextReport);
+  }
   testResult = { result: 'passed', target: 'nonprod', hyperdrive: 'remote worker binding',
     cases: ['signup-to-postgres', 'batch-registration', 'exact-retry', 'revision-conflict-409', 'atomic-stock-conflict-409',
       'compact-return', 'workspace-read', 'analytics-read'] };
@@ -234,17 +257,13 @@ try {
   }
   let traceRows = [];
   if (databaseCreated) {
-    try {
-      const traceResult = await executeD1('SELECT stage, elapsed_ms FROM integration_registration_trace ORDER BY rowid');
-      traceRows = traceResult.flatMap(entry => entry?.results || [])
-        .filter(entry => /^[a-zA-Z0-9_-]{1,80}$/u.test(String(entry.stage || '')))
-        .map(entry => `${entry.stage}@${Number(entry.elapsed_ms) || 0}ms`);
-    } catch { /* trace table may be unreachable while the preview is unhealthy */ }
+    try { traceRows = formatTraceRows(await readTraceRows()); }
+    catch { /* trace table may be unreachable while the preview is unhealthy */ }
   }
   const focusedTrace = currentPhase.includes('return')
-    ? traceRows.filter(entry => entry.startsWith('compact-return-') || entry.startsWith('compact-batch-'))
+    ? traceRows.filter(entry => /route-(?:invoice-batch|workspace-overview|merchant-action)|workspace-context|compact-batch-context|return-context|compact-return-context/u.test(entry))
     : traceRows.slice(-20);
-  const traceSummary = focusedTrace.length ? `; worker_trace=${focusedTrace.join('|').slice(-1800)}` : '; worker_trace=empty_or_unreachable';
+  const traceSummary = focusedTrace.length ? `; worker_trace=${focusedTrace.join('|').slice(-4500)}` : '; worker_trace=empty_or_unreachable';
   const diagnostic = `phase=${currentPhase}; request_elapsed_ms=${lastRequestElapsedMs ?? 'unavailable'}; ${chain.join(' <- ')}${traceSummary}`;
   console.error(`Non-production Hyperdrive endpoint smoke failed: ${diagnostic}`);
   if (process.env.GITHUB_STEP_SUMMARY) {

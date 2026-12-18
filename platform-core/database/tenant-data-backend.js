@@ -32,8 +32,12 @@ async function readTenantShard(env, tenantId) {
   return { ...assignment, binding_name: bindingName };
 }
 
+export async function tenantDataRouteForStore(env, tenantId) {
+  return readTenantShard(env, tenantId);
+}
+
 export async function tenantDataBackendForStore(env, tenantId) {
-  return (await readTenantShard(env, tenantId)).backend;
+  return (await tenantDataRouteForStore(env, tenantId)).backend;
 }
 
 export async function tenantD1DatabaseForStore(env, tenantId) {

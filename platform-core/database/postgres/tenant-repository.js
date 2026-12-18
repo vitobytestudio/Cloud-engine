@@ -1,4 +1,5 @@
 import { recordTenantInvoice } from './repository.js';
+import { recordPostgresTenantContext } from './diagnostics.js';
 
 export class TenantDataError extends Error {
   constructor(code) {
@@ -77,7 +78,7 @@ export async function deleteTenantState(client, tenantId) {
   });
 }
 
-export async function loadTenantWorkspace(client, tenantId) {
+export async function loadTenantWorkspace(client, tenantId, diagnostics = {}) {
   return tenantTransaction(client, tenantId, async tx => {
     const [statsResult, productsResult, salesResult, purchasesResult, summaryResult, compactResult] = await Promise.all([
       tx.query(`SELECT COUNT(*)::int AS product_count,
@@ -127,6 +128,14 @@ export async function loadTenantWorkspace(client, tenantId) {
         )
         WHERE b.tenant_id = $1 GROUP BY b.tenant_id, b.batch_id ORDER BY b.created_at DESC`, [tenantId]),
     ]);
+    if (diagnostics.trace) {
+      await recordPostgresTenantContext(tx, diagnostics.trace, {
+        stage: 'workspace-context-after-compact-read', tenantId, recordId: diagnostics.recordId,
+        recordType: diagnostics.recordType, table: 'public.tenant_invoice_batches',
+        route: diagnostics.route || 'workspace-overview', origin: diagnostics.origin,
+        originHeader: diagnostics.originHeader,
+      });
+    }
     const toRecords = result => (result.rows || []).map(row => {
       const { items_json: itemsJson, ...safe } = row;
       return {
@@ -338,6 +347,11 @@ export async function voidTenantInvoice(client, tenantId, data) {
   const itemsTable = isSale ? 'sale_items' : 'purchase_items';
   const expectedStatus = isSale ? 'completed' : 'received';
   return tenantTransaction(client, tenantId, async tx => {
+    await recordPostgresTenantContext(tx, data.trace, {
+      stage: 'return-context-before-legacy-lookup', tenantId, recordId: data.recordId,
+      recordType: data.type, table: `public.${table}`, route: data.route, origin: data.origin,
+      originHeader: data.originHeader,
+    });
     const header = await tx.query(`SELECT ${idColumn} AS record_id, status FROM ${table}
       WHERE tenant_id = $1 AND ${idColumn} = $2 FOR UPDATE`, [tenantId, data.recordId]);
     if (!header.rows[0] || header.rows[0].status !== expectedStatus) {

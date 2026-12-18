@@ -1,5 +1,6 @@
 import { aggregateInvoiceBatchStockDeltas, MAX_DISTINCT_PRODUCTS_PER_BATCH, MAX_INVOICES_PER_BATCH, packTenantInvoiceBatch } from '../invoice-batch.js';
 import { tenantTransaction, TenantDataError } from './tenant-repository.js';
+import { recordPostgresTenantContext } from './diagnostics.js';
 
 const idPattern = /^[A-Za-z0-9_-]{8,128}$/u;
 const requestPattern = /^[A-Za-z0-9_-]{16,128}$/u;
@@ -127,15 +128,11 @@ export async function recordPostgresInvoiceBatch(client, tenantId, actorId, inpu
       canonical.invoiceCount, canonical.payloadJson, canonical.payloadBytes]);
     await tx.query(`INSERT INTO tenant_audit_events (tenant_id, event_id, actor_id, action, request_id)
       VALUES ($1,$2,$3,'invoice_batch.committed',$4)`, [tenantId, `batch-${input.batchId}`, actorId || null, input.requestId]);
-    const visible = input.trace ? await tx.query(`SELECT count(*)::int AS invoice_count,
-        COALESCE(bool_or(i.value->>'invoiceId' = $2), false) AS id_match,
-        COALESCE(bool_or(i.value->>'type' = $3), false) AS type_match
-      FROM tenant_invoice_batches b CROSS JOIN LATERAL jsonb_array_elements(b.payload_json->'invoices') i(value)
-      WHERE b.tenant_id = $1`, [tenantId, input.invoices[0].invoiceId, input.invoices[0].type]) : null;
-    if (visible) {
-      const row = visible.rows[0] || {};
-      await input.trace(`batch-write-visible-count-${row.invoice_count}-id-${row.id_match}-type-${row.type_match}`);
-    }
+    await recordPostgresTenantContext(tx, input.trace, {
+      stage: 'compact-batch-context-after-insert', tenantId, recordId: input.invoices[0].invoiceId,
+      recordType: input.invoices[0].type, table: 'public.tenant_invoice_batches',
+      route: input.route || 'invoice-batch-write', origin: input.origin, originHeader: input.originHeader,
+    });
     return { duplicate: false, revision: nextRevision, invoiceIds };
   });
 }
@@ -182,16 +179,11 @@ export async function voidPostgresCompactInvoice(client, tenantId, data) {
     if (!state.rows[0]) throw new TenantDataError('tenant_not_initialized');
     const currentRevision = Number(state.rows[0].revision);
     await data.trace?.(`tenant-state-ready-revision-${currentRevision}`);
-    if (data.trace) {
-      const scan = await tx.query(`SELECT count(*)::int AS invoice_count,
-          COALESCE(bool_or(i.value->>'invoiceId' = $2), false) AS id_match,
-          COALESCE(bool_or(i.value->>'type' = $3), false) AS type_match,
-          COALESCE(bool_or(i.value->>'invoiceId' = $2 AND i.value->>'type' = $3), false) AS exact_match
-        FROM tenant_invoice_batches b CROSS JOIN LATERAL jsonb_array_elements(b.payload_json->'invoices') i(value)
-        WHERE b.tenant_id = $1`, [tenantId, data.recordId, data.type]);
-      const row = scan.rows[0] || {};
-      await data.trace(`invoice-scan-count-${row.invoice_count}-id-${row.id_match}-type-${row.type_match}-exact-${row.exact_match}`);
-    }
+    await recordPostgresTenantContext(tx, data.trace, {
+      stage: 'compact-return-context-before-lookup', tenantId, recordId: data.recordId,
+      recordType: data.type, table: 'public.tenant_invoice_batches', route: data.route, origin: data.origin,
+      originHeader: data.originHeader,
+    });
     await data.trace?.('before-batch-invoice-lookup');
     const batchResult = await tx.query(`SELECT b.payload_json, b.batch_id, i.value AS invoice_json
       FROM tenant_invoice_batches b CROSS JOIN LATERAL jsonb_array_elements(b.payload_json->'invoices') i(value)
