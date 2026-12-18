@@ -32,6 +32,7 @@ const tempDir = path.join(tmpdir(), `sayyer-pg-batch-it-${runId}`);
 const configPath = path.join(root, '.wrangler', `wrangler.postgres-batch-it-${runId}.toml`);
 const logPath = path.join(tempDir, 'wrangler-remote-worker.log');
 const port = 8791;
+const workerName = 'sayyer-pg-invoice-batch-isolated-test';
 let databaseCreated = false;
 let workerProcess;
 let workerLog;
@@ -57,6 +58,17 @@ function parseJson(text, label) {
   try { return JSON.parse(text); } catch { throw new Error(`${label} returned invalid JSON.`); }
 }
 function sqlText(value) { return `'${String(value).replaceAll("'", "''")}'`; }
+async function resolveWorkerOrigin() {
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/subdomain`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const payload = await response.json().catch(() => ({}));
+  const subdomain = payload?.result?.subdomain;
+  if (!response.ok || payload.success !== true || typeof subdomain !== 'string' || !/^[a-z0-9-]+$/u.test(subdomain)) {
+    throw new Error('The Cloudflare workers.dev origin could not be resolved for the isolated preview.');
+  }
+  return `https://${workerName}.${subdomain}.workers.dev`;
+}
 async function executeD1(command) {
   const result = wrangler(['d1', 'execute', 'CONTROL_PLANE_DB', '--remote', '--config', configPath, '--command', command, '--json'], 'D1 integration fixture query');
   return parseJson(result.stdout, 'D1 integration fixture query');
@@ -75,24 +87,28 @@ async function requestJson(url, options = {}) {
   try { body = JSON.parse(text); } catch { body = { error: 'invalid_json_response' }; }
   return { response, body };
 }
-async function startWorker() {
+async function startWorker(workerOrigin) {
   workerLog = await open(logPath, 'w', 0o600);
   workerProcess = spawn('npx', ['--yes', 'wrangler@4.173.1', 'dev', '--remote', '--config', configPath, '--ip', '127.0.0.1', '--port', String(port)], {
     cwd: root, env: process.env, stdio: ['ignore', workerLog.fd, workerLog.fd],
   });
-  const baseUrl = `http://127.0.0.1:${port}`;
+  const proxyUrl = `http://127.0.0.1:${port}`;
   for (let attempt = 0; attempt < 60; attempt += 1) {
     if (workerProcess.exitCode !== null) throw new Error('Isolated remote Worker preview exited before becoming ready.');
     try {
-      const response = await fetch(`${baseUrl}/api/health`);
-      if (response.ok) return baseUrl;
+      const response = await fetch(`${proxyUrl}/api/health`);
+      if (response.ok) break;
     } catch { /* wait for remote preview startup */ }
     await new Promise(resolve => setTimeout(resolve, 2000));
+    if (attempt === 59) throw new Error('Isolated remote Worker preview did not become ready.');
   }
-  throw new Error('Isolated remote Worker preview did not become ready.');
+  const publicHealth = await fetch(`${workerOrigin}/api/health`).catch(() => null);
+  if (!publicHealth?.ok) throw new Error('The isolated remote Worker public origin is not reachable for same-origin authentication checks.');
+  return workerOrigin;
 }
 
 try {
+  const workerOrigin = await resolveWorkerOrigin();
   await mkdir(tempDir, { recursive: true, mode: 0o700 });
   await mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
   const createResult = wrangler(['d1', 'create', databaseName, '--binding', 'CONTROL_PLANE_DB'], 'Create temporary isolated control-plane D1');
@@ -106,7 +122,7 @@ try {
   }
 
   const sessionSecret = randomUUID() + randomUUID();
-  const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "../worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "http://127.0.0.1:${port}"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "../database/control-plane-migrations"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
+  const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "../worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "${workerOrigin}"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "../database/control-plane-migrations"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
   await writeFile(configPath, config, { mode: 0o600 });
   wrangler(['d1', 'migrations', 'apply', databaseName, '--remote', '--config', configPath], 'Apply isolated control-plane migrations');
   const seedSql = `INSERT INTO data_shards (shard_key, state, backend) VALUES ('sayyer-postgres-primary','ready','postgres');
@@ -115,8 +131,8 @@ try {
       source_database_count=1, sampled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE budget_id='account';`;
   wrangler(['d1', 'execute', databaseName, '--remote', '--config', configPath, '--command', seedSql], 'Seed isolated PostgreSQL routing fixture');
 
-  const baseUrl = await startWorker();
-  const origin = `http://127.0.0.1:${port}`;
+  const baseUrl = await startWorker(workerOrigin);
+  const origin = workerOrigin;
   const signup = await requestJson(`${baseUrl}/api/merchant/register`, {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ slug, displayName: 'Isolated batch test', password: 'isolated-postgres-batch-test-9843' }),
