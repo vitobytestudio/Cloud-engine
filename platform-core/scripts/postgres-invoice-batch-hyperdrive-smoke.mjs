@@ -231,7 +231,9 @@ try {
   const returnedInvoice = overviewAfterVoid.body.sales?.find(sale => sale.sale_id === invoiceId);
   const stockAfterVoid = overviewAfterVoid.body.products?.find(product => product.product_id === productId)?.stock_on_hand;
   if (returnedInvoice?.status !== 'voided' || Number(stockAfterVoid) !== 5
-    || Number(overviewAfterVoid.body.summary?.completed_sales) !== 0) throw new Error('Workspace reads did not reflect the returned invoice and restored stock.');
+    || Number(overviewAfterVoid.body.summary?.completed_sales) !== 0) {
+    throw new Error(`Workspace return verification mismatch: status=${returnedInvoice?.status ?? 'missing'}, stock=${stockAfterVoid ?? 'missing'}, completed_sales=${overviewAfterVoid.body.summary?.completed_sales ?? 'missing'}.`);
+  }
   currentPhase = 'verify analytics after return';
   const trend = await requestJson(`${baseUrl}/api/merchant/analytics?range=year`, { headers: { Origin: origin, Cookie: cookie } });
   const trendSales = (trend.body.points || []).reduce((sum, point) => sum + Number(point.sales_count || 0), 0);
