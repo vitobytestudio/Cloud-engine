@@ -71,7 +71,7 @@ async function readTraceRows() {
 function formatTraceRows(rows) {
   const keys = ['tenant_id', 'rls_tenant_id', 'record_id', 'record_type', 'table', 'resolved_table', 'database',
     'schema', 'search_path', 'current_user', 'row_security', 'rls_enabled', 'rls_forced', 'rls_active', 'policies',
-    'match_count', 'id_match', 'type_match', 'exact_match', 'visible_invoice_ids', 'raw_invoice_evidence', 'observed', 'route', 'backend',
+    'match_count', 'id_match', 'type_match', 'exact_match', 'visible_invoice_ids', 'raw_invoice_evidence', 'observed', 'path', 'result', 'route', 'backend',
     'shard_key', 'shard_binding_name', 'effective_binding', 'origin', 'origin_header', 'connection_path',
     'transaction_wrapper', 'server_fingerprint'];
   return rows.map(entry => {
