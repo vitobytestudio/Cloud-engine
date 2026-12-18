@@ -15,7 +15,8 @@ test('PostgreSQL tenant diagnostics capture bounded RLS, search path, route, and
       backend_pid: '412', server_fingerprint: 'opaque-fingerprint', resolved_table: 'tenant_invoice_batches', rls_enabled: true,
       rls_forced: true, rls_active: true, policy_names: '{tenant_isolation}',
     }] };
-    if (sql.includes('SELECT b.batch_id')) return { rows: [{ batch_id: 'batch-test-12345678',
+    if (sql.includes("SELECT i.value->>'invoiceId' AS invoice_id")) return { rows: [{ invoice_id: 'invoice-test-12345678', invoice_type: 'sale' }] };
+    if (sql.includes('SELECT b.batch_id')) return { rows: [{ batch_id: 'batch-test-12345678', invoices_json_type: 'array',
       payload_json: { invoices: [{ invoiceId: 'invoice-test-12345678', type: 'sale' }] } }] };
     return { rows: [{ invoice_count: 1, id_match: true, type_match: true, exact_match: true,
       visible_invoice_ids: ['invoice-test-12345678'] }] };
@@ -26,7 +27,7 @@ test('PostgreSQL tenant diagnostics capture bounded RLS, search path, route, and
     recordType: 'sale', table: 'public.tenant_invoice_batches', route: 'invoice-batch-write',
     origin: 'https://preview.example', originHeader: 'https://preview.example',
   });
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 6);
   assert.deepEqual(calls[2].values, ['tenant-test-12345678', 'invoice-test-12345678', 'sale']);
   assert.equal(traces[0].stage, 'batch-context');
   assert.deepEqual({

@@ -55,7 +55,12 @@ export async function recordPostgresTenantContext(client, trace, {
         typeMatch = scan.type_match === true;
         exactMatch = scan.exact_match === true;
         visibleInvoiceIds = Array.isArray(scan.visible_invoice_ids) ? scan.visible_invoice_ids.slice(0, 8).map(bounded) : [];
-        const raw = await client.query(`SELECT b.batch_id, b.payload_json
+        const lateral = await client.query(`SELECT i.value->>'invoiceId' AS invoice_id, i.value->>'type' AS invoice_type
+          FROM tenant_invoice_batches b
+          CROSS JOIN LATERAL jsonb_array_elements(b.payload_json->'invoices') i(value)
+          WHERE b.tenant_id = $1`, [tenantId]);
+        const raw = await client.query(`SELECT b.batch_id, b.payload_json,
+            jsonb_typeof(b.payload_json->'invoices') AS invoices_json_type
           FROM tenant_invoice_batches b WHERE b.tenant_id = $1`, [tenantId]);
         const rawInvoices = (raw.rows || []).flatMap(row => {
           let payload = row.payload_json;
@@ -64,6 +69,10 @@ export async function recordPostgresTenantContext(client, trace, {
         });
         rawInvoiceEvidence = {
           batch_rows: raw.rows?.length || 0,
+          invoices_json_type: bounded(raw.rows?.[0]?.invoices_json_type),
+          lateral_row_count: lateral.rows?.length || 0,
+          lateral_invoice_ids: (lateral.rows || []).slice(0, 8).map(row => bounded(row.invoice_id)),
+          lateral_invoice_types: (lateral.rows || []).slice(0, 8).map(row => bounded(row.invoice_type)),
           invoice_ids: rawInvoices.slice(0, 8).map(invoice => bounded(invoice?.invoiceId)),
           id_match: rawInvoices.some(invoice => invoice?.invoiceId === recordId),
           type_match: rawInvoices.some(invoice => invoice?.type === recordType),
