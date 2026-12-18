@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdir, open, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -74,11 +74,18 @@ async function stopWorker() {
 }
 let currentPhase = 'integration setup';
 async function requestJson(url, options = {}) {
-  const response = await fetch(url, { ...options, signal: options.signal || AbortSignal.timeout(60_000) });
-  const text = await response.text();
-  let body;
-  try { body = JSON.parse(text); } catch { body = { error: 'invalid_json_response' }; }
-  return { response, body };
+  const startedAt = Date.now();
+  try {
+    const response = await fetch(url, { ...options, signal: options.signal || AbortSignal.timeout(60_000) });
+    const text = await response.text();
+    let body;
+    try { body = JSON.parse(text); } catch { body = { error: 'invalid_json_response' }; }
+    console.log(`request-timing:${currentPhase}:status=${response.status}:elapsed_ms=${Date.now() - startedAt}`);
+    return { response, body };
+  } catch (error) {
+    console.error(`request-timing:${currentPhase}:error=${error?.name || 'Error'}:elapsed_ms=${Date.now() - startedAt}`);
+    throw error;
+  }
 }
 async function startWorker() {
   workerLog = await open(logPath, 'w', 0o600);
@@ -214,6 +221,13 @@ try {
   }
   const diagnostic = `phase=${currentPhase}; ${chain.join(' <- ')}`;
   console.error(`Non-production Hyperdrive endpoint smoke failed: ${diagnostic}`);
+  try {
+    const previewTrace = (await readFile(logPath, 'utf8')).split(/\r?\n/u)
+      .filter(line => line.includes('integration-register:'))
+      .slice(-80);
+    if (previewTrace.length) console.error(`Remote Worker registration trace:\n${previewTrace.join('\n')}`);
+    else console.error('Remote Worker registration trace: no integration phase markers were emitted by the preview.');
+  } catch { console.error('Remote Worker registration trace: preview log could not be read.'); }
   if (process.env.GITHUB_STEP_SUMMARY) {
     await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY,
       `\n## Hyperdrive invoice-batch smoke diagnostic\n\n\`${diagnostic.replaceAll('`', "'")}\`\n`);

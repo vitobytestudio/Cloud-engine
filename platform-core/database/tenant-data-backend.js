@@ -70,26 +70,45 @@ export async function selectTenantD1Shard(env, tenantId) {
 }
 
 export async function selectReadyPostgresTenantShard(env, runWithPostgres = withHyperdriveClient) {
+  const trace = stage => {
+    if (env?.HYPERDRIVE_INTEGRATION_SMOKE === 'true') console.log(`integration-register:postgres-selector-${stage}`);
+  };
   if (!env?.CONTROL_PLANE_DB || !tenantDataBackendConfigured(env, 'postgres')) return null;
+  trace('before-shard-d1');
   const result = await env.CONTROL_PLANE_DB.prepare(`SELECT shard_key, backend
     FROM data_shards WHERE state = 'ready' AND backend = 'postgres' ORDER BY shard_key LIMIT 1`).first();
+  trace('after-shard-d1');
   if (!result) return null;
   try {
+    trace('before-hyperdrive-schema-probe');
     const schema = await runWithPostgres(env, client => client.query(`SELECT
       to_regclass('public.tenant_invoice_batches') IS NOT NULL AS batches_ready,
       to_regclass('public.tenant_invoice_voids') IS NOT NULL AS returns_ready`));
+    trace('after-hyperdrive-schema-probe');
     if (schema.rows[0]?.batches_ready !== true || schema.rows[0]?.returns_ready !== true) return null;
-  } catch { return null; }
+  } catch (error) {
+    trace(`hyperdrive-schema-probe-failed-${String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 24)}`);
+    return null;
+  }
   return { ...result, binding_name: 'TENANT_POSTGRES' };
 }
 
 export async function selectTenantShardForRegistration(env, tenantId, postgresSelector = selectReadyPostgresTenantShard) {
+  const trace = stage => {
+    if (env?.HYPERDRIVE_INTEGRATION_SMOKE === 'true') console.log(`integration-register:shard-selector-${stage}`);
+  };
+  trace('before-budget-d1');
   const budget = await readD1WriteBudget(env?.CONTROL_PLANE_DB);
+  trace(`after-budget-d1-${budget.status}`);
   if (budget.status === 'normal') {
+    trace('before-d1-shard-list');
     const d1Shard = await selectTenantD1Shard(env, tenantId);
+    trace(`after-d1-shard-list-${d1Shard ? 'found' : 'empty'}`);
     if (d1Shard) return d1Shard;
   }
+  trace('before-postgres-selector');
   const postgresShard = await postgresSelector(env);
+  trace(`after-postgres-selector-${postgresShard ? 'found' : 'empty'}`);
   if (postgresShard) return postgresShard;
   throw new Error(budget.status === 'normal' ? 'tenant_d1_shard_unavailable' : 'postgres_tenant_shard_unavailable');
 }
