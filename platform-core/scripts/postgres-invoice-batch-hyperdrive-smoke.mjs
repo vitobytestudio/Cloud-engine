@@ -69,7 +69,16 @@ async function readTraceRows() {
       detail: (() => { try { return entry.detail_json ? JSON.parse(entry.detail_json) : null; } catch { return null; } })() }));
 }
 function formatTraceRows(rows) {
-  return rows.map(entry => `${entry.stage}@${entry.elapsed_ms}ms${entry.detail ? ` ${JSON.stringify(entry.detail)}` : ''}`);
+  const keys = ['tenant_id', 'rls_tenant_id', 'record_id', 'record_type', 'table', 'resolved_table', 'database',
+    'schema', 'search_path', 'current_user', 'row_security', 'rls_enabled', 'rls_forced', 'rls_active', 'policies',
+    'match_count', 'id_match', 'type_match', 'exact_match', 'visible_invoice_ids', 'observed', 'route', 'backend',
+    'shard_key', 'shard_binding_name', 'effective_binding', 'origin', 'origin_header', 'connection_path',
+    'transaction_wrapper', 'server_fingerprint'];
+  return rows.map(entry => {
+    const detail = entry.detail ? Object.fromEntries(keys.filter(key => Object.hasOwn(entry.detail, key)
+      && entry.detail[key] !== null).map(key => [key, entry.detail[key]])) : null;
+    return `${entry.stage}@${entry.elapsed_ms}ms${detail ? ` ${JSON.stringify(detail)}` : ''}`;
+  });
 }
 async function stopWorker() {
   if (!workerProcess) return;
@@ -263,7 +272,7 @@ try {
   const focusedTrace = currentPhase.includes('return')
     ? traceRows.filter(entry => /route-(?:invoice-batch|workspace-overview|merchant-action)|workspace-context|compact-batch-context|return-context|compact-return-context/u.test(entry))
     : traceRows.slice(-20);
-  const traceSummary = focusedTrace.length ? `; worker_trace=${focusedTrace.join('|').slice(-9000)}` : '; worker_trace=empty_or_unreachable';
+  const traceSummary = focusedTrace.length ? `; worker_trace=${focusedTrace.join('|').slice(-3600)}` : '; worker_trace=empty_or_unreachable';
   const diagnostic = `phase=${currentPhase}; request_elapsed_ms=${lastRequestElapsedMs ?? 'unavailable'}; ${chain.join(' <- ')}${traceSummary}`;
   console.error(`Non-production Hyperdrive endpoint smoke failed: ${diagnostic}`);
   if (process.env.GITHUB_STEP_SUMMARY) {

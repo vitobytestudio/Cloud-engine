@@ -123,18 +123,30 @@ export async function recordPostgresInvoiceBatch(client, tenantId, actorId, inpu
       [nextRevision, tenantId, input.baseRevision]);
     const insertedBatch = await tx.query(`INSERT INTO tenant_invoice_batches
         (tenant_id, batch_id, request_id, request_hash, base_revision, resulting_revision, invoice_count, payload_json, payload_bytes)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)`,
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9) RETURNING tenant_id, payload_json`,
     [tenantId, input.batchId, input.requestId, fingerprint, input.baseRevision, nextRevision,
       canonical.invoiceCount, canonical.payloadJson, canonical.payloadBytes]);
     await tx.query(`INSERT INTO tenant_audit_events (tenant_id, event_id, actor_id, action, request_id)
       VALUES ($1,$2,$3,'invoice_batch.committed',$4)`, [tenantId, `batch-${input.batchId}`, actorId || null, input.requestId]);
+    let insertObserved = null;
+    if (input.trace) {
+      const returnedPayloadValue = insertedBatch.rows?.[0]?.payload_json;
+      let returnedPayload = returnedPayloadValue;
+      if (typeof returnedPayloadValue === 'string') {
+        try { returnedPayload = JSON.parse(returnedPayloadValue); } catch { returnedPayload = null; }
+      }
+      const returnedInvoice = returnedPayload?.invoices?.find(invoice => invoice.invoiceId === input.invoices[0].invoiceId);
+      insertObserved = { insert_row_count: insertedBatch.rowCount, returned_tenant_id: insertedBatch.rows?.[0]?.tenant_id,
+        returned_invoice_id: returnedInvoice?.invoiceId || null, returned_invoice_type: returnedInvoice?.type || null,
+        canonical_invoice_count: canonical.invoiceCount,
+        first_invoice_id_match: canonical.payload.invoices.some(invoice => invoice.invoiceId === input.invoices[0].invoiceId),
+        first_invoice_type_match: canonical.payload.invoices.some(invoice => invoice.type === input.invoices[0].type) };
+    }
     await recordPostgresTenantContext(tx, input.trace, {
       stage: 'compact-batch-context-after-insert', tenantId, recordId: input.invoices[0].invoiceId,
       recordType: input.invoices[0].type, table: 'public.tenant_invoice_batches',
       route: input.route || 'invoice-batch-write', origin: input.origin, originHeader: input.originHeader,
-      observed: { insert_row_count: insertedBatch.rowCount, canonical_invoice_count: canonical.invoiceCount,
-        first_invoice_id_match: canonical.payload.invoices.some(invoice => invoice.invoiceId === input.invoices[0].invoiceId),
-        first_invoice_type_match: canonical.payload.invoices.some(invoice => invoice.type === input.invoices[0].type) },
+      observed: insertObserved,
     });
     return { duplicate: false, revision: nextRevision, invoiceIds };
   });
