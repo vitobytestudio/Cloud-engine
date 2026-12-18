@@ -11,10 +11,16 @@ let audioChunks = [];
 let pendingAudioDraft = null;
 let currentView = 'overview';
 let workspaceProducts = [];
+let workspaceRevision = null;
+let invoiceOutboxDbPromise;
+let invoiceOutboxSyncPromise;
+const invoiceBatchSize = 20;
+const invoiceOutboxDbName = 'sayyer-merchant-invoice-outbox-v1';
 const tablePageSize = 50;
 const tablePages = { inventory: 0, sales: 0, purchases: 0, stock: 0 };
 const tableRecords = { inventory: [], sales: [], purchases: [], stock: [] };
 let posSaleMode = 'retail';
+let posPendingReceipt = null;
 const posCart = new Map();
 let recordingStartedAt = 0;
 let recordingClock = 0;
@@ -55,6 +61,7 @@ function showLogin(message = '') {
 }
 function setStore(data) {
   storeInfo = data;
+  void updateInvoiceOutboxStatus();
   document.documentElement.dataset.theme = data.theme === 'green' ? 'green' : 'orange';
   const first = [...(data.displayName || 'س')][0];
   $('#storeName').textContent = data.displayName;
@@ -64,6 +71,202 @@ function setStore(data) {
   $('#welcomeName').textContent = data.displayName;
   $('#trialBadge').textContent = data.status === 'trial' ? `تجربة حتى ${new Intl.DateTimeFormat(dashboardLocale(), { dateStyle: 'medium' }).format(new Date(data.trialEndsAt))}` : 'مساحة التاجر';
   $('#brandLink').href = `/s/${encodeURIComponent(data.slug)}`;
+}
+const outboxCopy = {
+  ar: { idle: 'كل الفواتير متزامنة', pending: count => `بانتظار المزامنة: ${count} فاتورة`, offline: count => `دون اتصال · محفوظ محلياً: ${count} فاتورة`, blocked: error => `تحتاج الفاتورة مراجعة: ${error}`, unavailable: 'التخزين المحلي غير متاح؛ لم تُحفظ الفاتورة.', sync: 'مزامنة الفواتير', remove: 'إزالة المتعارضة', removed: 'أُزيلت الفواتير المتعارضة من قائمة الإرسال. أعد مراجعتها قبل تسجيلها.', queued: 'حُفظت الفاتورة على هذا الجهاز؛ المخزون لن يتغير حتى تأكيد المزامنة.', blockedError: 'حُفظت الفاتورة محلياً لكنها تحتاج مراجعة قبل الإرسال.' },
+  en: { idle: 'All invoices are synced', pending: count => `Waiting to sync: ${count} invoice(s)`, offline: count => `Offline · saved locally: ${count} invoice(s)`, blocked: error => `Invoice needs review: ${error}`, unavailable: 'Local storage is unavailable; the invoice was not saved.', sync: 'Sync invoices', remove: 'Remove conflicted', removed: 'Conflicted invoices were removed from the queue. Review them before recording again.', queued: 'Invoice saved on this device; stock will not change until the server confirms it.', blockedError: 'Invoice is saved locally but needs review before sending.' },
+  fr: { idle: 'Toutes les factures sont synchronisées', pending: count => `En attente de synchronisation : ${count} facture(s)`, offline: count => `Hors ligne · sauvegardées localement : ${count} facture(s)`, blocked: error => `Facture à vérifier : ${error}`, unavailable: 'Stockage local indisponible ; la facture n’a pas été enregistrée.', sync: 'Synchroniser les factures', remove: 'Retirer les conflits', removed: 'Les factures en conflit ont été retirées. Vérifiez-les avant de les enregistrer à nouveau.', queued: 'Facture enregistrée sur cet appareil ; le stock ne changera qu’après confirmation du serveur.', blockedError: 'Facture enregistrée localement, mais à vérifier avant l’envoi.' },
+};
+function outboxLocale() { return outboxCopy[window.MerchantI18n?.locale] ? window.MerchantI18n.locale : 'ar'; }
+function openInvoiceOutbox() {
+  if (invoiceOutboxDbPromise) return invoiceOutboxDbPromise;
+  invoiceOutboxDbPromise = new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) return reject(new Error('indexeddb_unavailable'));
+    const request = indexedDB.open(invoiceOutboxDbName, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains('stores')) request.result.createObjectStore('stores', { keyPath: 'storeSlug' });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('indexeddb_open_failed'));
+    request.onblocked = () => reject(new Error('indexeddb_upgrade_blocked'));
+  });
+  return invoiceOutboxDbPromise;
+}
+function readInvoiceOutbox(storeSlug = storeInfo?.slug) {
+  if (!storeSlug) return Promise.resolve({ storeSlug: '', invoices: [], activeBatch: null });
+  return openInvoiceOutbox().then(db => new Promise((resolve, reject) => {
+    const transaction = db.transaction('stores', 'readonly');
+    const request = transaction.objectStore('stores').get(storeSlug);
+    request.onsuccess = () => resolve(request.result || { storeSlug, invoices: [], activeBatch: null });
+    request.onerror = () => reject(request.error || new Error('indexeddb_read_failed'));
+    transaction.onerror = () => reject(transaction.error || new Error('indexeddb_transaction_failed'));
+  }));
+}
+function updateInvoiceOutbox(mutator, storeSlug = storeInfo?.slug) {
+  if (!storeSlug) return Promise.reject(new Error('merchant_store_unavailable'));
+  return openInvoiceOutbox().then(db => new Promise((resolve, reject) => {
+    const transaction = db.transaction('stores', 'readwrite');
+    const objectStore = transaction.objectStore('stores');
+    const request = objectStore.get(storeSlug);
+    let value;
+    let failure;
+    request.onsuccess = () => {
+      const row = request.result || { storeSlug, invoices: [], activeBatch: null };
+      try {
+        const result = mutator(row);
+        value = result?.value;
+        if (result?.save !== false) objectStore.put(row);
+      } catch (error) { failure = error; transaction.abort(); }
+    };
+    request.onerror = () => { failure = request.error; transaction.abort(); };
+    transaction.oncomplete = () => resolve(value);
+    transaction.onerror = () => reject(failure || transaction.error || new Error('indexeddb_transaction_failed'));
+    transaction.onabort = () => reject(failure || transaction.error || new Error('indexeddb_transaction_aborted'));
+  }));
+}
+async function enqueueInvoiceForSync(action, invoiceId) {
+  const type = action.type === 'record_sale' ? 'sale' : 'purchase';
+  const invoice = { invoiceId, type, occurredAt: action.occurredAt,
+    customerType: type === 'sale' ? (action.customerType || 'retail') : undefined, supplierName: type === 'purchase' ? action.supplierName : undefined,
+    items: action.items.map(item => ({ productId: item.productId, quantity: item.quantity, unitPriceMinor: item.unitPriceMinor })) };
+  return updateInvoiceOutbox(row => {
+    const existing = row.invoices.find(item => item.invoiceId === invoiceId);
+    if (existing) {
+      if (JSON.stringify(existing.invoice) !== JSON.stringify(invoice)) throw new Error('outbox_invoice_id_conflict');
+      return { save: false, value: existing };
+    }
+    row.invoices.push({ invoiceId, invoice, createdAt: new Date().toISOString(), state: 'queued' });
+    return { value: invoiceId };
+  });
+}
+async function refreshWorkspaceRevision() {
+  const response = await request('/api/merchant/overview');
+  if (!response.ok) throw new Error('workspace_refresh_failed');
+  const data = await response.json();
+  if (data.revision == null || !Number.isSafeInteger(Number(data.revision))) throw new Error('workspace_revision_missing');
+  workspaceRevision = Number(data.revision);
+  return workspaceRevision;
+}
+async function createOrReadOutboxBatch() {
+  return updateInvoiceOutbox(row => {
+    if (row.activeBatch) return { save: false, value: row.activeBatch };
+    const invoices = row.invoices.filter(item => item.state === 'queued').slice(0, invoiceBatchSize);
+    if (!invoices.length) return { save: false, value: null };
+    const body = { batchId: crypto.randomUUID(), requestId: crypto.randomUUID(), baseRevision: workspaceRevision,
+      invoices: invoices.map(item => item.invoice) };
+    row.activeBatch = { body, invoiceIds: invoices.map(item => item.invoiceId), blocked: null };
+    for (const item of invoices) item.state = 'sending';
+    return { value: row.activeBatch };
+  });
+}
+async function finishOutboxBatch(batch, { blocked = null, requeue = false } = {}) {
+  return updateInvoiceOutbox(row => {
+    if (!row.activeBatch || row.activeBatch.body.requestId !== batch.body.requestId) return { save: false };
+    if (blocked) { row.activeBatch.blocked = blocked; return { value: row.activeBatch }; }
+    if (requeue) {
+      for (const item of row.invoices) if (row.activeBatch.invoiceIds.includes(item.invoiceId)) item.state = 'queued';
+      row.activeBatch = null;
+      return { value: null };
+    }
+    const committed = new Set(row.activeBatch.invoiceIds);
+    row.invoices = row.invoices.filter(item => !committed.has(item.invoiceId));
+    row.activeBatch = null;
+    return { value: [...committed] };
+  });
+}
+async function discardBlockedInvoiceBatch() {
+  const row = await readInvoiceOutbox();
+  if (!row.activeBatch?.blocked) return;
+  const text = outboxCopy[outboxLocale()].removed;
+  if (!window.confirm(text)) return;
+  await updateInvoiceOutbox(current => {
+    if (!current.activeBatch?.blocked) return { save: false };
+    const blocked = new Set(current.activeBatch.invoiceIds);
+    current.invoices = current.invoices.filter(item => !blocked.has(item.invoiceId));
+    current.activeBatch = null;
+    return { value: true };
+  });
+  updateInvoiceOutboxStatus();
+  toast(outboxCopy[outboxLocale()].removed);
+}
+async function updateInvoiceOutboxStatus() {
+  const statusNode = $('#invoiceSyncStatus');
+  const syncButton = $('#invoiceSyncNow');
+  const discardButton = $('#invoiceSyncDiscard');
+  const panel = $('#invoiceSyncPanel');
+  if (!statusNode || !syncButton || !discardButton || !panel) return;
+  if (!storeInfo?.slug) { panel.hidden = true; statusNode.textContent = ''; syncButton.hidden = true; discardButton.hidden = true; return; }
+  try {
+    const row = await readInvoiceOutbox();
+    const copy = outboxCopy[outboxLocale()];
+    const count = row.invoices.length;
+    panel.hidden = count === 0;
+    syncButton.hidden = count === 0;
+    discardButton.hidden = !row.activeBatch?.blocked;
+    syncButton.disabled = !navigator.onLine || Boolean(row.activeBatch?.blocked);
+    syncButton.textContent = copy.sync;
+    discardButton.textContent = copy.remove;
+    statusNode.textContent = row.activeBatch?.blocked ? copy.blocked(row.activeBatch.blocked)
+      : count ? (navigator.onLine ? copy.pending(count) : copy.offline(count)) : copy.idle;
+    statusNode.dataset.state = row.activeBatch?.blocked ? 'blocked' : count ? 'pending' : 'synced';
+  } catch {
+    panel.hidden = false;
+    statusNode.textContent = outboxCopy[outboxLocale()].unavailable;
+    statusNode.dataset.state = 'unavailable';
+    syncButton.hidden = true; discardButton.hidden = true;
+  }
+}
+async function syncInvoiceOutbox() {
+  if (invoiceOutboxSyncPromise) return invoiceOutboxSyncPromise;
+  invoiceOutboxSyncPromise = (async () => {
+    if (!storeInfo?.slug || !csrfToken || !navigator.onLine) return { state: 'waiting' };
+    let conflicts = 0;
+    const committed = [];
+    while (navigator.onLine) {
+      const queued = await readInvoiceOutbox();
+      if (!queued.activeBatch && !queued.invoices.some(invoice => invoice.state === 'queued')) break;
+      if (!queued.activeBatch && !Number.isSafeInteger(workspaceRevision)) await refreshWorkspaceRevision();
+      const batch = await createOrReadOutboxBatch();
+      if (!batch) break;
+      if (batch.blocked) return { state: 'blocked', error: batch.blocked, committed };
+      let response, result;
+      try {
+        response = await request('/api/merchant/invoices/batch', { method: 'POST', body: batch.body });
+        result = await response.json();
+      } catch { return { state: 'waiting', committed }; }
+      if (response.status === 401) { showLogin('انتهت الجلسة. سجّل الدخول لمزامنة الفواتير المحفوظة على هذا الجهاز.'); return { state: 'needs_auth', committed }; }
+      if (response.ok) {
+        workspaceRevision = result.revision != null && Number.isSafeInteger(Number(result.revision))
+          ? Number(result.revision) : await refreshWorkspaceRevision();
+        const removed = await finishOutboxBatch(batch);
+        committed.push(...(removed || []));
+        if (posPendingReceipt && removed?.includes(posPendingReceipt.invoiceId)) {
+          setPosReceiptSyncState(false);
+          posPendingReceipt = null;
+        }
+        await loadOverview();
+        continue;
+      }
+      if (response.status === 409 && result.error === 'revision_conflict') {
+        workspaceRevision = result.revision != null && Number.isSafeInteger(Number(result.revision))
+          ? Number(result.revision) : await refreshWorkspaceRevision();
+        await finishOutboxBatch(batch, { requeue: true });
+        conflicts += 1;
+        if (conflicts >= 3) return { state: 'waiting', committed };
+        continue;
+      }
+      if (response.status === 503 || response.status >= 500) return { state: 'waiting', error: result.error || 'server_unavailable', committed };
+      const blockedError = result.error || `http_${response.status}`;
+      await finishOutboxBatch(batch, { blocked: blockedError });
+      if (posPendingReceipt && batch.invoiceIds.includes(posPendingReceipt.invoiceId)) setPosReceiptSyncState(true, true);
+      return { state: 'blocked', error: blockedError, committed };
+    }
+    return { state: 'synced', committed };
+  })().catch(() => ({ state: 'waiting', error: 'local_or_network_error' })).finally(() => {
+    invoiceOutboxSyncPromise = null;
+    void updateInvoiceOutboxStatus();
+  });
+  return invoiceOutboxSyncPromise;
 }
 function setAgentUsage(usage) {
   if (!usage || !Number.isFinite(usage.used) || !Number.isFinite(usage.limit)) return;
@@ -145,6 +348,7 @@ async function restoreSession() {
     showApp(payload.store);
     scheduleAccessCheck(payload.access.endsAt);
     await loadOverview();
+    await syncInvoiceOutbox();
   } catch { showLogin('تعذّر الاتصال الآن. حاول مجدداً.'); }
 }
 function formatQuantity(value) {
@@ -593,10 +797,26 @@ function setPosSaleMode(mode) {
   renderPosProductGrid();
   renderPosCart();
 }
-function renderPosSavedReceipt(action, result) {
+function setPosReceiptSyncState(pending, blocked = false) {
+  const locale = outboxLocale();
+  $('#posReceiptState').textContent = blocked
+    ? (locale === 'en' ? 'Needs review' : locale === 'fr' ? 'À vérifier' : 'تحتاج مراجعة')
+    : pending ? (locale === 'en' ? 'Saved on this device' : locale === 'fr' ? 'Enregistrée sur cet appareil' : 'حُفظت على هذا الجهاز')
+      : (locale === 'en' ? 'Synced successfully' : locale === 'fr' ? 'Synchronisée' : 'تمت المزامنة');
+  $('#posReceiptHeadline').textContent = blocked
+    ? (locale === 'en' ? 'Review this invoice' : locale === 'fr' ? 'Vérifiez cette facture' : 'راجع هذه الفاتورة')
+    : pending ? (locale === 'en' ? 'Waiting to sync' : locale === 'fr' ? 'En attente de synchronisation' : 'بانتظار المزامنة')
+      : (locale === 'en' ? 'Invoice recorded' : locale === 'fr' ? 'Facture enregistrée' : 'الفاتورة سُجّلت');
+  $('#posReceiptStock').textContent = pending
+    ? (locale === 'en' ? 'Stock changes only after server confirmation.' : locale === 'fr' ? 'Le stock changera après confirmation du serveur.' : 'لن يتغير المخزون حتى يؤكد الخادم التسجيل.')
+    : (locale === 'en' ? 'Inventory was updated after the server confirmed the invoice.' : locale === 'fr' ? 'Le stock a été mis à jour après confirmation du serveur.' : 'تم تحديث المخزون بعد تأكيد التسجيل.');
+}
+function renderPosSavedReceipt(action, result, pending = Boolean(result.queued)) {
   $('#posReceiptId').textContent = String(result.recordId || '').slice(0, 8) || '—';
+  setPosReceiptSyncState(pending, result.blocked);
+  posPendingReceipt = pending ? { invoiceId: result.recordId, action } : null;
   $('#posReceiptDate').textContent = formatPosDate(new Date(action.occurredAt));
-  $('#posReceiptMode').textContent = posSaleMode === 'retail' ? 'بيع بالتجزئة' : 'بيع بالجملة';
+  $('#posReceiptMode').textContent = action.customerType === 'wholesale' ? 'بيع بالجملة' : 'بيع بالتجزئة';
   $('#posReceiptTotal').textContent = money(action.items.reduce((sum, item) => sum + Number(item.quantity) * Number(item.unitPriceMinor), 0));
   const lines = $('#posReceiptLines'); lines.replaceChildren();
   for (const item of action.items) {
@@ -686,6 +906,7 @@ async function loadOverview() {
     if (response.status === 401) return showLogin('انتهت الجلسة. سجّل الدخول مجدداً.');
     if (!response.ok) throw new Error('overview');
     const data = await response.json();
+    if (data.revision != null && Number.isSafeInteger(Number(data.revision))) workspaceRevision = Number(data.revision);
     workspaceSales = data.sales || [];
     setStore(data.store);
     $('#metricProducts').textContent = String(data.stats.product_count || 0);
@@ -1003,16 +1224,29 @@ async function applyAction(event) {
     action = { type: pendingAction.type, recordId: pendingAction.recordId };
   } else action = { type: pendingAction.type, productId: pendingAction.productId };
   try {
-    const response = await request('/api/merchant/agent/action', { method: 'POST', body: { action } });
-    const result = await response.json();
-    if (!response.ok) { $('#actionError').hidden = false; $('#actionError').textContent = result.error === 'stock_conflict' ? 'تغيّر المخزون قبل تنفيذ الطلب أو أن الكمية المتاحة غير كافية. حدّث البيانات وراجع الإجراء.' : 'لم يتم تنفيذ التغيير. راجع المدخلات وحاول مجدداً.'; return; }
+    let result;
+    if (action.type === 'record_sale' || action.type === 'record_purchase') {
+      const invoiceId = pendingAction.outboxInvoiceId || crypto.randomUUID();
+      pendingAction.outboxInvoiceId = invoiceId;
+      await enqueueInvoiceForSync(action, invoiceId);
+      const syncResult = await syncInvoiceOutbox();
+      const outbox = await readInvoiceOutbox();
+      const stillQueued = outbox.invoices.some(invoice => invoice.invoiceId === invoiceId);
+      result = { recordId: invoiceId, queued: stillQueued, blocked: stillQueued && Boolean(outbox.activeBatch?.blocked) };
+      if (syncResult.state === 'blocked' && result.blocked) $('#actionError').textContent = outboxCopy[outboxLocale()].blockedError;
+    } else {
+      const response = await request('/api/merchant/agent/action', { method: 'POST', body: { action } });
+      result = await response.json();
+      if (!response.ok) { $('#actionError').hidden = false; $('#actionError').textContent = result.error === 'stock_conflict' ? 'تغيّر المخزون قبل تنفيذ الطلب أو أن الكمية المتاحة غير كافية. حدّث البيانات وراجع الإجراء.' : 'لم يتم تنفيذ التغيير. راجع المدخلات وحاول مجدداً.'; return; }
+    }
     const completedAction = { ...action, source: pendingAction.source };
     const completedCard = pendingActionCard;
     $('#productDialog').close(); pendingAction = null; pendingActionCard = null;
-    toast('تم حفظ التغيير بنجاح.');
+    const confirmationText = result.queued ? (result.blocked ? outboxCopy[outboxLocale()].blockedError : outboxCopy[outboxLocale()].queued) : 'تم حفظ التغيير بنجاح.';
+    toast(confirmationText, Boolean(result.blocked));
     await loadOverview();
     if (completedCard) completeActionCard(completedCard);
-    if (completedAction.source === 'agent') addCompletionMessage(actionCompletionText(completedAction, result));
+    if (completedAction.source === 'agent') addCompletionMessage(result.queued ? confirmationText : actionCompletionText(completedAction, result));
     if (completedAction.source === 'pos_sale') {
       posCart.clear();
       renderPosSavedReceipt(completedAction, result);
@@ -1025,7 +1259,12 @@ async function applyAction(event) {
       $('#purchaseFormToggle').setAttribute('aria-expanded', 'false');
       updateOperationTotal();
     }
-  } catch { $('#actionError').hidden = false; $('#actionError').textContent = 'تعذّر الاتصال. لم يتم تأكيد تنفيذ التغيير.'; }
+  } catch (error) {
+    $('#actionError').hidden = false;
+    $('#actionError').textContent = error?.message?.startsWith('indexeddb_') || error?.message === 'merchant_store_unavailable'
+      ? outboxCopy[outboxLocale()].unavailable
+      : 'تعذّر الاتصال أو الحفظ محلياً. لم يتم تأكيد تنفيذ التغيير.';
+  }
 }
 async function startVoice() {
   if (mediaRecorder?.state === 'recording') { mediaRecorder.stop(); return; }
@@ -1177,7 +1416,7 @@ $('#posCompleteSale').addEventListener('click', () => {
     productId, quantity: line.quantity, unitPriceMinor: posProductPrice(workspaceProducts.find(product => product.product_id === productId)),
   }));
   if (!items.length || items.some(item => !Number.isFinite(item.unitPriceMinor))) return;
-  openActionDialog({ type: 'record_sale', source: 'pos_sale', occurredAt: new Date().toISOString(), items });
+  openActionDialog({ type: 'record_sale', source: 'pos_sale', occurredAt: new Date().toISOString(), customerType: posSaleMode, items });
 });
 $('#posNewSale').addEventListener('click', () => {
   posCart.clear(); $('#posReceiptSaved').hidden = true; $('#posInvoiceDraft').hidden = false;
@@ -1215,6 +1454,7 @@ document.querySelectorAll('.record-pager [data-page-direction]').forEach(button 
 }));
 window.addEventListener('merchant:languagechange', () => {
   if (!$('#merchantApp').hidden) void loadOverview();
+  void updateInvoiceOutboxStatus();
 });
 document.querySelectorAll('[data-analytics-range]').forEach(button => button.addEventListener('click', () => void loadAnalyticsRange(button.dataset.analyticsRange)));
 $('#newProductButton').addEventListener('click', () => openActionDialog({ type: 'create_product', name: '', sku: '', stock: 0, retailPriceMinor: 0, wholesalePriceMinor: null }));
@@ -1223,6 +1463,13 @@ $('#merchantSettingsButton').addEventListener('click', () => openActionDialog({ 
   displayName: storeInfo?.displayName || '', theme: storeInfo?.theme || 'orange' }));
 $('#menuButton').addEventListener('click', () => { $('#merchantSidebar').classList.add('open'); $('#mobileBackdrop').hidden = false; });
 $('#mobileBackdrop').addEventListener('click', () => { $('#merchantSidebar').classList.remove('open'); $('#mobileBackdrop').hidden = true; });
+$('#invoiceSyncNow').addEventListener('click', () => void syncInvoiceOutbox());
+$('#invoiceSyncDiscard').addEventListener('click', () => void discardBlockedInvoiceBatch());
+window.addEventListener('online', () => { void updateInvoiceOutboxStatus(); void syncInvoiceOutbox(); });
+window.addEventListener('offline', () => void updateInvoiceOutboxStatus());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && navigator.onLine && csrfToken) void syncInvoiceOutbox();
+});
 $('#footerYear').textContent = String(new Date().getFullYear());
 window.addEventListener('merchant:languagechange', () => {
   if (storeInfo && !$('#merchantApp').hidden) void loadOverview();

@@ -42,5 +42,9 @@ export async function readD1WriteBudget(controlPlaneDb, now = Date.now()) {
 
 export async function d1TenantWritesAllowed(controlPlaneDb, now = Date.now()) {
   const budget = await readD1WriteBudget(controlPlaneDb, now);
-  return { ...budget, allowed: budget.status === 'normal' || budget.status === 'route_postgres' };
+  // Unknown telemetry must not unexpectedly stop existing D1 merchants. Only a
+  // fresh, valid measurement at the explicit pause threshold gates their writes.
+  // Registration routing remains conservative and sends new tenants to PostgreSQL
+  // (or fails closed when PostgreSQL is not ready).
+  return { ...budget, allowed: budget.status !== 'pause_d1' };
 }

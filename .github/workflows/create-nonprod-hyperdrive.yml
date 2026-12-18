@@ -6,7 +6,10 @@ on:
     paths:
       - '.github/workflows/create-nonprod-hyperdrive.yml'
       - 'platform-core/database/postgres/**'
+      - 'platform-core/database/control-plane-migrations/**'
       - 'platform-core/database/tenant-data-backend.js'
+      - 'platform-core/scripts/apply-postgres-invoice-batch-migration.mjs'
+      - 'platform-core/scripts/postgres-invoice-batch-hyperdrive-smoke.mjs'
       - 'platform-core/merchant.js'
       - 'platform-core/worker.js'
       - 'platform-core/package.json'
@@ -229,6 +232,16 @@ jobs:
             `Non-production PostgreSQL login and transactional RLS smoke test succeeded; Hyperdrive config \`${hyperdriveId}\` created. Origin path class=${originPath}; TLS mode metadata=${originTlsMode}. Credentials were not logged.\n`);
           console.log(`Non-production database smoke test and Hyperdrive setup succeeded (config ${hyperdriveId}); no secret values were printed.`);
           NODE
+      - name: Apply PostgreSQL invoice-batch migration 0004 to the isolated non-production database
+        working-directory: platform-core
+        env:
+          SUPABASE_NONPROD_PROJECT_REF: ufozzxbzzkhbktrxuiok
+        run: node scripts/apply-postgres-invoice-batch-migration.mjs --target=nonprod
+      - name: Exercise the real merchant batch endpoint through a remote Worker and Hyperdrive
+        working-directory: platform-core
+        env:
+          HYPERDRIVE_ID: ${{ steps.hyperdrive.outputs.hyperdrive_id }}
+        run: node scripts/postgres-invoice-batch-hyperdrive-smoke.mjs
       - name: Exercise Hyperdrive from an isolated remote Worker preview
         env:
           HYPERDRIVE_ID: ${{ steps.hyperdrive.outputs.hyperdrive_id }}

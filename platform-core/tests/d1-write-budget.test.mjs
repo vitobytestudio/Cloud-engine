@@ -16,7 +16,7 @@ test('D1 account budget routes signups at 60 percent and pauses existing D1 writ
   assert.equal(classifyD1WriteBudget(null), 'unknown');
 });
 
-test('D1 write-budget decisions fail closed on missing, malformed or stale telemetry', async () => {
+test('D1 write-budget measurement fails closed while existing merchants are paused only by a fresh threshold breach', async () => {
   assert.equal((await readD1WriteBudget(dbFor(null), Date.parse(sampledAt))).status, 'unknown');
   assert.equal((await readD1WriteBudget(dbFor(row('normal', 10, 'invalid')), Date.parse(sampledAt))).status, 'unknown');
   assert.equal((await readD1WriteBudget(dbFor(row('normal', 10, '2026-12-16T11:49:00.000Z')), Date.parse(sampledAt))).status, 'unknown');
@@ -24,4 +24,9 @@ test('D1 write-budget decisions fail closed on missing, malformed or stale telem
   assert.equal(denied.allowed, false);
   const allowedDuringNewSignupRouting = await d1TenantWritesAllowed(dbFor(row('route_postgres', 60_000)), Date.parse(sampledAt));
   assert.equal(allowedDuringNewSignupRouting.allowed, true);
+  for (const telemetry of [null, row('normal', 10, 'invalid'), row('normal', 10, '2026-12-16T11:49:00.000Z')]) {
+    const decision = await d1TenantWritesAllowed(dbFor(telemetry), Date.parse(sampledAt));
+    assert.equal(decision.status, 'unknown');
+    assert.equal(decision.allowed, true);
+  }
 });

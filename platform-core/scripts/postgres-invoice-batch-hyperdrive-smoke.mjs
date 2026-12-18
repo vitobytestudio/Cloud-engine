@@ -1,0 +1,220 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdir, open, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import postgres from 'postgres';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const token = process.env.CLOUDFLARE_API_TOKEN || '';
+const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
+const hyperdriveId = process.env.HYPERDRIVE_ID || '';
+const adminUrl = process.env.SAYYER_NONPROD_DATABASE_URL || '';
+const expectedProjectRef = 'ufozzxbzzkhbktrxuiok';
+if (!token || !accountId || !hyperdriveId || !adminUrl) throw new Error('Isolated Hyperdrive integration credentials are incomplete.');
+if (!/^[A-Za-z0-9_-]{8,64}$/u.test(hyperdriveId)) throw new Error('The non-production Hyperdrive ID is malformed.');
+let parsedAdminUrl;
+try { parsedAdminUrl = new URL(adminUrl); } catch { throw new Error('The non-production PostgreSQL connection URL is invalid.'); }
+const parsedLogin = decodeURIComponent(parsedAdminUrl.username);
+const isExpectedDirect = parsedAdminUrl.hostname === `db.${expectedProjectRef}.supabase.co`;
+const isExpectedPooler = parsedAdminUrl.hostname === 'aws-0-eu-west-1.pooler.supabase.com'
+  && parsedLogin.endsWith(`.${expectedProjectRef}`);
+if (!['postgres:', 'postgresql:'].includes(parsedAdminUrl.protocol)
+  || (!isExpectedDirect && !isExpectedPooler)
+  || decodeURIComponent(parsedAdminUrl.pathname.slice(1)) !== 'postgres') {
+  throw new Error('Refusing to run the isolated integration test against a database other than the approved non-production project.');
+}
+const runId = randomUUID();
+const databaseName = `sayyer-it-${runId.replaceAll('-', '').slice(0, 20)}`;
+const slug = `batch-it-${runId.replaceAll('-', '').slice(0, 20)}`;
+const tempDir = path.join(tmpdir(), `sayyer-pg-batch-it-${runId}`);
+const configPath = path.join(tempDir, 'wrangler.postgres-batch-it.toml');
+const logPath = path.join(tempDir, 'wrangler-remote-worker.log');
+const port = 8791;
+let databaseCreated = false;
+let workerProcess;
+let workerLog;
+let storeId;
+let testResult;
+const pgAdmin = postgres(adminUrl, { max: 1, connect_timeout: 15, idle_timeout: 5, ssl: 'require', prepare: false, fetch_types: false });
+
+function wrangler(args, label, allowFailure = false) {
+  const result = spawnSync('npx', ['--yes', 'wrangler@4.173.1', ...args], {
+    cwd: root, env: process.env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+  });
+  if (result.error || (result.status !== 0 && !allowFailure)) {
+    throw new Error(`${label} failed; command output (which may contain account metadata) was suppressed.`);
+  }
+  return { status: result.status, stdout: result.stdout || '' };
+}
+function parseJson(text, label) {
+  try { return JSON.parse(text); } catch { throw new Error(`${label} returned invalid JSON.`); }
+}
+function sqlText(value) { return `'${String(value).replaceAll("'", "''")}'`; }
+async function executeD1(command) {
+  const result = wrangler(['d1', 'execute', 'CONTROL_PLANE_DB', '--remote', '--config', configPath, '--command', command, '--json'], 'D1 integration fixture query');
+  return parseJson(result.stdout, 'D1 integration fixture query');
+}
+async function stopWorker() {
+  if (!workerProcess || workerProcess.exitCode !== null) return;
+  workerProcess.kill('SIGTERM');
+  await Promise.race([new Promise(resolve => workerProcess.once('exit', resolve)), new Promise(resolve => setTimeout(resolve, 5000))]);
+  if (workerProcess.exitCode === null) workerProcess.kill('SIGKILL');
+  workerProcess = null;
+}
+async function requestJson(url, options = {}) {
+  const response = await fetch(url, options);
+  const text = await response.text();
+  let body;
+  try { body = JSON.parse(text); } catch { body = { error: 'invalid_json_response' }; }
+  return { response, body };
+}
+async function startWorker() {
+  workerLog = await open(logPath, 'w', 0o600);
+  workerProcess = spawn('npx', ['--yes', 'wrangler@4.173.1', 'dev', '--remote', '--config', configPath, '--ip', '127.0.0.1', '--port', String(port)], {
+    cwd: root, env: process.env, stdio: ['ignore', workerLog.fd, workerLog.fd],
+  });
+  const baseUrl = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (workerProcess.exitCode !== null) throw new Error('Isolated remote Worker preview exited before becoming ready.');
+    try {
+      const response = await fetch(`${baseUrl}/api/health`);
+      if (response.ok) return baseUrl;
+    } catch { /* wait for remote preview startup */ }
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+  throw new Error('Isolated remote Worker preview did not become ready.');
+}
+
+try {
+  await mkdir(tempDir, { recursive: true, mode: 0o700 });
+  const createResult = wrangler(['d1', 'create', databaseName, '--binding', 'CONTROL_PLANE_DB'], 'Create temporary isolated control-plane D1');
+  if (!createResult.stdout) throw new Error('Cloudflare did not confirm temporary D1 creation.');
+  databaseCreated = true;
+  const inventory = parseJson(wrangler(['d1', 'list', '--json'], 'Resolve temporary D1 binding').stdout, 'D1 inventory');
+  const matches = inventory.filter(record => record?.name === databaseName);
+  const databaseId = matches.length === 1 ? (matches[0].uuid ?? matches[0].database_id) : null;
+  if (typeof databaseId !== 'string' || !/^[0-9a-f-]{32,36}$/iu.test(databaseId)) {
+    throw new Error('The temporary D1 database ID could not be uniquely resolved.');
+  }
+
+  const sessionSecret = randomUUID() + randomUUID();
+  const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "http://127.0.0.1:${port}"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "database/control-plane-migrations"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
+  await writeFile(configPath, config, { mode: 0o600 });
+  wrangler(['d1', 'migrations', 'apply', databaseName, '--remote', '--config', configPath], 'Apply isolated control-plane migrations');
+  const seedSql = `INSERT INTO data_shards (shard_key, state, backend) VALUES ('sayyer-postgres-primary','ready','postgres');
+    UPDATE d1_write_budget SET status='route_postgres', rows_written_24h=60000,
+      route_threshold=60000, pause_threshold=75000, daily_limit=100000,
+      source_database_count=1, sampled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE budget_id='account';`;
+  wrangler(['d1', 'execute', databaseName, '--remote', '--config', configPath, '--command', seedSql], 'Seed isolated PostgreSQL routing fixture');
+
+  const baseUrl = await startWorker();
+  const origin = `http://127.0.0.1:${port}`;
+  const signup = await requestJson(`${baseUrl}/api/merchant/register`, {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slug, displayName: 'Isolated batch test', password: 'isolated-postgres-batch-test-9843' }),
+  });
+  if (signup.response.status !== 201 || signup.body.authenticated !== true) throw new Error(`Merchant registration failed with HTTP ${signup.response.status} (${signup.body.error || 'unexpected_response'}).`);
+  const setCookie = signup.response.headers.get('set-cookie') || '';
+  const cookie = setCookie.split(';', 1)[0];
+  const csrf = signup.body.csrfToken;
+  if (!cookie || !csrf) throw new Error('Merchant registration did not return the test session and CSRF token.');
+  const headers = { Origin: origin, Cookie: cookie, 'X-CSRF-Token': csrf, 'Content-Type': 'application/json' };
+  const createProduct = await requestJson(`${baseUrl}/api/merchant/agent/action`, {
+    method: 'POST', headers, body: JSON.stringify({ action: { type: 'create_product', name: 'Isolated batch product', sku: `IT-${runId.slice(0, 8)}`,
+      description: 'Synthetic integration fixture', unitCode: 'unit', stock: 5, retailPriceMinor: 1250, wholesalePriceMinor: null, costPriceMinor: 700 } }),
+  });
+  if (createProduct.response.status !== 201 || !createProduct.body.productId) throw new Error(`Product fixture creation failed with HTTP ${createProduct.response.status} (${createProduct.body.error || 'unexpected_response'}).`);
+  const productId = createProduct.body.productId;
+  const overviewBefore = await requestJson(`${baseUrl}/api/merchant/overview`, { headers: { Origin: origin, Cookie: cookie } });
+  if (!overviewBefore.response.ok || !Number.isSafeInteger(Number(overviewBefore.body.revision))) throw new Error('Workspace read did not return a numeric revision.');
+  const baseRevision = Number(overviewBefore.body.revision);
+  const invoiceId = randomUUID();
+  const batch = { batchId: randomUUID(), requestId: randomUUID(), baseRevision, invoices: [{
+    invoiceId, type: 'sale', occurredAt: new Date().toISOString(), customerType: 'retail',
+    items: [{ productId, quantity: 2, unitPriceMinor: 1250 }],
+  }] };
+  const firstWrite = await requestJson(`${baseUrl}/api/merchant/invoices/batch`, { method: 'POST', headers, body: JSON.stringify(batch) });
+  if (firstWrite.response.status !== 200 || firstWrite.body.duplicate !== false || firstWrite.body.revision !== baseRevision + 1) {
+    throw new Error(`Invoice batch registration failed with HTTP ${firstWrite.response.status} (${firstWrite.body.error || 'unexpected_response'}).`);
+  }
+  const exactRetry = await requestJson(`${baseUrl}/api/merchant/invoices/batch`, { method: 'POST', headers, body: JSON.stringify(batch) });
+  if (exactRetry.response.status !== 200 || exactRetry.body.duplicate !== true) throw new Error('Exact invoice batch retry was not idempotently acknowledged.');
+
+  const stale = { batchId: randomUUID(), requestId: randomUUID(), baseRevision, invoices: [{
+    invoiceId: randomUUID(), type: 'sale', occurredAt: new Date().toISOString(),
+    items: [{ productId, quantity: 1, unitPriceMinor: 1250 }],
+  }] };
+  const staleWrite = await requestJson(`${baseUrl}/api/merchant/invoices/batch`, { method: 'POST', headers, body: JSON.stringify(stale) });
+  if (staleWrite.response.status !== 409 || staleWrite.body.error !== 'revision_conflict') throw new Error('Stale revision did not return the expected HTTP 409.');
+
+  const atomicBatch = { batchId: randomUUID(), requestId: randomUUID(), baseRevision: baseRevision + 1, invoices: [
+    { invoiceId: randomUUID(), type: 'sale', occurredAt: new Date().toISOString(), items: [{ productId, quantity: 1, unitPriceMinor: 1250 }] },
+    { invoiceId: randomUUID(), type: 'sale', occurredAt: new Date(Date.now() + 1).toISOString(), items: [{ productId, quantity: 100, unitPriceMinor: 1250 }] },
+  ] };
+  const atomicFailure = await requestJson(`${baseUrl}/api/merchant/invoices/batch`, { method: 'POST', headers, body: JSON.stringify(atomicBatch) });
+  if (atomicFailure.response.status !== 409 || atomicFailure.body.error !== 'stock_conflict') throw new Error('Insufficient stock did not reject the entire batch with HTTP 409.');
+  const overviewAfterFailure = await requestJson(`${baseUrl}/api/merchant/overview`, { headers: { Origin: origin, Cookie: cookie } });
+  const stockAfterFailure = overviewAfterFailure.body.products?.find(product => product.product_id === productId)?.stock_on_hand;
+  if (Number(stockAfterFailure) !== 3 || overviewAfterFailure.body.sales?.some(sale => atomicBatch.invoices.some(invoice => invoice.invoiceId === sale.sale_id))) {
+    throw new Error('A rejected multi-invoice batch partially changed stock or appeared in reads.');
+  }
+
+  const voidResult = await requestJson(`${baseUrl}/api/merchant/agent/action`, {
+    method: 'POST', headers, body: JSON.stringify({ action: { type: 'void_sale', recordId: invoiceId } }),
+  });
+  if (voidResult.response.status !== 200 || voidResult.body.recordId !== invoiceId) throw new Error(`Compact invoice return failed with HTTP ${voidResult.response.status} (${voidResult.body.error || 'unexpected_response'}).`);
+  const overviewAfterVoid = await requestJson(`${baseUrl}/api/merchant/overview`, { headers: { Origin: origin, Cookie: cookie } });
+  const returnedInvoice = overviewAfterVoid.body.sales?.find(sale => sale.sale_id === invoiceId);
+  const stockAfterVoid = overviewAfterVoid.body.products?.find(product => product.product_id === productId)?.stock_on_hand;
+  if (returnedInvoice?.status !== 'voided' || Number(stockAfterVoid) !== 5
+    || Number(overviewAfterVoid.body.summary?.completed_sales) !== 0) throw new Error('Workspace reads did not reflect the returned invoice and restored stock.');
+  const trend = await requestJson(`${baseUrl}/api/merchant/analytics?range=year`, { headers: { Origin: origin, Cookie: cookie } });
+  const trendSales = (trend.body.points || []).reduce((sum, point) => sum + Number(point.sales_count || 0), 0);
+  const trendValue = (trend.body.points || []).reduce((sum, point) => sum + Number(point.total_minor || 0), 0);
+  if (!trend.response.ok || trendSales !== 0 || trendValue !== 0) throw new Error('Analytics reads included a returned compact invoice.');
+
+  const storeLookup = await executeD1(`SELECT store_id FROM stores WHERE slug=${sqlText(slug)}`);
+  storeId = storeLookup?.[0]?.results?.[0]?.store_id;
+  if (typeof storeId !== 'string' || storeId.length < 8) throw new Error('The isolated merchant fixture could not be resolved for cleanup.');
+  testResult = { result: 'passed', target: 'nonprod', hyperdrive: 'remote worker binding',
+    cases: ['signup-to-postgres', 'batch-registration', 'exact-retry', 'revision-conflict-409', 'atomic-stock-conflict-409',
+      'compact-return', 'workspace-read', 'analytics-read'] };
+} finally {
+  await stopWorker();
+  if (workerLog) await workerLog.close().catch(() => {});
+  if (!storeId && databaseCreated) {
+    try {
+      const storeLookup = await executeD1(`SELECT store_id FROM stores WHERE slug=${sqlText(slug)}`);
+      storeId = storeLookup?.[0]?.results?.[0]?.store_id;
+    } catch { /* registration may not have created a fixture */ }
+  }
+  if (storeId) {
+    try {
+      await pgAdmin.begin(async tx => {
+        await tx`DELETE FROM tenant_invoice_voids WHERE tenant_id=${storeId}`;
+        await tx`DELETE FROM tenant_invoice_batches WHERE tenant_id=${storeId}`;
+        await tx`DELETE FROM sale_items WHERE tenant_id=${storeId}`;
+        await tx`DELETE FROM purchase_items WHERE tenant_id=${storeId}`;
+        await tx`DELETE FROM inventory_movements WHERE tenant_id=${storeId}`;
+        await tx`DELETE FROM sync_receipts WHERE tenant_id=${storeId}`;
+        await tx`DELETE FROM tenant_audit_events WHERE tenant_id=${storeId}`;
+        await tx`DELETE FROM sales WHERE tenant_id=${storeId}`;
+        await tx`DELETE FROM purchases WHERE tenant_id=${storeId}`;
+        await tx`DELETE FROM products WHERE tenant_id=${storeId}`;
+        await tx`DELETE FROM tenant_state WHERE tenant_id=${storeId}`;
+      });
+    } catch { console.error('Synthetic PostgreSQL tenant cleanup failed; review only this non-production smoke tenant before re-running.'); process.exitCode = 1; }
+  }
+  if (databaseCreated) {
+    try {
+      wrangler(['d1', 'delete', databaseName, '--skip-confirmation'], 'Delete temporary isolated control-plane D1');
+      const inventory = parseJson(wrangler(['d1', 'list', '--json'], 'Verify temporary D1 cleanup').stdout, 'D1 inventory');
+      if (inventory.some(record => record?.name === databaseName)) throw new Error('Temporary D1 database remains in account inventory.');
+    } catch { console.error('Temporary isolated D1 cleanup did not verify; review the unique sayyer-it database name in the GitHub run summary.'); process.exitCode = 1; }
+  }
+  await pgAdmin.end({ timeout: 5 }).catch(() => {});
+  await rm(tempDir, { recursive: true, force: true });
+}
+if (testResult && process.exitCode !== 1) console.log(JSON.stringify({ ...testResult, cleanup: 'verified' }));
