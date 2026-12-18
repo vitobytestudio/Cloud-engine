@@ -73,17 +73,20 @@ async function stopWorker() {
   if (workerLog) { await workerLog.close().catch(() => {}); workerLog = null; }
 }
 let currentPhase = 'integration setup';
+let lastRequestElapsedMs = null;
 async function requestJson(url, options = {}) {
   const startedAt = Date.now();
   try {
     const response = await fetch(url, { ...options, signal: options.signal || AbortSignal.timeout(60_000) });
     const text = await response.text();
+    lastRequestElapsedMs = Date.now() - startedAt;
     let body;
     try { body = JSON.parse(text); } catch { body = { error: 'invalid_json_response' }; }
     console.log(`request-timing:${currentPhase}:status=${response.status}:elapsed_ms=${Date.now() - startedAt}`);
     return { response, body };
   } catch (error) {
-    console.error(`request-timing:${currentPhase}:error=${error?.name || 'Error'}:elapsed_ms=${Date.now() - startedAt}`);
+    lastRequestElapsedMs = Date.now() - startedAt;
+    console.error(`request-timing:${currentPhase}:error=${error?.name || 'Error'}:elapsed_ms=${lastRequestElapsedMs}`);
     throw error;
   }
 }
@@ -219,15 +222,15 @@ try {
       .replace(/[\r\n\t]+/gu, ' ').slice(0, 1200);
     chain.push(`${current.name || 'Error'}${code}: ${message}`);
   }
-  const diagnostic = `phase=${currentPhase}; ${chain.join(' <- ')}`;
-  console.error(`Non-production Hyperdrive endpoint smoke failed: ${diagnostic}`);
+  let previewTrace = [];
   try {
-    const previewTrace = (await readFile(logPath, 'utf8')).split(/\r?\n/u)
+    previewTrace = (await readFile(logPath, 'utf8')).split(/\r?\n/u)
       .filter(line => line.includes('integration-register:'))
       .slice(-80);
-    if (previewTrace.length) console.error(`Remote Worker registration trace:\n${previewTrace.join('\n')}`);
-    else console.error('Remote Worker registration trace: no integration phase markers were emitted by the preview.');
-  } catch { console.error('Remote Worker registration trace: preview log could not be read.'); }
+  } catch { /* best-effort preview logs only */ }
+  const traceSummary = previewTrace.length ? `; worker_trace=${previewTrace.join('|').slice(-5000)}` : '; worker_trace=not_emitted_by_preview';
+  const diagnostic = `phase=${currentPhase}; request_elapsed_ms=${lastRequestElapsedMs ?? 'unavailable'}; ${chain.join(' <- ')}${traceSummary}`;
+  console.error(`Non-production Hyperdrive endpoint smoke failed: ${diagnostic}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
     await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY,
       `\n## Hyperdrive invoice-batch smoke diagnostic\n\n\`${diagnostic.replaceAll('`', "'")}\`\n`);
