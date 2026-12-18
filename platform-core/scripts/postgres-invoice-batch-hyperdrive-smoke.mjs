@@ -132,9 +132,9 @@ async function startWorker() {
 }
 
 try {
-  const workerOrigin = await startOriginProbe();
   await mkdir(tempDir, { recursive: true, mode: 0o700 });
   await mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
+  const workerOrigin = await startOriginProbe();
   const createResult = wrangler(['d1', 'create', databaseName, '--binding', 'CONTROL_PLANE_DB'], 'Create temporary isolated control-plane D1');
   if (!createResult.stdout) throw new Error('Cloudflare did not confirm temporary D1 creation.');
   databaseCreated = true;
