@@ -72,8 +72,9 @@ async function stopWorker() {
   workerProcess = null;
   if (workerLog) { await workerLog.close().catch(() => {}); workerLog = null; }
 }
+let currentPhase = 'integration setup';
 async function requestJson(url, options = {}) {
-  const response = await fetch(url, options);
+  const response = await fetch(url, { ...options, signal: options.signal || AbortSignal.timeout(60_000) });
   const text = await response.text();
   let body;
   try { body = JSON.parse(text); } catch { body = { error: 'invalid_json_response' }; }
@@ -119,8 +120,10 @@ try {
       source_database_count=1, sampled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE budget_id='account';`;
   wrangler(['d1', 'execute', databaseName, '--remote', '--config', configPath, '--command', seedSql], 'Seed isolated PostgreSQL routing fixture');
 
+  currentPhase = 'remote Worker preview startup';
   const baseUrl = await startWorker();
   const origin = baseUrl;
+  currentPhase = 'merchant registration through Worker';
   const signup = await requestJson(`${baseUrl}/api/merchant/register`, {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ slug, displayName: 'Isolated batch test', password: 'isolated-postgres-batch-test-9843' }),
@@ -131,12 +134,14 @@ try {
   const csrf = signup.body.csrfToken;
   if (!cookie || !csrf) throw new Error('Merchant registration did not return the test session and CSRF token.');
   const headers = { Origin: origin, Cookie: cookie, 'X-CSRF-Token': csrf, 'Content-Type': 'application/json' };
+  currentPhase = 'create product fixture';
   const createProduct = await requestJson(`${baseUrl}/api/merchant/agent/action`, {
     method: 'POST', headers, body: JSON.stringify({ action: { type: 'create_product', name: 'Isolated batch product', sku: `IT-${runId.slice(0, 8)}`,
       description: 'Synthetic integration fixture', unitCode: 'unit', stock: 5, retailPriceMinor: 1250, wholesalePriceMinor: null, costPriceMinor: 700 } }),
   });
   if (createProduct.response.status !== 201 || !createProduct.body.productId) throw new Error(`Product fixture creation failed with HTTP ${createProduct.response.status} (${createProduct.body.error || 'unexpected_response'}).`);
   const productId = createProduct.body.productId;
+  currentPhase = 'read initial workspace revision';
   const overviewBefore = await requestJson(`${baseUrl}/api/merchant/overview`, { headers: { Origin: origin, Cookie: cookie } });
   if (!overviewBefore.response.ok || !Number.isSafeInteger(Number(overviewBefore.body.revision))) throw new Error('Workspace read did not return a numeric revision.');
   const baseRevision = Number(overviewBefore.body.revision);
@@ -145,10 +150,12 @@ try {
     invoiceId, type: 'sale', occurredAt: new Date().toISOString(), customerType: 'retail',
     items: [{ productId, quantity: 2, unitPriceMinor: 1250 }],
   }] };
+  currentPhase = 'invoice batch registration';
   const firstWrite = await requestJson(`${baseUrl}/api/merchant/invoices/batch`, { method: 'POST', headers, body: JSON.stringify(batch) });
   if (firstWrite.response.status !== 200 || firstWrite.body.duplicate !== false || firstWrite.body.revision !== baseRevision + 1) {
     throw new Error(`Invoice batch registration failed with HTTP ${firstWrite.response.status} (${firstWrite.body.error || 'unexpected_response'}).`);
   }
+  currentPhase = 'exact batch retry';
   const exactRetry = await requestJson(`${baseUrl}/api/merchant/invoices/batch`, { method: 'POST', headers, body: JSON.stringify(batch) });
   if (exactRetry.response.status !== 200 || exactRetry.body.duplicate !== true) throw new Error('Exact invoice batch retry was not idempotently acknowledged.');
 
@@ -156,6 +163,7 @@ try {
     invoiceId: randomUUID(), type: 'sale', occurredAt: new Date().toISOString(),
     items: [{ productId, quantity: 1, unitPriceMinor: 1250 }],
   }] };
+  currentPhase = 'stale revision conflict';
   const staleWrite = await requestJson(`${baseUrl}/api/merchant/invoices/batch`, { method: 'POST', headers, body: JSON.stringify(stale) });
   if (staleWrite.response.status !== 409 || staleWrite.body.error !== 'revision_conflict') throw new Error('Stale revision did not return the expected HTTP 409.');
 
@@ -163,23 +171,28 @@ try {
     { invoiceId: randomUUID(), type: 'sale', occurredAt: new Date().toISOString(), items: [{ productId, quantity: 1, unitPriceMinor: 1250 }] },
     { invoiceId: randomUUID(), type: 'sale', occurredAt: new Date(Date.now() + 1).toISOString(), items: [{ productId, quantity: 100, unitPriceMinor: 1250 }] },
   ] };
+  currentPhase = 'atomic stock conflict';
   const atomicFailure = await requestJson(`${baseUrl}/api/merchant/invoices/batch`, { method: 'POST', headers, body: JSON.stringify(atomicBatch) });
   if (atomicFailure.response.status !== 409 || atomicFailure.body.error !== 'stock_conflict') throw new Error('Insufficient stock did not reject the entire batch with HTTP 409.');
+  currentPhase = 'verify atomic rollback reads';
   const overviewAfterFailure = await requestJson(`${baseUrl}/api/merchant/overview`, { headers: { Origin: origin, Cookie: cookie } });
   const stockAfterFailure = overviewAfterFailure.body.products?.find(product => product.product_id === productId)?.stock_on_hand;
   if (Number(stockAfterFailure) !== 3 || overviewAfterFailure.body.sales?.some(sale => atomicBatch.invoices.some(invoice => invoice.invoiceId === sale.sale_id))) {
     throw new Error('A rejected multi-invoice batch partially changed stock or appeared in reads.');
   }
 
+  currentPhase = 'return compact invoice';
   const voidResult = await requestJson(`${baseUrl}/api/merchant/agent/action`, {
     method: 'POST', headers, body: JSON.stringify({ action: { type: 'void_sale', recordId: invoiceId } }),
   });
   if (voidResult.response.status !== 200 || voidResult.body.recordId !== invoiceId) throw new Error(`Compact invoice return failed with HTTP ${voidResult.response.status} (${voidResult.body.error || 'unexpected_response'}).`);
+  currentPhase = 'verify return workspace reads';
   const overviewAfterVoid = await requestJson(`${baseUrl}/api/merchant/overview`, { headers: { Origin: origin, Cookie: cookie } });
   const returnedInvoice = overviewAfterVoid.body.sales?.find(sale => sale.sale_id === invoiceId);
   const stockAfterVoid = overviewAfterVoid.body.products?.find(product => product.product_id === productId)?.stock_on_hand;
   if (returnedInvoice?.status !== 'voided' || Number(stockAfterVoid) !== 5
     || Number(overviewAfterVoid.body.summary?.completed_sales) !== 0) throw new Error('Workspace reads did not reflect the returned invoice and restored stock.');
+  currentPhase = 'verify analytics after return';
   const trend = await requestJson(`${baseUrl}/api/merchant/analytics?range=year`, { headers: { Origin: origin, Cookie: cookie } });
   const trendSales = (trend.body.points || []).reduce((sum, point) => sum + Number(point.sales_count || 0), 0);
   const trendValue = (trend.body.points || []).reduce((sum, point) => sum + Number(point.total_minor || 0), 0);
@@ -199,7 +212,7 @@ try {
       .replace(/[\r\n\t]+/gu, ' ').slice(0, 1200);
     chain.push(`${current.name || 'Error'}${code}: ${message}`);
   }
-  const diagnostic = chain.join(' <- ');
+  const diagnostic = `phase=${currentPhase}; ${chain.join(' <- ')}`;
   console.error(`Non-production Hyperdrive endpoint smoke failed: ${diagnostic}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
     await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY,
