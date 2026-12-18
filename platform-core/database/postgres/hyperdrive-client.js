@@ -17,7 +17,7 @@ function safeErrorLabel(error) {
     const detail = message.replace(/postgres(?:ql)?:\/\/[^\s]+/giu, '[db-url]')
       .replace(/'[^']*'/gu, '[value]').replace(/\b[a-f0-9-]{16,}\b/giu, '[id]')
       .replace(/[^a-z0-9 ]/gu, ' ').trim().replace(/\s+/gu, '_').slice(0, 40);
-    chain.push(sqlState || `${category}${detail ? `_${detail}` : ''}`);
+    chain.push(sqlState ? `${sqlState}${detail ? `_${detail}` : ''}` : `${category}${detail ? `_${detail}` : ''}`);
   }
   return chain.join('_').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 48) || 'unknown';
 }
