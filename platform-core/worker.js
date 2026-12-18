@@ -520,24 +520,6 @@ async function expireDueAccess(env) {
 async function route(request, env) {
   const url = new URL(request.url);
   if (url.pathname === '/api/health' && request.method === 'GET') return json({ status: 'ok' });
-  if (env.HYPERDRIVE_INTEGRATION_SMOKE === 'true' && url.pathname === '/api/__integration/hyperdrive-direct'
-    && request.method === 'POST' && env.HYPERDRIVE_INTEGRATION_TOKEN
-    && request.headers.get('Authorization') === `Bearer ${env.HYPERDRIVE_INTEGRATION_TOKEN}`) {
-    const startedAt = Date.now();
-    let client;
-    try {
-      const { default: postgres } = await import('postgres');
-      client = postgres(env.TENANT_POSTGRES.connectionString, {
-        max: 1, connect_timeout: 10, idle_timeout: 5, prepare: false, fetch_types: false,
-      });
-      const result = await client.unsafe('SELECT 1 AS ready');
-      return json({ ready: Number(result[0]?.ready) === 1, elapsedMs: Date.now() - startedAt });
-    } catch (error) {
-      const code = /^[0-9A-Z]{5}$/u.test(String(error?.code || '')) ? error.code : null;
-      const name = /^[A-Za-z]+Error$/u.test(String(error?.name || '')) ? error.name : 'Error';
-      return json({ ready: false, error: name, code, elapsedMs: Date.now() - startedAt }, 503);
-    } finally { if (client) await client.end({ timeout: 1 }).catch(() => {}); }
-  }
   if (url.pathname.startsWith('/api/merchant/')) return handleMerchantApi(request, env, url.pathname);
   if (url.pathname === '/api/admin/login' && request.method === 'POST') {
     return handleLogin(request, env, Math.floor(Date.now() / 1000));

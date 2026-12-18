@@ -11,7 +11,7 @@ The control plane stores one account-wide `d1_write_budget` row. A GitHub Action
 | `>= 75,000` | `pause_d1` (legacy label) | Stay on configured D1; no automatic PostgreSQL assignment | Writes allowed; alert/review only |
 | Missing, stale, invalid, or incomplete telemetry | `unknown` | Stay on configured D1; fail explicitly only if no ready D1 binding exists | Writes allowed; alert/review only |
 
-The 60k, 75k, and 100k values are account-level planning signals, not provider guarantees. Runtime does not automatically route tenants to PostgreSQL or return a threshold-triggered 503. PostgreSQL compact batch sync is not activated for signup routing. Operators must monitor account usage and plan limits and decide capacity changes before the provider limit is reached; the planning ceiling is not a promise that workloads under it are safe.
+The 60k, 75k, and 100k values are account-level planning signals, not provider guarantees. The `route_postgres` status string remains only because older control-plane schemas encode it; runtime does not route to another backend or return a threshold-triggered 503. Operators must monitor account usage and plan limits and decide capacity changes before the provider limit is reached; the planning ceiling is not a promise that workloads under it are safe.
 
 ## Safety and rollout
 

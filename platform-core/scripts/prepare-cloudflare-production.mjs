@@ -5,18 +5,10 @@ const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
 const apiToken = process.env.CLOUDFLARE_API_TOKEN;
 if (!accountId || !apiToken) throw new Error('Cloudflare deployment credentials are not configured.');
 
-const postgresShardApproved = process.env.SAYYER_POSTGRES_SHARD_APPROVED === 'yes';
-const hyperdriveId = process.env.CLOUDFLARE_HYPERDRIVE_ID;
 const initialShardKey = process.env.SAYYER_INITIAL_TENANT_SHARD_KEY || 'sayyer-primary';
-if (!/^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$/u.test(initialShardKey)) {
-  throw new Error('Configured initial tenant shard key is invalid.');
-}
-if (postgresShardApproved
-  && (!hyperdriveId || !/^[A-Za-z0-9_-]{8,64}$/u.test(hyperdriveId))) {
-  throw new Error('A PostgreSQL binding requires explicit approval and a valid Hyperdrive ID.');
-}
-if (!postgresShardApproved && initialShardKey.startsWith('sayyer-postgres-')) {
-  throw new Error('PostgreSQL shard routing is disabled; D1 remains the safe default.');
+if (!/^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$/u.test(initialShardKey)
+  || initialShardKey.startsWith('sayyer-postgres-')) {
+  throw new Error('Production tenant shard must be a valid D1 shard key.');
 }
 
 const apiRoot = `https://api.cloudflare.com/client/v4/accounts/${accountId}`;
@@ -90,9 +82,6 @@ if (typeof tenantCache?.id !== 'string' || !/^[a-f0-9-]{32,36}$/iu.test(tenantCa
   throw new Error('Cloudflare did not return a valid tenant-cache KV namespace id.');
 }
 const origin = `https://${workerName}.${subdomain}.workers.dev`;
-const hyperdriveBinding = postgresShardApproved
-  ? `\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`
-  : '';
 const config = `name = "${workerName}"
 main = "worker.js"
 compatibility_date = "2026-11-29"
@@ -134,7 +123,7 @@ migrations_dir = "database/tenant-shard-migrations"
 [[kv_namespaces]]
 binding = "TENANT_CACHE"
 id = "${tenantCache.id}"
-${hyperdriveBinding}`;
+`;
 const root = path.resolve('platform-core');
 await writeFile(path.join(root, 'wrangler.production.generated.toml'), config, { mode: 0o600 });
 if (process.env.GITHUB_OUTPUT) {

@@ -1,12 +1,9 @@
-import { tenantPostgresConnectionString, withHyperdriveClient } from './postgres/hyperdrive-client.js';
-import { deleteTenantState, ensureTenantState } from './postgres/tenant-repository.js';
 import { readD1WriteBudget } from './d1-write-budget.js';
-import { recordRegistrationTrace } from './registration-trace.js';
 
 const D1_BINDING_PATTERN = /^TENANT_DATA_DB(?:_[A-Z0-9]{1,8})?$/u;
 
 export function tenantDataBackendConfigured(env, backend = 'd1', bindingName = 'TENANT_DATA_DB') {
-  if (backend === 'postgres') return Boolean(tenantPostgresConnectionString(env));
+  if (backend === 'postgres') return false;
   if (backend === 'd1') {
     const name = bindingName || 'TENANT_DATA_DB';
     return D1_BINDING_PATTERN.test(name) && Boolean(env?.[name]);
@@ -74,57 +71,23 @@ export async function selectTenantD1Shard(env, tenantId) {
   return candidates[stableShardIndex(tenantId, candidates.length)];
 }
 
-export async function selectReadyPostgresTenantShard(env, runWithPostgres = withHyperdriveClient, startedAt = Date.now()) {
-  const trace = stage => recordRegistrationTrace(env, `postgres-selector-${stage}`, startedAt);
-  if (!env?.CONTROL_PLANE_DB || !tenantDataBackendConfigured(env, 'postgres')) return null;
-  await trace('before-shard-d1');
-  const result = await env.CONTROL_PLANE_DB.prepare(`SELECT shard_key, backend
-    FROM data_shards WHERE state = 'ready' AND backend = 'postgres' ORDER BY shard_key LIMIT 1`).first();
-  await trace('after-shard-d1');
-  if (!result) return null;
-  try {
-    await trace('before-hyperdrive-schema-probe');
-    const schema = await runWithPostgres(env, client => client.query(`SELECT
-      to_regclass('public.tenant_invoice_batches') IS NOT NULL AS batches_ready,
-      to_regclass('public.tenant_invoice_voids') IS NOT NULL AS returns_ready`));
-    await trace('after-hyperdrive-schema-probe');
-    if (schema.rows[0]?.batches_ready !== true || schema.rows[0]?.returns_ready !== true) return null;
-  } catch (error) {
-    await trace(`hyperdrive-schema-probe-failed-${String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 24)}`);
-    return null;
-  }
-  return { ...result, binding_name: 'TENANT_POSTGRES' };
-}
-
-export async function selectTenantShardForRegistration(env, tenantId, startedAt = Date.now()) {
-  const trace = stage => recordRegistrationTrace(env, `shard-selector-${stage}`, startedAt);
-  await trace('before-budget-d1');
-  const budget = await readD1WriteBudget(env?.CONTROL_PLANE_DB);
-  await trace(`after-budget-d1-${budget.status}`);
-  // PostgreSQL invoice-batch synchronization is not enabled for merchants yet.
-  // Keep all automatic registrations on a configured D1 shard regardless of
-  // advisory account thresholds; never assign a new tenant to an inactive path.
-  await trace('before-d1-shard-list');
+export async function selectTenantShardForRegistration(env, tenantId) {
+  await readD1WriteBudget(env?.CONTROL_PLANE_DB);
+  // Production tenant storage is D1-only. Keep registration on a configured D1
+  // shard regardless of advisory account thresholds and never select a legacy backend.
   const d1Shard = await selectTenantD1Shard(env, tenantId);
-  await trace(`after-d1-shard-list-${d1Shard ? 'found' : 'empty'}`);
   if (d1Shard) return d1Shard;
   throw new Error('tenant_d1_shard_unavailable');
 }
 
 export async function initializeTenantData(env, tenantId, backend = 'd1', bindingName = 'TENANT_DATA_DB') {
-  if (backend === 'postgres') {
-    return withHyperdriveClient(env, client => ensureTenantState(client, tenantId));
-  }
-  if (!tenantDataBackendConfigured(env, backend, bindingName)) throw new Error('tenant_data_unavailable');
+  if (backend !== 'd1' || !tenantDataBackendConfigured(env, backend, bindingName)) throw new Error('tenant_data_unavailable');
   return env[bindingName || 'TENANT_DATA_DB'].prepare('INSERT INTO tenant_state (tenant_id) VALUES (?1)')
     .bind(tenantId).run();
 }
 
 export async function removeTenantDataRegistry(env, tenantId, backend = 'd1', bindingName = 'TENANT_DATA_DB') {
-  if (backend === 'postgres') {
-    return withHyperdriveClient(env, client => deleteTenantState(client, tenantId));
-  }
-  if (!tenantDataBackendConfigured(env, backend, bindingName)) throw new Error('tenant_data_unavailable');
+  if (backend !== 'd1' || !tenantDataBackendConfigured(env, backend, bindingName)) throw new Error('tenant_data_unavailable');
   return env[bindingName || 'TENANT_DATA_DB'].prepare('DELETE FROM tenant_state WHERE tenant_id = ?1')
     .bind(tenantId).run();
 }

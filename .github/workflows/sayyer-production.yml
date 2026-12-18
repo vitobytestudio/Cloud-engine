@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Deploy, inspect read-only production D1 usage, run isolated D1 probes or AI checks, or explicitly retire sayyer-platform
+        description: Deploy D1-only production, inspect read-only D1 usage, run isolated D1 probes or AI checks, or explicitly retire sayyer-platform
         type: choice
         required: true
         default: deploy
@@ -29,11 +29,10 @@ on:
           - d1-inventory-audit
           - d1-drill-cleanup
           - d1-capacity-probe
-          - supabase-production-audit
           - retire-legacy-worker
           - admin-route-check
       confirm_invoice_batch_migrations:
-        description: Explicitly approve production D1 and PostgreSQL migrations/routing plus Worker deploy after isolated validation and backup review
+        description: Explicitly approve production D1 schema migrations plus Worker deploy after validation and backup review
         type: boolean
         required: false
         default: false
@@ -92,7 +91,6 @@ jobs:
         id: prepare
         env:
           SAYYER_WORKER_NAME: sayyer
-          SAYYER_POSTGRES_SHARD_APPROVED: 'no'
           SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
       - name: Check production control-plane schema and initial shard
@@ -299,7 +297,7 @@ jobs:
     if: ${{ always() && needs.d1-capacity-probe.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-capacity-probe' }}
     needs: d1-capacity-probe
     runs-on: ubuntu-latest
-    name: "D1 measured ${{ needs.d1-capacity-probe.outputs.compact_rows_written }} rows; at 500 invoices/merchant: ${{ needs.d1-capacity-probe.outputs.rows_per_merchant_500 }} rows/merchant, approx ${{ needs.d1-capacity-probe.outputs.merchants_at_100k_500 }} merchants at 100k"
+    name: "D1 ${{ needs.d1-capacity-probe.outputs.compact_rows_written }} rows; batch breakdown rev=${{ needs.d1-capacity-probe.outputs.rows_per_batch_revision_fence }}, stock=${{ needs.d1-capacity-probe.outputs.rows_per_batch_stock }}, payload=${{ needs.d1-capacity-probe.outputs.rows_per_batch_payload }}, legacy=${{ needs.d1-capacity-probe.outputs.rows_per_batch_legacy }}; 500/day=${{ needs.d1-capacity-probe.outputs.rows_per_merchant_500 }} rows/merchant; 100k≈${{ needs.d1-capacity-probe.outputs.merchants_at_100k_500 }} merchants"
     steps:
       - name: Surface verified managed-D1 results
         env:
@@ -325,24 +323,6 @@ jobs:
             echo "- Invoice-only projection for 1,000 merchants (does not include other platform writes): 200/day = ${PROJECTION_200}; 240/day = ${PROJECTION_240}; 280/day = ${PROJECTION_280}; 400/day = ${PROJECTION_400} rows/day."
             echo "- At 500 invoices/merchant/day: ${ROWS_PER_MERCHANT_500} rows per merchant; approximately ${MERCHANTS_AT_100K_500} merchants reach the 100k planning budget (invoice writes only)."
           } >> "$GITHUB_STEP_SUMMARY"
-
-  supabase-production-audit:
-    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'supabase-production-audit') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    env:
-      GITHUB_TOKEN: ${{ github.token }}
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN || secrets.SUPABASE_MANAGEMENT_TOKEN || secrets.SUPABASE_MANAGEMENT_API_TOKEN || secrets.SUPABASE_PROJECT_ACCESS_TOKEN || secrets.SUPABASE_API_TOKEN || secrets.SUPABASE_TOKEN || secrets.SUPABASE_PAT || secrets.SUPABASE_PERSONAL_ACCESS_TOKEN || secrets.SUPABASE_ADMIN_TOKEN }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Read Supabase plan, network restrictions, and backup evidence without exposing secrets
-        run: node platform-core/scripts/audit-supabase-production-gates.mjs
 
   retire-legacy-worker:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'retire-legacy-worker' }}
@@ -399,24 +379,8 @@ jobs:
           }
           NODE
 
-  postgres-integration-check:
-    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[postgres-integration-only]') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Run deterministic schema, tenant, security, and Worker tests
-        working-directory: platform-core
-        run: npm ci --no-audit --no-fund && npm run check
-      - name: Compile Worker without deploying
-        working-directory: platform-core
-        run: npx --yes wrangler@4.173.1 deploy --dry-run --config wrangler.worker.local.toml
-
   deploy:
-    if: ${{ github.event_name != 'schedule' && (github.event_name != 'push' || (!contains(github.event.head_commit.message, '[ai-smoke-only]') && !contains(github.event.head_commit.message, '[d1-capacity-probe-only]') && !contains(github.event.head_commit.message, '[postgres-integration-only]'))) && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'ai-smoke' && inputs.mode != 'free-model-scan' && inputs.mode != 'capacity-probe' && inputs.mode != 'database-health' && inputs.mode != 'backup-restore-drill' && inputs.mode != 'd1-inventory-audit' && inputs.mode != 'd1-drill-cleanup' && inputs.mode != 'd1-capacity-probe' && inputs.mode != 'supabase-production-audit' && inputs.mode != 'retire-legacy-worker' && inputs.mode != 'admin-route-check')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -426,8 +390,6 @@ jobs:
       PLATFORM_ADMIN_TOTP_SECRET: ${{ secrets.PLATFORM_ADMIN_TOTP_SECRET }}
       PLATFORM_SESSION_SECRET: ${{ secrets.PLATFORM_SESSION_SECRET }}
       PLATFORM_FIELD_ENCRYPTION_KEY_V1: ${{ secrets.PLATFORM_FIELD_ENCRYPTION_KEY_V1 }}
-      SUPABASE_PRODUCTION_PROJECT_REF: ${{ secrets.SUPABASE_PRODUCTION_PROJECT_REF }}
-      SAYYER_PRODUCTION_ADMIN_DATABASE_URL: ${{ secrets.SAYYER_PRODUCTION_ADMIN_DATABASE_URL }}
     steps:
       - uses: actions/checkout@v4
       - name: Require explicit approval before production invoice-batch migration
@@ -456,11 +418,6 @@ jobs:
           if (session && Buffer.byteLength(session, 'utf8') < 32) throw new Error('Session secret must contain at least 32 UTF-8 bytes.');
           if (totp && !/^[A-Z2-7]{16,128}$/iu.test(totp)) throw new Error('Optional TOTP secret must be a base32 seed.');
           if (encodedKey && Buffer.byteLength(encodedKey, 'utf8') < 32) throw new Error('Field encryption key material must contain at least 32 UTF-8 bytes.');
-          const projectRef = process.env.SUPABASE_PRODUCTION_PROJECT_REF || '';
-          const databaseUrl = process.env.SAYYER_PRODUCTION_ADMIN_DATABASE_URL || '';
-          if (!/^[a-z0-9]{20}$/u.test(projectRef) || projectRef === 'ufozzxbzzkhbktrxuiok' || !databaseUrl) {
-            throw new Error('A separate production Supabase project reference and migration connection are required; non-production credentials are not accepted.');
-          }
           if (!encodedKey) console.log('No GitHub field key supplied; the deployment will preserve the existing Worker key or initialize one once without printing it.');
           NODE
       - name: Verify Cloudflare access
@@ -470,52 +427,12 @@ jobs:
           curl --silent --show-error --fail \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             https://api.cloudflare.com/client/v4/user/tokens/verify >/dev/null
-      - name: Resolve the verified Sayyer PostgreSQL binding without exposing its connection
-        id: hyperdrive
-        shell: bash
-        run: |
-          set -euo pipefail
-          node --input-type=module <<'NODE'
-          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
-          const token = process.env.CLOUDFLARE_API_TOKEN;
-          const projectRef = process.env.SUPABASE_PRODUCTION_PROJECT_REF;
-          if (!accountId || !token || !projectRef || !/^[a-z0-9]{20}$/u.test(projectRef)
-            || projectRef === 'ufozzxbzzkhbktrxuiok') throw new Error('A distinct production Hyperdrive project is not configured.');
-          const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/hyperdrive/configs`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          const payload = await response.json().catch(() => ({}));
-          if (!response.ok || payload.success !== true || !Array.isArray(payload.result)) {
-            throw new Error(`Cloudflare Hyperdrive lookup failed safely (HTTP ${response.status}).`);
-          }
-          const config = payload.result.find(item => item.name === 'sayyer-production-pg');
-          const origin = config?.origin;
-          const directHost = `db.${projectRef}.supabase.co`;
-          const expectedRuntime = `sayyer_runtime.${projectRef}`;
-          const originMatches = origin?.host === directHost
-            || (origin?.host === 'aws-0-eu-west-1.pooler.supabase.com' && origin?.user === expectedRuntime);
-          if (!config || typeof config.id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/u.test(config.id)
-            || !originMatches || origin.database !== 'postgres'
-            || String(origin.user || '').split('.')[0] !== 'sayyer_runtime') {
-            throw new Error('A dedicated sayyer-production-pg binding for the approved production Supabase project and least-privilege login is required.');
-          }
-          await import('node:fs/promises').then(({ appendFile }) => appendFile(process.env.GITHUB_OUTPUT, `hyperdrive_id=${config.id}${String.fromCharCode(10)}`));
-          console.log('Verified the dedicated Sayyer PostgreSQL Hyperdrive binding; connection details suppressed.');
-          NODE
       - name: Prepare dedicated D1 databases and production Worker bindings
         id: prepare
         env:
           SAYYER_WORKER_NAME: sayyer
-          SAYYER_POSTGRES_SHARD_APPROVED: 'yes'
           SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
-          CLOUDFLARE_HYPERDRIVE_ID: ${{ steps.hyperdrive.outputs.hyperdrive_id }}
         run: node platform-core/scripts/prepare-cloudflare-production.mjs
-      - name: Apply and verify PostgreSQL invoice-batch migration 0004 and runtime grants
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_invoice_batch_migrations == true }}
-        working-directory: platform-core
-        env:
-          CONFIRM_PRODUCTION_POSTGRES_MIGRATION: ${{ inputs.confirm_invoice_batch_migrations }}
-        run: node scripts/apply-postgres-invoice-batch-migration.mjs --target=production
       - name: Preserve or initialize the Worker field-encryption key without exposing it
         shell: bash
         working-directory: platform-core
@@ -549,9 +466,15 @@ jobs:
           npx --yes wrangler@4.173.1 d1 migrations apply sayyer-tenant-shard-02 --remote --config wrangler.production.generated.toml
           npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state, backend, binding_name) VALUES ('sayyer-primary', 'ready', 'd1', 'TENANT_DATA_DB')"
           npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state, backend, binding_name) VALUES ('sayyer-d1-02', 'ready', 'd1', 'TENANT_DATA_DB_02')"
-          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state, backend) VALUES ('sayyer-postgres-primary', 'ready', 'postgres')"
-          shard_check=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT SUM(CASE WHEN shard_key='sayyer-primary' AND backend='d1' AND binding_name='TENANT_DATA_DB' THEN 1 ELSE 0 END) AS primary_ok, SUM(CASE WHEN shard_key='sayyer-d1-02' AND backend='d1' AND binding_name='TENANT_DATA_DB_02' THEN 1 ELSE 0 END) AS secondary_ok, SUM(CASE WHEN shard_key='sayyer-postgres-primary' AND backend='postgres' THEN 1 ELSE 0 END) AS postgres_ok FROM data_shards WHERE state='ready' AND shard_key IN ('sayyer-primary','sayyer-d1-02','sayyer-postgres-primary');" --json | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const row=JSON.parse(input)?.[0]?.results?.[0]; if(row?.primary_ok!==1 || row?.secondary_ok!==1 || row?.postgres_ok!==1) process.exit(1); process.stdout.write("ready")')
+          shard_check=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT SUM(CASE WHEN shard_key='sayyer-primary' AND backend='d1' AND binding_name='TENANT_DATA_DB' THEN 1 ELSE 0 END) AS primary_ok, SUM(CASE WHEN shard_key='sayyer-d1-02' AND backend='d1' AND binding_name='TENANT_DATA_DB_02' THEN 1 ELSE 0 END) AS secondary_ok FROM data_shards WHERE state='ready' AND shard_key IN ('sayyer-primary','sayyer-d1-02');" --json | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const row=JSON.parse(input)?.[0]?.results?.[0]; if(row?.primary_ok!==1 || row?.secondary_ok!==1) process.exit(1); process.stdout.write("ready")')
           [[ "$shard_check" == ready ]]
+      - name: Verify every active tenant assignment is on D1
+        working-directory: platform-core
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT COUNT(*) AS non_d1_assignments FROM store_shard_assignments a JOIN data_shards d ON d.shard_key=a.shard_key WHERE a.retired_at IS NULL AND d.backend <> 'd1';" --json)
+          printf '%s' "$result" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const row=JSON.parse(input)?.[0]?.results?.[0]; if(!row || Number(row.non_d1_assignments)!==0) { console.error("Active non-D1 tenant assignments exist; stopping before Worker deployment to avoid stranding tenants."); process.exit(1); } console.log("All active tenant assignments resolve to D1.")'
       - name: Publish fresh D1 usage telemetry as an advisory before Worker deployment
         working-directory: platform-core
         env:

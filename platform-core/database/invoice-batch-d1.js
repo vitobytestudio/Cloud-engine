@@ -111,7 +111,8 @@ export async function recordD1InvoiceBatch(db, tenantId, actorId, input) {
     const nextCost = nextCostByProduct.get(productId);
     const currentCost = productMap.get(productId)?.cost_price_minor;
     const sameCost = currentCost == null ? nextCost == null : Number(currentCost) === nextCost;
-    return stockDelta !== 0 || (nextCost !== undefined && !sameCost);
+    const changesCost = nextCost != null && !sameCost;
+    return stockDelta !== 0 || changesCost;
   });
   const stockDeltasJson = JSON.stringify(productsToWrite.map(productId => ({
     productId, delta: deltaMap.get(productId) || 0,
