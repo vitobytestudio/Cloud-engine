@@ -29,7 +29,7 @@ const runId = randomUUID();
 const databaseName = `sayyer-it-${runId.replaceAll('-', '').slice(0, 20)}`;
 const slug = `batch-it-${runId.replaceAll('-', '').slice(0, 20)}`;
 const tempDir = path.join(tmpdir(), `sayyer-pg-batch-it-${runId}`);
-const configPath = path.join(tempDir, 'wrangler.postgres-batch-it.toml');
+const configPath = path.join(root, '.wrangler', `wrangler.postgres-batch-it-${runId}.toml`);
 const logPath = path.join(tempDir, 'wrangler-remote-worker.log');
 const port = 8791;
 let databaseCreated = false;
@@ -89,6 +89,7 @@ async function startWorker() {
 
 try {
   await mkdir(tempDir, { recursive: true, mode: 0o700 });
+  await mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
   const createResult = wrangler(['d1', 'create', databaseName, '--binding', 'CONTROL_PLANE_DB'], 'Create temporary isolated control-plane D1');
   if (!createResult.stdout) throw new Error('Cloudflare did not confirm temporary D1 creation.');
   databaseCreated = true;
@@ -231,6 +232,7 @@ try {
     } catch { console.error('Temporary isolated D1 cleanup did not verify; review the unique sayyer-it database name in the GitHub run summary.'); process.exitCode = 1; }
   }
   await pgAdmin.end({ timeout: 5 }).catch(() => {});
+  await rm(configPath, { force: true });
   await rm(tempDir, { recursive: true, force: true });
 }
 if (testResult && process.exitCode !== 1) console.log(JSON.stringify({ ...testResult, cleanup: 'verified' }));
