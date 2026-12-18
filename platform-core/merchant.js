@@ -5,6 +5,7 @@ import { D1InvoiceBatchError, listD1CompactInvoices, recordD1InvoiceBatch, summa
   trendD1CompactInvoices, voidD1CompactInvoice } from './database/invoice-batch-d1.js';
 import { MAX_DISTINCT_PRODUCTS_PER_BATCH, MAX_INVOICES_PER_BATCH } from './database/invoice-batch.js';
 import { d1TenantWritesAllowed } from './database/d1-write-budget.js';
+import { recordRegistrationTrace } from './database/registration-trace.js';
 import { PostgresInvoiceBatchError, recordPostgresInvoiceBatch, voidPostgresCompactInvoice } from './database/postgres/invoice-batch-repository.js';
 import {
   initializeTenantData, removeTenantDataRegistry, selectTenantD1Shard, selectTenantShardForRegistration,
@@ -225,47 +226,45 @@ function inputCookie(response, cookie) {
 
 async function register(request, env) {
   const startedAt = Date.now();
-  const trace = stage => {
-    if (env.HYPERDRIVE_INTEGRATION_SMOKE === 'true') console.log(`integration-register:${stage}:${Date.now() - startedAt}ms`);
-  };
-  trace('start');
-  if (!originAllowed(request, env)) { trace('origin-rejected'); return json({ error: 'forbidden_origin' }, 403); }
-  trace('origin-accepted');
-  if (!env.CONTROL_PLANE_DB || !env.SESSION_SECRET || !env.INITIAL_TENANT_SHARD_KEY) { trace('bindings-missing'); return json({ error: 'registration_unavailable' }, 503); }
-  trace('bindings-ready');
+  const trace = stage => recordRegistrationTrace(env, stage, startedAt);
+  await trace('start');
+  if (!originAllowed(request, env)) { await trace('origin-rejected'); return json({ error: 'forbidden_origin' }, 403); }
+  await trace('origin-accepted');
+  if (!env.CONTROL_PLANE_DB || !env.SESSION_SECRET || !env.INITIAL_TENANT_SHARD_KEY) { await trace('bindings-missing'); return json({ error: 'registration_unavailable' }, 503); }
+  await trace('bindings-ready');
   const now = Math.floor(Date.now() / 1000);
-  trace('before-ip-fingerprint');
+  await trace('before-ip-fingerprint');
   const attemptKey = await ipFingerprint(request, env, 'register');
-  trace('after-ip-fingerprint');
-  if (!await allowAttempt(env.CONTROL_PLANE_DB, attemptKey, now)) { trace('rate-limited'); return json({ error: 'too_many_attempts' }, 429, { 'Retry-After': '1800' }); }
-  trace('after-rate-limit-d1');
+  await trace('after-ip-fingerprint');
+  if (!await allowAttempt(env.CONTROL_PLANE_DB, attemptKey, now)) { await trace('rate-limited'); return json({ error: 'too_many_attempts' }, 429, { 'Retry-After': '1800' }); }
+  await trace('after-rate-limit-d1');
   const body = await readJson(request, 4096);
-  if (!body) { trace('invalid-json-body'); return json({ error: 'invalid_request' }, 400); }
-  trace('after-json-body');
+  if (!body) { await trace('invalid-json-body'); return json({ error: 'invalid_request' }, 400); }
+  await trace('after-json-body');
   const slug = typeof body.slug === 'string' ? body.slug.trim().toLowerCase() : '';
   const displayName = cleanText(body.displayName, 2, 100);
   if (!validSlug(slug) || !displayName || !passwordValid(body.password)) return json({ error: 'invalid_details' }, 400);
   const ownerName = body.ownerName === undefined || body.ownerName === '' ? null : cleanText(body.ownerName, 1, 120);
   const ownerContact = body.ownerContact === undefined || body.ownerContact === '' ? null : cleanText(body.ownerContact, 3, 254);
   if ((body.ownerName && !ownerName) || (body.ownerContact && !ownerContact)) return json({ error: 'invalid_details' }, 400);
-  trace('before-prior-store-d1');
+  await trace('before-prior-store-d1');
   const prior = await env.CONTROL_PLANE_DB.prepare('SELECT 1 AS found FROM stores WHERE slug = ?1').bind(slug).first();
-  trace('after-prior-store-d1');
+  await trace('after-prior-store-d1');
   if (prior) return json({ error: 'slug_unavailable' }, 409);
   const storeId = crypto.randomUUID();
   let shard;
-  trace('before-shard-selection');
-  try { shard = await selectTenantShardForRegistration(env, storeId); }
-  catch { trace('shard-selection-failed'); return json({ error: 'registration_unavailable' }, 503); }
-  trace(`after-shard-selection-${shard?.backend || 'none'}`);
+  await trace('before-shard-selection');
+  try { shard = await selectTenantShardForRegistration(env, storeId, undefined, startedAt); }
+  catch { await trace('shard-selection-failed'); return json({ error: 'registration_unavailable' }, 503); }
+  await trace(`after-shard-selection-${shard?.backend || 'none'}`);
   if (!shard || !tenantDataBackendConfigured(env, shard.backend, shard.binding_name)) {
     return json({ error: 'registration_unavailable' }, 503);
   }
   const merchantId = crypto.randomUUID();
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  trace('before-password-hash');
+  await trace('before-password-hash');
   const hash = await derivePassword(body.password, salt, PASSWORD_ITERATIONS);
-  trace('after-password-hash');
+  await trace('after-password-hash');
   let ownerNameCiphertext = null;
   let ownerContactCiphertext = null;
   let keyVersion = null;
@@ -287,9 +286,9 @@ async function register(request, env) {
   const started = new Date().toISOString();
   const ends = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
   try {
-    trace('before-initialize-tenant-data');
+    await trace('before-initialize-tenant-data');
     await initializeTenantData(env, storeId, shard.backend, shard.binding_name);
-    trace('after-initialize-tenant-data');
+    await trace('after-initialize-tenant-data');
     await env.CONTROL_PLANE_DB.batch([
       env.CONTROL_PLANE_DB.prepare(`INSERT INTO stores
         (store_id, slug, display_name, owner_name_ciphertext, owner_contact_ciphertext, encryption_key_version,
@@ -307,9 +306,9 @@ async function register(request, env) {
         VALUES (?1, 'platform-owner', ?2, 'store.created', ?3, '{"source":"self-service","status":"trial"}')`)
         .bind(crypto.randomUUID(), storeId, `signup-${crypto.randomUUID()}`),
     ]);
-    trace('after-control-plane-batch');
+    await trace('after-control-plane-batch');
   } catch {
-    trace('registration-transaction-failed');
+    await trace('registration-transaction-failed');
     try { await removeTenantDataRegistry(env, storeId, shard.backend, shard.binding_name); } catch {}
     return json({ error: 'registration_failed' }, 503);
   }

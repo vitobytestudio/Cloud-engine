@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -124,6 +124,7 @@ try {
   const config = `name = "sayyer-pg-invoice-batch-isolated-test"\nmain = "../worker.js"\ncompatibility_date = "2026-11-29"\ncompatibility_flags = ["nodejs_compat"]\nworkers_dev = true\n\n[assets]\ndirectory = "../../platform-concept/site"\nbinding = "ASSETS"\nrun_worker_first = true\n\n[vars]\nADMIN_ORIGIN = "http://127.0.0.1:${port}"\nHYPERDRIVE_INTEGRATION_SMOKE = "true"\nSESSION_SECRET = "${sessionSecret}"\nINITIAL_TENANT_SHARD_KEY = "sayyer-primary"\nFIELD_ENCRYPTION_ACTIVE_VERSION = "1"\n\n[[d1_databases]]\nbinding = "CONTROL_PLANE_DB"\ndatabase_name = "${databaseName}"\ndatabase_id = "${databaseId}"\nmigrations_dir = "../database/control-plane-migrations"\n\n[[hyperdrive]]\nbinding = "TENANT_POSTGRES"\nid = "${hyperdriveId}"\n`;
   await writeFile(configPath, config, { mode: 0o600 });
   wrangler(['d1', 'migrations', 'apply', databaseName, '--remote', '--config', configPath], 'Apply isolated control-plane migrations');
+  await executeD1('CREATE TABLE integration_registration_trace (stage TEXT NOT NULL, elapsed_ms INTEGER NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
   const seedSql = `INSERT INTO data_shards (shard_key, state, backend) VALUES ('sayyer-postgres-primary','ready','postgres');
     UPDATE d1_write_budget SET status='route_postgres', rows_written_24h=60000,
       route_threshold=60000, pause_threshold=75000, daily_limit=100000,
@@ -222,13 +223,16 @@ try {
       .replace(/[\r\n\t]+/gu, ' ').slice(0, 1200);
     chain.push(`${current.name || 'Error'}${code}: ${message}`);
   }
-  let previewTrace = [];
-  try {
-    previewTrace = (await readFile(logPath, 'utf8')).split(/\r?\n/u)
-      .filter(line => line.includes('integration-register:'))
-      .slice(-80);
-  } catch { /* best-effort preview logs only */ }
-  const traceSummary = previewTrace.length ? `; worker_trace=${previewTrace.join('|').slice(-5000)}` : '; worker_trace=not_emitted_by_preview';
+  let traceRows = [];
+  if (databaseCreated) {
+    try {
+      const traceResult = await executeD1('SELECT stage, elapsed_ms FROM integration_registration_trace ORDER BY rowid');
+      traceRows = traceResult.flatMap(entry => entry?.results || [])
+        .filter(entry => /^[a-zA-Z0-9_-]{1,80}$/u.test(String(entry.stage || '')))
+        .map(entry => `${entry.stage}@${Number(entry.elapsed_ms) || 0}ms`);
+    } catch { /* trace table may be unreachable while the preview is unhealthy */ }
+  }
+  const traceSummary = traceRows.length ? `; worker_trace=${traceRows.join('|').slice(-5000)}` : '; worker_trace=empty_or_unreachable';
   const diagnostic = `phase=${currentPhase}; request_elapsed_ms=${lastRequestElapsedMs ?? 'unavailable'}; ${chain.join(' <- ')}${traceSummary}`;
   console.error(`Non-production Hyperdrive endpoint smoke failed: ${diagnostic}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
