@@ -181,6 +181,22 @@ try {
   testResult = { result: 'passed', target: 'nonprod', hyperdrive: 'remote worker binding',
     cases: ['signup-to-postgres', 'batch-registration', 'exact-retry', 'revision-conflict-409', 'atomic-stock-conflict-409',
       'compact-return', 'workspace-read', 'analytics-read'] };
+} catch (error) {
+  const chain = [];
+  for (let current = error, depth = 0; current && depth < 5; current = current.cause, depth += 1) {
+    const code = /^[0-9A-Z]{5}$/u.test(String(current.code || '')) ? ` [SQLSTATE ${current.code}]` : '';
+    const message = String(current.message || current).replace(/\b(?:postgres|postgresql):\/\/[^\s"'<>]+/giu, '[database URL redacted]')
+      .replace(/[\r\n\t]+/gu, ' ').slice(0, 1200);
+    chain.push(`${current.name || 'Error'}${code}: ${message}`);
+  }
+  const diagnostic = chain.join(' <- ');
+  console.error(`Non-production Hyperdrive endpoint smoke failed: ${diagnostic}`);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY,
+      `\n## Hyperdrive invoice-batch smoke diagnostic\n\n\`${diagnostic.replaceAll('`', "'")}\`\n`);
+  }
+  console.log(`::error title=Hyperdrive invoice-batch smoke::${diagnostic.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`);
+  throw error;
 } finally {
   await stopWorker();
   if (workerLog) await workerLog.close().catch(() => {});
