@@ -1,3 +1,5 @@
+import { recordRegistrationTrace } from '../registration-trace.js';
+
 const poolsByConnectionString = new Map();
 
 export function postgresTenantBackendEnabled(env) {
@@ -13,17 +15,22 @@ export function tenantPostgresConnectionString(env) {
     ? connectionString : null;
 }
 
-async function poolFor(connectionString) {
+async function poolFor(connectionString, env, startedAt) {
   let poolPromise = poolsByConnectionString.get(connectionString);
   if (!poolPromise) {
-    poolPromise = import('postgres').then(({ default: postgres }) => postgres(connectionString, {
-      // Hyperdrive owns upstream pooling. Keep each Worker isolate's client small.
-      max: 5,
-      idle_timeout: 20,
-      connect_timeout: 10,
-      prepare: false,
-      fetch_types: false,
-    }));
+    poolPromise = (async () => {
+      await recordRegistrationTrace(env, 'hyperdrive-before-postgres-import', startedAt);
+      const { default: postgres } = await import('postgres');
+      await recordRegistrationTrace(env, 'hyperdrive-after-postgres-import', startedAt);
+      return postgres(connectionString, {
+        // Hyperdrive owns upstream pooling. Keep each Worker isolate's client small.
+        max: 5,
+        idle_timeout: 20,
+        connect_timeout: 10,
+        prepare: false,
+        fetch_types: false,
+      });
+    })();
     poolsByConnectionString.set(connectionString, poolPromise);
   }
   try {
@@ -54,15 +61,28 @@ export function queryClientForReservedConnection(connection) {
  * BEGIN/SET LOCAL/COMMIT sequence used by tenant RLS transactions.
  */
 export async function withHyperdriveClient(env, callback) {
+  const startedAt = Date.now();
+  const trace = stage => recordRegistrationTrace(env, `hyperdrive-${stage}`, startedAt);
   const connectionString = tenantPostgresConnectionString(env);
   if (typeof connectionString !== 'string' || !/^postgres(?:ql)?:\/\//u.test(connectionString)) {
     throw new Error('tenant_postgres_unavailable');
   }
   if (typeof callback !== 'function') throw new TypeError('A PostgreSQL callback is required.');
 
-  const connection = await (await poolFor(connectionString)).reserve();
+  await trace('before-pool');
+  const pool = await poolFor(connectionString, env, startedAt);
+  await trace('after-pool');
+  await trace('before-reserve');
+  const connection = await pool.reserve();
+  await trace('after-reserve');
   try {
-    return await callback(queryClientForReservedConnection(connection));
+    await trace('before-query-callback');
+    const result = await callback(queryClientForReservedConnection(connection));
+    await trace('after-query-callback');
+    return result;
+  } catch (error) {
+    await trace(`callback-failed-${String(error?.code || error?.name || 'unknown').replace(/[^a-zA-Z0-9_-]/gu, '').slice(0, 24)}`);
+    throw error;
   } finally {
     connection.release();
   }
