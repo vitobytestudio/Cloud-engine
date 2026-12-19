@@ -105,7 +105,6 @@ async function runScenario({ id, batchSize, inventoryMode, tenantIds }) {
 
   for (let group = 0; group < 20; group += 1) {
     const tenantId = tenantIds[group];
-    const scripts = [];
     for (let round = 0; round < 2; round += 1) {
       const batchNo = group + 1 + round * 20;
       const built = buildInvoiceBatchProbeSql({ tenantId, batchNo, baseRevision: revisions.get(tenantId),
@@ -113,39 +112,35 @@ async function runScenario({ id, batchSize, inventoryMode, tenantIds }) {
       revisions.set(tenantId, revisions.get(tenantId) + 1);
       if (inventoryMode === 'snapshot') expectedStocks.set(tenantId, new Map(Object.entries(built.stockAfter).map(([key, value]) => [key, Number(value)])));
       else applyDeltas(expectedStocks.get(tenantId), built.stockDeltas);
-      scripts.push(built.sql);
       invoices += built.invoiceCount;
       if (group === 0 && round === 0) {
         returnTenant = tenantId;
         firstSale = built.invoices.find(invoice => invoice.type === 'sale');
         firstPurchase = built.invoices.find(invoice => invoice.type === 'purchase');
       }
-    }
-    const started = performance.now();
-    const payload = await executeSql(scripts.join('\n'), `Measure ${id} compact batches`);
-    elapsedMs.push(performance.now() - started);
-    const metadata = statementsMeta(payload);
-    const statementsPerBatch = inventoryMode === 'snapshot' ? 2 : 3;
-    if (metadata.length !== statementsPerBatch * 2) throw new Error(`${id} returned unexpected per-statement D1 metadata.`);
-    for (let batchIndex = 0; batchIndex < 2; batchIndex += 1) {
-      const statementOffset = batchIndex * statementsPerBatch;
-      categories.revisionFence += Number(metadata[statementOffset].rows_written) || 0;
+      const started = performance.now();
+      const payload = await executeSql(built.sql, `Measure ${id} compact batch`);
+      elapsedMs.push(performance.now() - started);
+      const metadata = statementsMeta(payload);
+      const statementsPerBatch = inventoryMode === 'snapshot' ? 2 : 3;
+      if (metadata.length !== statementsPerBatch) throw new Error(`${id} returned unexpected per-statement D1 metadata.`);
+      categories.revisionFence += Number(metadata[0].rows_written) || 0;
       if (inventoryMode === 'snapshot') {
-        categories.compactBatchAndIndexes += Number(metadata[statementOffset + 1].rows_written) || 0;
+        categories.compactBatchAndIndexes += Number(metadata[1].rows_written) || 0;
       } else {
-        categories.productRows += Number(metadata[statementOffset + 1].rows_written) || 0;
-        categories.compactBatchAndIndexes += Number(metadata[statementOffset + 2].rows_written) || 0;
+        categories.productRows += Number(metadata[1].rows_written) || 0;
+        categories.compactBatchAndIndexes += Number(metadata[2].rows_written) || 0;
       }
+      measuredWrites += rowsWritten(payload);
+      measuredReads += metadata.reduce((sum, item) => sum + (Number(item.rows_read) || 0), 0);
     }
-    measuredWrites += rowsWritten(payload);
-    measuredReads += metadata.reduce((sum, item) => sum + (Number(item.rows_read) || 0), 0);
   }
 
   const tenantListSql = tenantIds.map(quote).join(',');
   const integrityPayload = await executeSql(`SELECT tenant_id, revision, stock_snapshot_json FROM tenant_state
     WHERE tenant_id IN (${tenantListSql}) ORDER BY tenant_id;
     SELECT COUNT(*) AS batches, COALESCE(SUM(invoice_count), 0) AS invoices
-      FROM tenant_invoice_batches WHERE batch_id LIKE ${quote(`capacity-${inventoryMode}-${batchSize}-%`)};
+      FROM tenant_invoice_batches WHERE batch_id LIKE ${quote(`batch-${inventoryMode}-${batchSize}-%`)};
     SELECT (SELECT COUNT(*) FROM sales) AS legacy_sales,
       (SELECT COUNT(*) FROM purchases) AS legacy_purchases,
       (SELECT COUNT(*) FROM inventory_movements) AS legacy_movements;`, `Verify ${id} D1 integrity`);
@@ -156,7 +151,7 @@ async function runScenario({ id, batchSize, inventoryMode, tenantIds }) {
   if (states.length !== tenantIds.length || Number(summary?.batches) !== batchCount
     || Number(summary?.invoices) !== invoices || !legacy
     || Number(legacy.legacy_sales) !== 0 || Number(legacy.legacy_purchases) !== 0 || Number(legacy.legacy_movements) !== 0) {
-    throw new Error(`${id} compact batch counts or no-legacy-write integrity check failed.`);
+    throw new Error(`${id} integrity counts mismatch: tenants=${states.length}/${tenantIds.length}, batches=${summary?.batches ?? 'missing'}/${batchCount}, invoices=${summary?.invoices ?? 'missing'}/${invoices}, legacy=${legacy ? `${legacy.legacy_sales}/${legacy.legacy_purchases}/${legacy.legacy_movements}` : 'missing'}.`);
   }
   for (const row of states) {
     if (Number(row.revision) !== 2) throw new Error(`${id} revision integrity check failed.`);
