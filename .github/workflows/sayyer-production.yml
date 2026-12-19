@@ -298,6 +298,15 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-write-pressure-probe' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      materialized20_rows_per_invoice: ${{ steps.measure.outputs.materialized20_rows_per_invoice }}
+      materialized50_rows_per_invoice: ${{ steps.measure.outputs.materialized50_rows_per_invoice }}
+      materialized100_rows_per_invoice: ${{ steps.measure.outputs.materialized100_rows_per_invoice }}
+      snapshot20_rows_per_invoice: ${{ steps.measure.outputs.snapshot20_rows_per_invoice }}
+      materialized20_merchants: ${{ steps.measure.outputs.materialized20_merchants_at_100k_500 }}
+      materialized50_merchants: ${{ steps.measure.outputs.materialized50_merchants_at_100k_500 }}
+      materialized100_merchants: ${{ steps.measure.outputs.materialized100_merchants_at_100k_500 }}
+      snapshot20_merchants: ${{ steps.measure.outputs.snapshot20_merchants_at_100k_500 }}
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
@@ -307,8 +316,33 @@ jobs:
         with:
           node-version: '22'
       - name: Compare 20/50/100 invoice batches and stock snapshots on disposable D1 only
+        id: measure
         working-directory: platform-core
         run: npm run benchmark:d1-write-pressure
+
+  d1-write-pressure-results:
+    if: ${{ always() && needs.d1-write-pressure-probe.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-write-pressure-probe' }}
+    needs: d1-write-pressure-probe
+    runs-on: ubuntu-latest
+    name: "Pressure D1: 20=${{ needs.d1-write-pressure-probe.outputs.materialized20_rows_per_invoice }}; 50=${{ needs.d1-write-pressure-probe.outputs.materialized50_rows_per_invoice }}; 100=${{ needs.d1-write-pressure-probe.outputs.materialized100_rows_per_invoice }}; snapshot=${{ needs.d1-write-pressure-probe.outputs.snapshot20_rows_per_invoice }} writes/invoice"
+    steps:
+      - name: Surface measured disposable-D1 scenarios
+        env:
+          ROWS_20: ${{ needs.d1-write-pressure-probe.outputs.materialized20_rows_per_invoice }}
+          ROWS_50: ${{ needs.d1-write-pressure-probe.outputs.materialized50_rows_per_invoice }}
+          ROWS_100: ${{ needs.d1-write-pressure-probe.outputs.materialized100_rows_per_invoice }}
+          ROWS_SNAPSHOT: ${{ needs.d1-write-pressure-probe.outputs.snapshot20_rows_per_invoice }}
+          MERCHANTS_20: ${{ needs.d1-write-pressure-probe.outputs.materialized20_merchants }}
+          MERCHANTS_50: ${{ needs.d1-write-pressure-probe.outputs.materialized50_merchants }}
+          MERCHANTS_100: ${{ needs.d1-write-pressure-probe.outputs.materialized100_merchants }}
+          MERCHANTS_SNAPSHOT: ${{ needs.d1-write-pressure-probe.outputs.snapshot20_merchants }}
+        run: |
+          {
+            echo '## Disposable D1 write-pressure comparison'
+            echo "- Rows/invoice: batch20=${ROWS_20}; batch50=${ROWS_50}; batch100=${ROWS_100}; stock-snapshot20=${ROWS_SNAPSHOT}."
+            echo "- Theoretical 500/day merchant capacity under 100k rows/day: batch20=${MERCHANTS_20}; batch50=${MERCHANTS_50}; batch100=${MERCHANTS_100}; stock-snapshot20=${MERCHANTS_SNAPSHOT}."
+            echo '- No production migration or Worker deployment was performed by this probe.'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   d1-capacity-probe-results:
     if: ${{ always() && needs.d1-capacity-probe.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-capacity-probe' }}

@@ -319,6 +319,18 @@ const serialized = JSON.stringify(result, null, 2);
 console.log(serialized);
 if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,
   `## Disposable managed-D1 write-pressure experiment\n\n\`\`\`json\n${serialized}\n\`\`\`\n`);
+if (!failure && ['temporary-database-removed', 'already-absent'].includes(result.cleanup.status)) {
+  const outputs = result.scenarios.flatMap(scenario => [
+    [`${scenario.id}_rows_per_batch`, scenario.measuredRowsWrittenPerBatch],
+    [`${scenario.id}_rows_per_invoice`, scenario.measuredRowsWrittenPerInvoice],
+    [`${scenario.id}_rows_per_merchant_500`, scenario.rowsPerMerchantAt500InvoicesPerDay],
+    [`${scenario.id}_merchants_at_100k_500`, scenario.merchantsAt100kAnd500PerDay],
+    [`${scenario.id}_p50_ms`, scenario.requestLatencyMs.p50],
+    [`${scenario.id}_p95_ms`, scenario.requestLatencyMs.p95],
+  ]).map(([key, value]) => `${key}=${value}`).join('\n') + '\n';
+  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, outputs, { mode: 0o600 });
+  console.log(`::notice title=D1 write-pressure results::${JSON.stringify(result.scenarios.map(({ id, measuredRowsWrittenPerBatch, measuredRowsWrittenPerInvoice, rowsPerMerchantAt500InvoicesPerDay, merchantsAt100kAnd500PerDay }) => ({ id, measuredRowsWrittenPerBatch, measuredRowsWrittenPerInvoice, rowsPerMerchantAt500InvoicesPerDay, merchantsAt100kAnd500PerDay })))}`);
+}
 if (failure || !['temporary-database-removed', 'already-absent'].includes(result.cleanup.status)) {
   console.error(`::error::${failure || 'Temporary D1 cleanup was not confirmed.'}`);
   process.exitCode = 1;
