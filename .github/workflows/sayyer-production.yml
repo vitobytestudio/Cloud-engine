@@ -29,6 +29,7 @@ on:
           - d1-inventory-audit
           - d1-drill-cleanup
           - d1-capacity-probe
+          - d1-write-pressure-probe
           - retire-legacy-worker
           - admin-route-check
       confirm_invoice_batch_migrations:
@@ -292,6 +293,22 @@ jobs:
         id: measure
         working-directory: platform-core
         run: npm run benchmark:invoice-batch-d1-managed
+
+  d1-write-pressure-probe:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-write-pressure-probe' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare 20/50/100 invoice batches and stock snapshots on disposable D1 only
+        working-directory: platform-core
+        run: npm run benchmark:d1-write-pressure
 
   d1-capacity-probe-results:
     if: ${{ always() && needs.d1-capacity-probe.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-capacity-probe' }}

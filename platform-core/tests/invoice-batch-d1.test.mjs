@@ -162,3 +162,49 @@ test('D1 compact invoice batches commit atomically, acknowledge exact retries, a
     sqlite.close();
   }
 });
+
+test('recordD1InvoiceBatch accepts 50/100-invoice sync batches and preserves conflict, void and return stock semantics', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  sqlite.exec(schema);
+  const db = new D1(sqlite);
+  sqlite.prepare('INSERT INTO tenant_state (tenant_id) VALUES (?)').run(tenantId);
+  sqlite.prepare(`INSERT INTO products (tenant_id, product_id, name, retail_price_minor, cost_price_minor, stock_on_hand)
+    VALUES (?, 'product_0001', 'One', 500, 100, 1000), (?, 'product_0002', 'Two', 500, 100, 1000),
+      (?, 'product_0003', 'Three', 500, 100, 1000)`).run(tenantId, tenantId, tenantId);
+  const makeInvoices = (count, prefix) => Array.from({ length: count }, (_, index) => {
+    const type = index % 2 === 0 ? 'sale' : 'purchase';
+    return { invoiceId: `${prefix}_${String(index + 1).padStart(8, '0')}`, type,
+      occurredAt: occurrence, customerType: 'retail', supplierName: type === 'purchase' ? 'Supplier' : undefined,
+      items: ['product_0001', 'product_0002', 'product_0003'].map(productId => ({
+        productId, quantity: 1, unitPriceMinor: 100,
+      })) };
+  });
+  try {
+    for (const [size, suffix, revision] of [[50, 'syncbatch50', 0], [100, 'syncbatch100', 1]]) {
+      const invoices = makeInvoices(size, `sync_${suffix}`);
+      const result = await recordD1InvoiceBatch(db, tenantId, actorId,
+        input(revision, suffix, invoices));
+      assert.equal(result.revision, revision + 1);
+      assert.equal(sqlite.prepare('SELECT invoice_count FROM tenant_invoice_batches WHERE tenant_id=? AND batch_id=?')
+        .get(tenantId, `batch_${suffix}_0001`).invoice_count, size);
+    }
+    await assert.rejects(recordD1InvoiceBatch(db, tenantId, actorId,
+      input(0, 'stalelargebatch', makeInvoices(50, 'stale_sync'))),
+    error => error instanceof D1InvoiceBatchError && error.code === 'revision_conflict');
+
+    await voidD1CompactInvoice(db, tenantId, actorId, 'audit_return_large_0001', 'return_large_request_0001',
+      'sale', 'sync_syncbatch50_00000001');
+    assert.equal(sqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id=? AND product_id=?')
+      .get(tenantId, 'product_0001').stock_on_hand, 1001);
+    await voidD1CompactInvoice(db, tenantId, actorId, 'audit_void_large_0001', 'void_large_request_000001',
+      'purchase', 'sync_syncbatch50_00000002');
+    assert.equal(sqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id=? AND product_id=?')
+      .get(tenantId, 'product_0001').stock_on_hand, 1000);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM tenant_invoice_voids WHERE tenant_id=?').get(tenantId).count, 2);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM sales WHERE tenant_id=?').get(tenantId).count, 0);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM purchases WHERE tenant_id=?').get(tenantId).count, 0);
+  } finally {
+    sqlite.close();
+  }
+});

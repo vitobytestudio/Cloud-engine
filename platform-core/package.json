@@ -10,6 +10,7 @@
     "benchmark:d1-storage-local": "node scripts/benchmark-d1-storage-local.mjs",
     "benchmark:invoice-batch-local": "node scripts/benchmark-invoice-batch-local.mjs",
     "benchmark:invoice-batch-d1-managed": "node scripts/d1-invoice-batch-capacity-probe.mjs",
+    "benchmark:d1-write-pressure": "node scripts/d1-write-pressure-probe.mjs",
     "meter:d1-write-budget": "node scripts/update-d1-write-budget.mjs",
     "test:worker": "node --test tests/worker.test.mjs",
     "test:merchant-agent": "node --test tests/merchant-agent.test.mjs",
