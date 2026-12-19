@@ -168,9 +168,8 @@ CREATE TABLE IF NOT EXISTS tenant_invoice_batches (
   PRIMARY KEY (tenant_id, batch_id),
   UNIQUE (tenant_id, request_id)
 );
--- The invoice list is intentionally scanned in created_at order instead of
--- maintaining another index row on every compact batch insert. The bounded UI
--- page limits returned invoices; preserve writes for durable IDs/idempotency.
+CREATE INDEX IF NOT EXISTS tenant_invoice_batches_time_idx
+  ON tenant_invoice_batches (tenant_id, created_at DESC, batch_id);
 
 CREATE TABLE IF NOT EXISTS tenant_batch_write_guards (
   tenant_id TEXT PRIMARY KEY REFERENCES tenant_state(tenant_id) ON DELETE RESTRICT,
@@ -189,5 +188,3 @@ CREATE TABLE IF NOT EXISTS tenant_invoice_voids (
   PRIMARY KEY (tenant_id, invoice_id),
   UNIQUE (tenant_id, request_id)
 );
-CREATE INDEX IF NOT EXISTS tenant_invoice_voids_time_idx
-  ON tenant_invoice_voids (tenant_id, created_at DESC);

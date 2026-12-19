@@ -17,7 +17,7 @@ const tenantMigration = await readFile(new URL('../database/tenant-shard-migrati
 const tenantMigration2 = await readFile(new URL('../database/tenant-shard-migrations/0002_invoice_batch_storage.sql', import.meta.url), 'utf8');
 const tenantMigration3 = await readFile(new URL('../database/tenant-shard-migrations/0003_invoice_batch_returns.sql', import.meta.url), 'utf8');
 const tenantMigration4 = await readFile(new URL('../database/tenant-shard-migrations/0004_batch_write_fence_on_tenant_state.sql', import.meta.url), 'utf8');
-const tenantMigration5 = await readFile(new URL('../database/tenant-shard-migrations/0005_remove_invoice_batch_time_index.sql', import.meta.url), 'utf8');
+const tenantMigration5 = await readFile(new URL('../database/tenant-shard-migrations/0005_remove_unused_void_time_index.sql', import.meta.url), 'utf8');
 const control = new DatabaseSync(':memory:');
 const data = new DatabaseSync(':memory:');
 const tenantSnapshot = new DatabaseSync(':memory:');
@@ -108,8 +108,14 @@ for (const [storeId, slug] of [['tenant_alpha_0001', 'alpha-market'], ['tenant_b
 }
 assert.equal(control.prepare('SELECT count(*) AS n FROM store_shard_assignments WHERE shard_key = ? AND retired_at IS NULL').get('tenant-shard-01').n, 2, 'multiple stores can share a shard');
 assert.equal(data.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'tenant_invoice_batches'").get().n, 1);
-assert.equal(data.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'index' AND name = 'tenant_invoice_batches_time_idx'").get().n, 0,
-  'compact batch inserts do not maintain a redundant chronological index');
+assert.equal(data.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'index' AND name = 'tenant_invoice_batches_time_idx'").get().n, 1,
+  'compact invoice reads retain their chronological index');
+assert.equal(data.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'index' AND name = 'tenant_invoice_voids_time_idx'").get().n, 0,
+  'the unused return-time index is removed without changing invoice reads');
+assert.match(data.prepare(`EXPLAIN QUERY PLAN SELECT batch_id FROM tenant_invoice_batches
+  WHERE tenant_id = 'tenant_alpha_0001' ORDER BY created_at DESC, batch_id LIMIT 200`).all()
+  .map(row => row.detail).join(' '), /tenant_invoice_batches_time_idx/u,
+  'ordered invoice history continues to use its read index');
 const batchPayload = JSON.stringify({ version: 1, tenantId: 'tenant_alpha_0001', invoices: [{ invoiceId: 'batch-sale-0001' }] });
 data.prepare(`INSERT INTO tenant_invoice_batches (tenant_id, batch_id, request_id, request_hash, base_revision, invoice_count, payload_json, payload_bytes)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run('tenant_alpha_0001', 'batch-test-000001', 'batch-request-test-0001', 'a'.repeat(64), 0, 1, batchPayload, Buffer.byteLength(batchPayload));
