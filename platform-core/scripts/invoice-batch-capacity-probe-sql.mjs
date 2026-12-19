@@ -8,8 +8,8 @@ export function buildInvoiceBatchProbeSql({
     throw new TypeError('Unsupported D1 capacity-probe scenario.');
   }
   const invoices = [], deltas = new Map();
-  const batchId = `capacity-${inventoryMode}-${batchSize}-${String(batchNo).padStart(6, '0')}`;
-  const requestId = `capacity-request-${inventoryMode}-${batchSize}-${String(batchNo).padStart(6, '0')}`;
+  const batchId = `batch-${inventoryMode}-${batchSize}-${String(batchNo).padStart(6, '0')}`;
+  const requestId = `request-${inventoryMode}-${batchSize}-${String(batchNo).padStart(6, '0')}`;
   for (let invoiceIndex = 0; invoiceIndex < batchSize; invoiceIndex += 1) {
     const invoiceNo = (batchNo - 1) * batchSize + invoiceIndex + 1;
     const type = invoiceIndex % 2 === 0 ? 'sale' : 'purchase';
@@ -19,12 +19,12 @@ export function buildInvoiceBatchProbeSql({
       const productId = `product-${String(productNumber).padStart(2, '0')}`;
       const delta = type === 'sale' ? -1 : 1;
       deltas.set(productId, (deltas.get(productId) || 0) + delta);
-      items.push({ productId, productNameSnapshot: `Synthetic product ${productNumber}`, quantity: 1,
+      items.push({ productId, productNameSnapshot: `P${productNumber}`, quantity: 1,
         unitPriceMinor: type === 'sale' ? 1000 : 500, unitCostMinor: 500 });
     }
-    invoices.push({ invoiceId: `capacity-invoice-${inventoryMode}-${batchSize}-${String(invoiceNo).padStart(7, '0')}`, type,
+    invoices.push({ invoiceId: `inv-${inventoryMode}-${batchSize}-${String(invoiceNo).padStart(7, '0')}`, type,
       customerType: type === 'sale' ? 'retail' : null, occurredAt: '2026-11-29T12:00:00.000Z',
-      createdBy: 'capacity-probe', supplierName: type === 'purchase' ? 'Synthetic supplier' : null,
+      createdBy: 'probe', supplierName: type === 'purchase' ? 'Supplier' : null,
       currency: 'DZD', items });
   }
   const payload = { version: 1, tenantId, batchId, requestId, baseRevision, invoices };
@@ -82,11 +82,6 @@ export function buildInvoiceBatchProbeSql({
           SELECT CAST(json_extract(delta.value, '$.delta') AS INTEGER) FROM json_each(${quote(writeDeltasJson)}) delta
           WHERE json_extract(delta.value, '$.productId') = products.product_id
         ), 0),
-        cost_price_minor = COALESCE((SELECT CAST(json_extract(item.value, '$.unitCostMinor') AS INTEGER)
-          FROM json_each(${quote(payloadJson)}, '$.invoices') inv, json_each(inv.value, '$.items') item
-          WHERE json_extract(inv.value, '$.type') = 'purchase'
-            AND json_extract(item.value, '$.productId') = products.product_id
-          ORDER BY CAST(inv.key AS INTEGER) DESC LIMIT 1), cost_price_minor),
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         WHERE tenant_id = ${quote(tenantId)} AND product_id IN (SELECT value FROM json_each(${quote(productsToWriteJson)}))
           AND EXISTS (SELECT 1 FROM tenant_state WHERE tenant_id = ${quote(tenantId)} AND batch_write_token = ${quote(writeToken)})`,
