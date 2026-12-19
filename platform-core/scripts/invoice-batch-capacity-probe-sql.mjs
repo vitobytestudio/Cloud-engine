@@ -101,7 +101,7 @@ export function buildInvoiceBatchProbeSql({
   }
 
   return {
-    sql: `${statements.join(';')}\n`,
+    sql: `${statements.join(';')};\n`,
     invoiceCount: invoices.length,
     saleCount: invoices.filter(invoice => invoice.type === 'sale').length,
     purchaseCount: invoices.filter(invoice => invoice.type === 'purchase').length,
