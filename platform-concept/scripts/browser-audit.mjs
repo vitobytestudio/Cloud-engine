@@ -13,7 +13,7 @@ const screenshots = [];
 
 try {
   for (const viewport of [{ name: 'desktop', width: 1440, height: 1000 }, { name: 'mobile', width: 390, height: 844 }, { name: 'narrow', width: 320, height: 740 }]) {
-    const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: 'reduce' });
+    const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: 'reduce', timezoneId: 'Asia/Kolkata' });
     const page = await context.newPage();
     const errors = [];
     const badResponses = [];
@@ -216,7 +216,7 @@ try {
     });
     await merchantPage.route('**/api/merchant/analytics**', async route => {
       const range = new URL(route.request().url()).searchParams.get('range') || 'week';
-      const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+      const parts = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
       const part = key => parts.find(value => value.type === key)?.value || '00';
       const day = `${part('year')}-${part('month')}-${part('day')}`;
       const periodKey = range === 'day' ? `${day} ${part('hour')}` : day;
@@ -388,7 +388,10 @@ try {
     const saleHistoryRow = merchantPage.locator('#salesRows tr').first();
     await saleHistoryRow.waitFor({ state: 'visible' });
     assert.match(await saleHistoryRow.locator('.operation-items-cell').innerText(), /Coffee.*3/s, `${viewport.name}: sales history shows the product name and quantity`);
-    assert.match(await saleHistoryRow.locator('.operation-time-cell time').innerText(), /13:34:56/, `${viewport.name}: sales history shows seconds in Algeria time`);
+    const expectedDeviceTime = await merchantPage.evaluate(() => new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date('2026-02-01T12:34:56.000Z')));
+    const saleTimeText = await saleHistoryRow.locator('.operation-time-cell time').innerText();
+    assert.ok(saleTimeText.includes(expectedDeviceTime), `${viewport.name}: sales history uses the device time zone`);
+    assert.doesNotMatch(saleTimeText, /GMT|Algiers|توقيت الجزائر/iu, `${viewport.name}: sales history omits timezone labels`);
     assert.equal(await merchantPage.locator('#salesRows tr').count(), demoSales.length, `${viewport.name}: sales history contains sales only`);
     assert.match(await merchantPage.locator('#historyView').innerText(), /automatically deducted from inventory/i, `${viewport.name}: sales explain the automatic stock deduction`);
     const salesScreenshot = path.join(screenshotDir, `sayyer-merchant-sales-${viewport.name}.png`);
@@ -410,7 +413,9 @@ try {
     await purchaseHistoryRow.waitFor({ state: 'visible' });
     assert.match(await purchaseHistoryRow.locator('.operation-items-cell').innerText(), /Coffee.*2/s, `${viewport.name}: newly registered purchase shows its product name and quantity`);
     assert.match(await merchantPage.locator('#purchaseRows tr').nth(1).locator('.operation-items-cell').innerText(), /Coffee beans.*3/s, `${viewport.name}: existing purchase history shows its product name and quantity`);
-    assert.match(await merchantPage.locator('#purchaseRows tr').nth(1).locator('.operation-time-cell time').innerText(), /13:34:56/, `${viewport.name}: purchase history shows seconds in Algeria time`);
+    const purchaseTimeText = await merchantPage.locator('#purchaseRows tr').nth(1).locator('.operation-time-cell time').innerText();
+    assert.ok(purchaseTimeText.includes(expectedDeviceTime), `${viewport.name}: purchase history uses the device time zone`);
+    assert.doesNotMatch(purchaseTimeText, /GMT|Algiers|توقيت الجزائر/iu, `${viewport.name}: purchase history omits timezone labels`);
     assert.equal(await merchantPage.locator('#purchaseRows tr').count(), demoPurchases.length, `${viewport.name}: purchase history contains purchases only`);
     assert.match(await merchantPage.locator('#purchasesView').innerText(), /(?:automatically added to inventory|added to current stock|quantities are added to stock)/i, `${viewport.name}: purchases explain the automatic stock addition`);
     const purchasesScreenshot = path.join(screenshotDir, `sayyer-merchant-purchases-${viewport.name}.png`);

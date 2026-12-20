@@ -45,9 +45,9 @@ async function request(path, { method = 'GET', body, headers = {} } = {}) {
   if (csrfToken && method !== 'GET') requestHeaders.set('X-CSRF-Token', csrfToken);
   return fetch(path, { method, headers: requestHeaders, body: body instanceof Blob ? body : body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin', cache: 'no-store' });
 }
-function algiersDateTimeToIso(value) { return new Date(`${value}:00+01:00`).toISOString(); }
-function algiersDateInputValue(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+function localDateTimeToIso(value) { return new Date(value).toISOString(); }
+function localDateInputValue(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
   const part = key => parts.find(value => value.type === key)?.value || '00';
   return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
 }
@@ -847,7 +847,7 @@ function setAgentUsage(usage) {
   const remaining = Number.isFinite(usage.remaining) ? Math.max(0, usage.remaining) : Math.max(0, usage.limit - used);
   const percent = usage.limit > 0 ? Math.round((used / usage.limit) * 100) : 0;
   const resetTime = usage.resetsAt
-    ? new Intl.DateTimeFormat(dashboardLocale(), { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Algiers' }).format(new Date(usage.resetsAt))
+    ? new Intl.DateTimeFormat(dashboardLocale(), { hour: '2-digit', minute: '2-digit' }).format(new Date(usage.resetsAt))
     : 'منتصف الليل';
   $('#agentQuota').textContent = `${used} من ${usage.limit} رسالة اليوم · يتجدد ${resetTime}`;
   $('#agentQuotaCount').textContent = `${remaining} متبقية`;
@@ -1020,11 +1020,10 @@ function operationTimeCell(value) {
   if (!Number.isFinite(date.getTime())) { cell.textContent = '—'; return cell; }
   const time = document.createElement('time'); time.dateTime = date.toISOString();
   time.textContent = new Intl.DateTimeFormat(dashboardLocale(), {
-    timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
   }).format(date);
-  const zone = document.createElement('small'); zone.textContent = 'توقيت الجزائر';
-  cell.append(time, zone);
+  cell.append(time);
   return cell;
 }
 function createTableRow(table, record) {
@@ -1104,8 +1103,8 @@ function renderTablePage(table) {
 let selectedAnalyticsRange = 'week';
 let analyticsReport = null;
 let analyticsRequestSequence = 0;
-function algiersDateKey(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+function localDateKey(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
   const part = key => parts.find(value => value.type === key)?.value || '00';
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
@@ -1114,12 +1113,12 @@ function shiftDateKey(key, amount) {
   return new Date(Date.UTC(year, month - 1, day + amount)).toISOString().slice(0, 10);
 }
 function analyticsBuckets(range, pointMap) {
-  const todayKey = algiersDateKey();
+  const todayKey = localDateKey();
   const todayParts = todayKey.split('-').map(Number);
   let currentKeys = [], previousKeys = [], labels = [], tickIndices = [];
   if (range === 'day') {
     const yesterday = shiftDateKey(todayKey, -1);
-    const timeParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+    const timeParts = new Intl.DateTimeFormat('en-CA', { hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
     const lastHour = Number(timeParts.find(value => value.type === 'hour')?.value || 0);
     const hoursElapsed = lastHour + 1;
     currentKeys = Array.from({ length: hoursElapsed }, (_, hour) => `${todayKey} ${String(hour).padStart(2, '0')}`);
@@ -1274,7 +1273,7 @@ function posProductPrice(product, mode = posSaleMode) {
   return value == null || !Number.isFinite(Number(value)) ? null : Number(value);
 }
 function formatPosDate(date = new Date()) {
-  return new Intl.DateTimeFormat(dashboardLocale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Algiers' }).format(date);
+  return new Intl.DateTimeFormat(dashboardLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 function renderPosProductGrid() {
   const grid = $('#posProductGrid');
@@ -1714,9 +1713,9 @@ function openActionDialog(action, actionCard = null) {
     addField('wholesalePrice', 'سعر الجملة بالدينار (اختياري)', action.wholesalePriceMinor == null ? '' : (Number(action.wholesalePriceMinor) / 100).toFixed(2), 'number');
     addField('supplierName', 'اسم المورّد (اختياري)', action.supplierName || defaultSupplierName());
     const date = new Date(action.occurredAt || Date.now());
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+    const parts = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
     const part = type => parts.find(value => value.type === type)?.value || '00';
-    addField('occurredAt', 'تاريخ ووقت الشراء (توقيت الجزائر)', `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`, 'datetime-local', true);
+    addField('occurredAt', 'تاريخ ووقت الشراء', `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`, 'datetime-local', true);
   } else if (action.type === 'create_product') {
     addField('name', 'اسم المنتج', action.name, 'text', true);
     addField('description', 'الوصف (اختياري)', action.description || '');
@@ -1752,9 +1751,9 @@ function openActionDialog(action, actionCard = null) {
   } else if (action.type === 'record_sale' || action.type === 'record_purchase') {
     if (action.type === 'record_purchase') addField('supplierName', 'اسم المورّد', action.supplierName || defaultSupplierName(), 'text', true);
     const date = new Date(action.occurredAt || Date.now());
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+    const parts = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
     const part = type => parts.find(value => value.type === type)?.value || '00';
-    addField('occurredAt', 'تاريخ ووقت العملية (توقيت الجزائر)', `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`, 'datetime-local', true);
+    addField('occurredAt', 'تاريخ ووقت العملية', `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`, 'datetime-local', true);
     (action.items || []).forEach((item, index) => {
       const productName = actionProductName(item.productId);
       const heading = document.createElement('strong'); heading.className = 'action-line-heading'; heading.textContent = `${productName} · المنتج ${index + 1}`; fields.append(heading);
@@ -1812,7 +1811,7 @@ async function applyAction(event) {
       unitCode: values.unitCode, quantity: Number(values.quantity), unitCostMinor: Math.round(Number(values.unitCost) * 100),
       retailPriceMinor: Math.round(Number(values.retailPrice) * 100),
       wholesalePriceMinor: values.wholesalePrice === '' ? null : Math.round(Number(values.wholesalePrice) * 100),
-      supplierName: values.supplierName, occurredAt: algiersDateTimeToIso(values.occurredAt) };
+      supplierName: values.supplierName, occurredAt: localDateTimeToIso(values.occurredAt) };
   } else if (pendingAction.type === 'create_product') {
     const wholesale = values.wholesalePrice === '' ? null : Math.round(Number(values.wholesalePrice) * 100);
     action = { type: 'create_product', name: values.name, description: values.description, sku: values.sku,
@@ -1829,7 +1828,7 @@ async function applyAction(event) {
     if (pendingAction.wholesalePriceMinor !== undefined) action.wholesalePriceMinor = values.wholesalePrice === '' ? null : Math.round(Number(values.wholesalePrice) * 100);
     if (pendingAction.costPriceMinor !== undefined) action.costPriceMinor = values.costPrice === '' ? null : Math.round(Number(values.costPrice) * 100);
   } else if (pendingAction.type === 'record_sale' || pendingAction.type === 'record_purchase') {
-    action = { type: pendingAction.type, occurredAt: algiersDateTimeToIso(values.occurredAt),
+    action = { type: pendingAction.type, occurredAt: localDateTimeToIso(values.occurredAt),
       ...(pendingAction.type === 'record_sale' ? { customerType: pendingAction.customerType || posSaleMode } : {}),
       items: pendingAction.items.map((item, index) => ({
         productId: item.productId, quantity: Number(values[`quantity_${index}`]), unitPriceMinor: Math.round(Number(values[`unitPrice_${index}`]) * 100),
@@ -2046,7 +2045,7 @@ $('#purchaseFormToggle').addEventListener('click', () => {
   $('#operationType').value = 'record_purchase';
   setOperationType();
   if (!$('#operationLines').children.length) addOperationLine();
-  if (!$('#operationDate').value) $('#operationDate').value = algiersDateInputValue();
+  if (!$('#operationDate').value) $('#operationDate').value = localDateInputValue();
   formPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 $('#posCompleteSale').addEventListener('click', () => {
@@ -2072,7 +2071,7 @@ $('#operationForm').addEventListener('submit', event => {
     quantity: Number(line.querySelector('.operation-quantity').value),
     unitPriceMinor: Math.round(Number(line.querySelector('.operation-price').value) * 100),
   }));
-    const action = { type, occurredAt: algiersDateTimeToIso($('#operationDate').value), items, source: 'purchase_form' };
+    const action = { type, occurredAt: localDateTimeToIso($('#operationDate').value), items, source: 'purchase_form' };
     if (type === 'record_purchase') action.supplierName = $('#supplierField input').value.trim() || defaultSupplierName();
     openActionDialog(action);
 });
