@@ -336,6 +336,7 @@ try {
     assert.equal(await merchantPage.locator('html').getAttribute('data-theme'), 'orange', `${viewport.name}: a legacy green preference cannot override the orange dashboard identity`);
     const sidebarBackground = await merchantPage.locator('.merchant-sidebar').evaluate(node => getComputedStyle(node).backgroundColor);
     assert.equal(sidebarBackground, 'rgb(23, 23, 23)', `${viewport.name}: merchant navigation uses black rather than a green surface`);
+    if (viewport.width <= 700) await merchantPage.locator('#menuButton').click();
     await merchantPage.locator('#merchantSettingsButton').click();
     await merchantPage.locator('#settingsCurrentPassword').waitFor({ state: 'visible' });
     assert.equal(passwordChangeRequests.length, 0, `${viewport.name}: opening account settings never submits a password`);
