@@ -187,7 +187,9 @@ assert.match(merchantJs, /if \(offlineMode\) \{ addChatMessage\([\s\S]*المس�
 assert.match(merchantJs, /if \(offlineMode\) return toast\('خدمة الصوت تحتاج اتصالاً بالإنترنت\./, 'voice features remain online-only');
 assert.match(merchantJs, /if \(offlineMode && action\.type === 'update_store_settings'/, 'sensitive store settings are never queued while offline');
 assert.match(merchantServiceWorker, /request\.method !== 'GET' \|\| url\.pathname\.startsWith\('\/api\/'\)/, 'service worker never caches API or mutation requests');
-assert.match(merchantServiceWorker, /sayyer-merchant-shell-v4/, 'the merchant shell cache is versioned when app-shell assets change');
+assert.match(merchantServiceWorker, /sayyer-merchant-shell-v5/, 'the merchant shell cache is versioned when app-shell assets change');
+assert.match(merchantJs, /await setOfflineLocked\(false\);[\s\S]*if \(navigator\.onLine\) \{ await restoreSession\(\); return; \}/, 'a valid local PIN unlocks saved data before cloud revalidation to avoid a repeated locked-PIN loop');
+assert.match(merchantJs, /if \(await hydrateOfflineWorkspace\(\)\) \{[\s\S]*if \(offlineMode\) toast\(/, 'a failed cloud verification visibly falls back to an available local workspace');
 assert.match(merchantServiceWorker, /\/assets\/producer-company-mark\.jpg/, 'the small merchant identity mark is included in the offline shell');
 assert.match(publicHtml, /<img src="\/assets\/producer-company-mark\.jpg"/, 'the home page uses the optimized small identity mark');
 assert.match(publicHtml, /og:image" content="https:\/\/sayyer\.vitobytestudio\.workers\.dev\/assets\/producer-company-logo\.jpg/, 'social previews retain the full-size company image');

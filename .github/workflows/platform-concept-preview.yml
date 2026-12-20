@@ -61,6 +61,7 @@ jobs:
           PW_DIR: ${{ runner.temp }}/platform-browser
           SCREENSHOT_DIR: ${{ runner.temp }}
           PREVIEW_URL: https://platform-admin-review-0c157bc6.vitobytestudio.workers.dev
+          OFFLINE_PIN_FALLBACK_AUDIT: 'true'
         run: node platform-concept/scripts/browser-audit.mjs
       - name: Audit production landing and merchant flows in Chromium
         env:

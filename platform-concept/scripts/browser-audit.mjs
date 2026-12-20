@@ -120,6 +120,7 @@ try {
     }
 
     let signedIn = false;
+    let sessionUnavailable = false;
     let demoProduct = { product_id: 'demo-product', name: 'Coffee', sku: 'COF-1', unit_code: 'unit', stock_on_hand: 20, retail_price_minor: 10000, wholesale_price_minor: 8000, cost_price_minor: 5000, currency: 'DZD', description: '' };
     const auditProducts = Array.from({ length: 60 }, (_, index) => ({
       product_id: `audit-product-${index + 1}`, name: `ZZ Audit product ${String(index + 1).padStart(3, '0')}`,
@@ -171,12 +172,15 @@ try {
     merchantPage.on('response', response => {
       const url = new URL(response.url());
       const expectedRevisionConflict = url.pathname === '/api/merchant/invoices/batch' && response.status() === 409;
-      if (url.origin === new URL(previewUrl).origin && response.status() >= 400 && !expectedRevisionConflict) badResponses.push(`${url.pathname}: ${response.status()}`);
+      const expectedSessionUnavailable = sessionUnavailable && url.pathname === '/api/merchant/session' && response.status() === 503;
+      if (url.origin === new URL(previewUrl).origin && response.status() >= 400 && !expectedRevisionConflict && !expectedSessionUnavailable) badResponses.push(`${url.pathname}: ${response.status()}`);
     });
-    await merchantPage.route('**/api/merchant/session', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(signedIn ? {
-      authenticated: true, csrfToken: 'browser-audit-csrf', store: demoStore,
-      access: { allowed: true, endsAt: demoStore.trialEndsAt }, aiUsage: { used: 2, limit: 250, remaining: 248, resetsAt: new Date(Date.now() + 3600000).toISOString() },
-    } : { authenticated: false }) }));
+    await merchantPage.route('**/api/merchant/session', route => sessionUnavailable
+      ? route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'unavailable' }) })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(signedIn ? {
+        authenticated: true, csrfToken: 'browser-audit-csrf', store: demoStore,
+        access: { allowed: true, endsAt: demoStore.trialEndsAt }, aiUsage: { used: 2, limit: 250, remaining: 248, resetsAt: new Date(Date.now() + 3600000).toISOString() },
+      } : { authenticated: false }) }));
     await merchantPage.route('**/api/merchant/login', async route => {
       signedIn = true;
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ csrfToken: 'browser-audit-csrf' }) });
@@ -602,6 +606,18 @@ try {
       assert.equal(new Set(merchantActionRequests.map(request => request.actionId)).size, 4, 'each queued action sync uses its own stable idempotency key');
       assert.deepEqual(merchantActionRequests.map(request => request.baseRevision), [demoRevision - 4, demoRevision - 3, demoRevision - 2, demoRevision - 1], 'sequential offline actions rebase against successive server revisions');
       assert.equal(offlineCreatedProducts[0].active, 0, 'server confirms the queued archive only after reconnection');
+
+      if (process.env.OFFLINE_PIN_FALLBACK_AUDIT === 'true') {
+        sessionUnavailable = true;
+        await merchantPage.locator('#lockOfflineButton').click();
+        await merchantPage.locator('#offlineUnlockForm').waitFor({ state: 'visible' });
+        await merchantPage.locator('#offlinePin').fill('12345678');
+        await merchantPage.locator('#offlineUnlockForm button[type="submit"]').click();
+        await merchantPage.locator('#merchantApp').waitFor({ state: 'visible' });
+        await merchantPage.locator('#offlineSessionBanner').waitFor({ state: 'visible' });
+        assert.match(await merchantPage.locator('#toast').innerText(), /تعذّر التحقق السحابي؛ فُتحت النسخة المحلية المحدودة/u, 'a valid local PIN opens cached workspace data when cloud session verification fails');
+        sessionUnavailable = false;
+      }
     }
     await merchantPage.close();
 

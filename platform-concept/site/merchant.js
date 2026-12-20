@@ -12,7 +12,6 @@ let pendingAudioDraft = null;
 let currentView = 'overview';
 let workspaceProducts = [];
 let offlineMode = false;
-let localPinUnlocked = false;
 let explicitLoginPending = false;
 let workspaceServerProducts = [];
 let workspaceServerSales = [];
@@ -263,8 +262,9 @@ async function hydrateOfflineWorkspace() {
         const verifier = await deriveOfflinePinVerifier(pin, salt);
         if (verifier !== auth.verifier) throw new Error('wrong_pin');
         $('#offlinePin').value = '';
-        if (navigator.onLine) { localPinUnlocked = true; await restoreSession(); return; }
-        await setOfflineLocked(false); await enterOfflineWorkspace(snapshot);
+        await setOfflineLocked(false);
+        if (navigator.onLine) { await restoreSession(); return; }
+        await enterOfflineWorkspace(snapshot);
       } catch { $('#offlineUnlockError').hidden = false; $('#offlineUnlockError').textContent = 'الرمز غير صحيح أو تعذّر فتح التخزين المحلي.'; }
     };
     return true;
@@ -927,18 +927,22 @@ async function restoreSession() {
     try { await saveOfflineAuth(payload.store); } catch { toast('تعذّر حفظ رمز الدخول المحلي على هذا الجهاز. يمكنك المتابعة عبر الإنترنت والمحاولة مجدداً بعد تسجيل الدخول.', true); }
     explicitLoginPending = false;
     const localAuth = (await readOfflineRecord(pageSlug).catch(() => ({ auth: null }))).auth;
-    if (localAuth?.locked && !localPinUnlocked) {
+    if (localAuth?.locked) {
       $('#merchantApp').hidden = true; $('#paymentGate').hidden = true; $('#authScreen').hidden = false;
       await hydrateOfflineWorkspace(); return;
     }
-    if (localAuth?.locked && localPinUnlocked) { await setOfflineLocked(false); localPinUnlocked = false; }
     offlineMode = false; $('#offlineSessionBanner').hidden = true;
     showApp(payload.store);
     scheduleAccessCheck(payload.access.endsAt);
     await loadOverview();
     await syncInvoiceOutbox();
   } catch {
-    try { if (await hydrateOfflineWorkspace()) return; } catch { /* show regular login state */ }
+    try {
+      if (await hydrateOfflineWorkspace()) {
+        if (offlineMode) toast('تعذّر التحقق السحابي؛ فُتحت النسخة المحلية المحدودة.');
+        return;
+      }
+    } catch { /* show regular login state */ }
     showLogin('تعذّر الاتصال الآن. لا توجد جلسة محلية صالحة؛ اتصل بالإنترنت لتسجيل الدخول أو تجديد التحقق.');
   }
 }
