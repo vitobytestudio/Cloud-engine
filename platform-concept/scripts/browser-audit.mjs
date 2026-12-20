@@ -349,6 +349,7 @@ try {
     await merchantPage.locator('#posWholesaleMode').click();
     await merchantPage.locator('#posCartItems .pos-qty-controls button:last-of-type').click();
     assert.match(await merchantPage.locator('#posCartTotal').innerText(), /240/, `${viewport.name}: wholesale price and quantity update invoice total`);
+    assert.equal(await merchantPage.locator('#posInvoiceMode').innerText(), 'Wholesale sale', `${viewport.name}: selected invoice mode is wholesale before confirmation`);
     await merchantPage.locator('#posCompleteSale').click();
     assert.equal(await merchantPage.locator('#productDialog').isVisible(), true, `${viewport.name}: sale asks for final confirmation`);
     assert.equal(await merchantPage.locator('#productDialog input[name="quantity_0"]').evaluate(input => input.readOnly), true, `${viewport.name}: checkout needs no manual quantity re-entry`);
@@ -359,6 +360,7 @@ try {
     assert.equal(await merchantPage.locator('#posReceiptMode').innerText(), 'Wholesale sale', `${viewport.name}: receipt identifies the wholesale sale`);
     assert.equal(invoiceBatchRequests.length, 2, `${viewport.name}: a 409 revision conflict is retried once against the latest revision`);
     assert.equal(invoiceBatchRequests[0].invoices[0].invoiceId, invoiceBatchRequests[1].invoices[0].invoiceId, `${viewport.name}: invoice idempotency key remains stable across conflict retry`);
+    assert.equal(invoiceBatchRequests[0].invoices[0].customerType, 'wholesale', `${viewport.name}: POS sale type is preserved in the queued invoice payload`);
     assert.equal(invoiceBatchRequests[0].baseRevision, 100, `${viewport.name}: first invoice attempt uses its captured base revision`);
     assert.equal(invoiceBatchRequests[1].baseRevision, 101, `${viewport.name}: retry rebases onto the conflicting server revision`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="history"]').click());
