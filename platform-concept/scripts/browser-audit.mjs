@@ -166,7 +166,9 @@ try {
     });
     merchantPage.on('pageerror', error => errors.push(error.message));
     merchantPage.on('console', message => {
-      const expectedFailure = message.text().includes('ERR_INTERNET_DISCONNECTED') || message.text().includes('status of 409 (Conflict)');
+      const expectedFailure = message.text().includes('ERR_INTERNET_DISCONNECTED')
+        || message.text().includes('status of 409 (Conflict)')
+        || (sessionUnavailable && message.text().includes('status of 503 (Service Unavailable)'));
       if (message.type() === 'error' && !expectedFailure) errors.push(message.text());
     });
     merchantPage.on('response', response => {
