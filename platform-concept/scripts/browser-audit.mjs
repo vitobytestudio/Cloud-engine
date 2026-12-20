@@ -164,7 +164,8 @@ try {
     });
     merchantPage.on('pageerror', error => errors.push(error.message));
     merchantPage.on('console', message => {
-      if (message.type() === 'error' && !message.text().includes('ERR_INTERNET_DISCONNECTED')) errors.push(message.text());
+      const expectedFailure = message.text().includes('ERR_INTERNET_DISCONNECTED') || message.text().includes('status of 409 (Conflict)');
+      if (message.type() === 'error' && !expectedFailure) errors.push(message.text());
     });
     merchantPage.on('response', response => {
       const url = new URL(response.url());
