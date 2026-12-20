@@ -183,7 +183,9 @@ try {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
         revision: demoRevision,
         store: demoStore,
-        stats: { product_count: products.length, total_stock: products.reduce((sum, product) => sum + Number(product.stock_on_hand || 0), 0), low_stock_count: products.filter(product => Number(product.stock_on_hand || 0) <= 5).length },
+        stats: { product_count: 1 + offlineCreatedProducts.filter(product => Number(product.active ?? 1) === 1).length,
+          total_stock: demoProduct.stock_on_hand + offlineCreatedProducts.filter(product => Number(product.active ?? 1) === 1).reduce((sum, product) => sum + Number(product.stock_on_hand || 0), 0),
+          low_stock_count: 0 },
         summary: { sales_total_minor: demoSales.reduce((sum, sale) => sum + sale.total_minor, 0), purchase_total_minor: demoPurchases.reduce((sum, purchase) => sum + purchase.total_minor, 0), completed_sales: demoSales.filter(sale => sale.status === 'completed').length },
         products, sales: demoSales, purchases: demoPurchases,
       }) });
