@@ -503,7 +503,7 @@ try {
       await merchantPage.locator('#invoiceSyncStatus[data-state="pending"]').waitFor({ state: 'visible' });
       assert.equal(merchantActionRequests.length, 0, 'offline product creation is persisted locally without a network mutation');
       assert.equal(await merchantPage.locator('#productList').innerText().then(text => text.includes('Offline product')), true, 'offline product appears in the local catalog projection');
-      assert.equal(await merchantPage.locator('#productList .stock-estimate-tag').count() > 0, true, 'offline product projection is visibly labeled as estimated');
+      assert.equal(await merchantPage.locator('#productList .stock-pill.is-estimated').count() > 0, true, 'offline product projection is visibly labeled as estimated');
 
       await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="products"]').click());
       let offlineRow = merchantPage.locator('#inventoryRows tr').filter({ hasText: 'Offline product' });
