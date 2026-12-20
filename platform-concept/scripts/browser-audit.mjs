@@ -325,6 +325,29 @@ try {
     assert.equal(JSON.stringify(savedOfflineAuth).includes('12345678'), false, `${viewport.name}: raw local PIN is never stored`);
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#crumbView').innerText(), 'Overview', `${viewport.name}: dashboard labels render in English after sign-in`);
+    const agentCardLayout = await merchantPage.evaluate(() => {
+      const card = document.querySelector('.agent-teaser');
+      const action = card.querySelector('.primary-button');
+      const cardStyle = getComputedStyle(card);
+      const actionStyle = getComputedStyle(action);
+      return {
+        cardColor: cardStyle.color,
+        cardBackground: cardStyle.backgroundImage,
+        actionBackground: actionStyle.backgroundColor,
+        actionColor: actionStyle.color,
+        cardWidth: card.getBoundingClientRect().width,
+        actionWidth: action.getBoundingClientRect().width,
+        actionMinHeight: action.getBoundingClientRect().height,
+      };
+    });
+    assert.equal(agentCardLayout.cardColor, 'rgb(255, 255, 255)', `${viewport.name}: assistant card copy stays white against its dark brand surface`);
+    assert.notEqual(agentCardLayout.cardBackground, 'none', `${viewport.name}: assistant card carries the subtle dark gradient treatment`);
+    assert.equal(agentCardLayout.actionBackground, 'rgb(255, 104, 29)', `${viewport.name}: assistant call-to-action uses the Sayyer orange`);
+    assert.ok(agentCardLayout.actionWidth >= agentCardLayout.cardWidth - 48, `${viewport.name}: assistant call-to-action fills the card content width`);
+    assert.ok(agentCardLayout.actionMinHeight >= 44, `${viewport.name}: assistant call-to-action remains comfortably tappable`);
+    const overviewScreenshot = path.join(screenshotDir, `sayyer-merchant-overview-${viewport.name}.png`);
+    await merchantPage.screenshot({ path: overviewScreenshot, fullPage: true });
+    screenshots.push(overviewScreenshot);
     const typography = await merchantPage.evaluate(() => ({
       bodyFont: getComputedStyle(document.body).fontFamily,
       headingFont: getComputedStyle(document.querySelector('#historyView h1')).fontFamily,

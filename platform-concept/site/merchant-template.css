@@ -223,3 +223,66 @@ h1{font-size:25px;font-weight:700;letter-spacing:0;color:#18342e}
 .merchant-app button:not(:disabled){transition-duration:.16s;transition-timing-function:cubic-bezier(.2,.75,.25,1)}
 .merchant-app button:not(:disabled):active{transform:scale(.98)}
 @media(prefers-reduced-motion:reduce){.merchant-app button:not(:disabled){transition:none!important}}
+
+/* Consistent page shell: one centered work area, persistent context, and direction-aware navigation. */
+.merchant-app{min-height:100vh;background:var(--paper)}
+.merchant-sidebar.sidebar{inset-block:0;inset-inline-start:0;inset-inline-end:auto}
+.merchant-sidebar .merchant-brand{color:#f8f4f0}
+.merchant-main.main-area{margin-right:0;margin-inline-start:256px;background:var(--paper)}
+.merchant-topbar.topbar{position:sticky;top:0;z-index:5;flex:none;background:#fff}
+.view-section.content{min-width:0;width:100%;max-width:1440px;padding:30px clamp(22px,3vw,42px) 52px}
+.view-heading.page-heading{gap:18px}
+.view-heading.page-heading>div:first-child{min-width:0}
+.view-heading.page-heading h1{overflow-wrap:anywhere}
+.view-section .panel,.view-section .metric-card,.view-section .product-admin-card{min-width:0}
+.invoice-sync-panel{width:min(100% - 68px,1372px);margin:14px auto 0;padding:13px 16px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 14px}
+.invoice-sync-panel>p{margin:0;font-size:11px;line-height:1.65}
+.invoice-sync-panel #invoiceSyncStatus{color:#68766f}
+.invoice-sync-panel #invoiceSyncStatus[data-state="pending"]{color:#8a5814}
+.invoice-sync-panel #invoiceSyncStatus[data-state="blocked"]{color:#a33b2c}
+.invoice-sync-panel #invoiceSyncStatus[data-state="synced"]{color:#26704f}
+.invoice-sync-panel .invoice-sync-estimate,.invoice-sync-panel .offline-read-notice{grid-column:1/-1}
+.invoice-sync-panel .invoice-sync-actions{grid-column:1/-1}
+.offline-session-banner{width:min(100% - 68px,1372px);margin:14px auto 0}
+.view-section[hidden]{display:none!important}
+html[dir="ltr"] .merchant-sidebar .nav-item.nav-link.active{box-shadow:inset 3px 0 #d4a853}
+@media(max-width:1000px){
+  .merchant-main.main-area{margin-inline-start:220px}
+  .view-section.content{padding-inline:24px}
+  .invoice-sync-panel,.offline-session-banner{width:calc(100% - 48px)}
+}
+@media(max-width:700px){
+  .merchant-sidebar.sidebar{inset-block:0;inset-inline-start:0;inset-inline-end:auto;width:min(280px,84vw);height:100dvh;transform:translateX(105%)}
+  html[dir="ltr"] .merchant-sidebar.sidebar{transform:translateX(-105%)}
+  .merchant-sidebar.sidebar.open,html[dir="ltr"] .merchant-sidebar.sidebar.open{transform:translateX(0)}
+  .merchant-main.main-area{margin:0;padding:0 16px}
+  .merchant-topbar.topbar{z-index:8}
+  .view-section.content{padding:25px 0 34px}
+  .view-heading.page-heading{flex-direction:column;align-items:stretch;gap:10px;margin-bottom:20px}
+  .view-heading.page-heading>.primary-btn,.view-heading.page-heading>.heading-actions{width:100%}
+  .view-heading.page-heading>.primary-btn{min-height:42px;margin:0}
+  .invoice-sync-panel,.offline-session-banner{width:100%;margin-top:10px}
+  .invoice-sync-panel{grid-template-columns:1fr;padding:12px}
+  .invoice-sync-panel .invoice-sync-actions{display:grid;grid-template-columns:1fr}
+}
+@media(max-width:380px){
+  .merchant-main.main-area{padding-inline:12px}
+  .view-section.content{padding-top:21px}
+  .view-heading.page-heading h1{font-size:22px}
+  .invoice-sync-panel,.offline-session-banner{font-size:10px}
+}
+
+/* The assistant entry card uses the same compact, high-contrast system as the workspace shell. */
+.panel.agent-teaser{min-height:100%;padding:22px;display:flex;flex-direction:column;align-items:flex-start;border-color:#302b27;background:linear-gradient(145deg,#1a1816 0%,#111 100%);box-shadow:0 12px 32px #19100b12}
+.agent-teaser:after{inset-inline-end:-104px;inset-block-start:-112px;border-color:#ff681d3d;box-shadow:0 0 0 24px #ff681d09,0 0 0 49px #ff681d06}
+.agent-teaser-top{width:100%;margin-bottom:20px}
+.agent-teaser .agent-spark{width:40px;height:40px;border:1px solid #ff9a66;background:#ff681d;color:#17110d;box-shadow:0 7px 18px #ff681d35}
+.agent-teaser .agent-state{padding:6px 10px;border:1px solid #ffffff20;border-radius:999px;background:#ffffff09;color:#f4eee9;font-size:10px}
+.agent-teaser .eyebrow{color:#ff9a66}
+.agent-teaser h2{max-width:15ch;margin:10px 0 8px;color:#fff;font-size:26px;line-height:1.5}
+.agent-teaser h2 em{color:#ff8546}
+.agent-teaser p{max-width:31ch;margin:0;color:#e1dcd7;font-size:11px;line-height:1.9}
+.agent-teaser .primary-button.primary-btn{width:100%;min-height:44px;margin-top:auto;padding-inline:14px;justify-content:space-between;border:1px solid #ff8b50;background:#ff681d;color:#17110d;box-shadow:0 8px 20px #ff681d2b}
+.agent-teaser .primary-button.primary-btn:hover{background:#ff8141}
+@media(max-width:1000px){.panel.agent-teaser{min-height:250px}}
+@media(max-width:700px){.panel.agent-teaser{min-height:unset;padding:19px}.agent-teaser-top{margin-bottom:16px}.agent-teaser h2{font-size:24px}.agent-teaser .primary-button.primary-btn{margin-top:17px}}

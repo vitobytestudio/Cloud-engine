@@ -126,6 +126,14 @@ assert.match(merchantI18nJs, /'نظرة عامة': \['Overview', 'Vue d’ensemb
 assert.match(merchantI18nCss, /html\[dir="ltr"\]/, 'merchant dashboard styles adjust text alignment for left-to-right languages');
 assert.match(merchantTemplateCss, /--ink:#172a27[\s\S]*\.sidebar\{position:fixed/, 'merchant dashboard inherits the reference template palette and shell');
 assert.match(merchantTemplateCss, /\.panel\.agent-teaser\{background:#151311/, 'the merchant dashboard keeps the agent entry card dark');
+assert.match(merchantTemplateCss, /\.panel\.agent-teaser\{min-height:100%;padding:22px;display:flex;flex-direction:column/, 'the assistant card follows the dashboard panel spacing and layout');
+assert.match(merchantTemplateCss, /\.agent-teaser \.primary-button\.primary-btn\{width:100%;min-height:44px;margin-top:auto/, 'the assistant call-to-action fills the card and remains reachable');
+assert.match(merchantTemplateCss, /\.agent-teaser \.agent-state\{padding:6px 10px;border:1px solid #ffffff20/, 'the assistant availability status is grouped as a quiet pill');
+assert.match(merchantTemplateCss, /\.merchant-topbar\.topbar\{position:sticky;top:0/, 'the merchant workspace keeps page context visible while scrolling');
+assert.match(merchantTemplateCss, /\.merchant-sidebar \.merchant-brand\{color:#f8f4f0\}/, 'the merchant brand stays legible on the dark reference sidebar');
+assert.match(merchantTemplateCss, /\.merchant-main\.main-area\{margin-right:0;margin-inline-start:256px/, 'the merchant workspace aligns its fixed navigation for RTL and LTR layouts');
+assert.match(merchantTemplateCss, /\.view-section\.content\{min-width:0;width:100%;max-width:1440px/, 'merchant views share a centered, constrained content area');
+assert.match(merchantTemplateCss, /html\[dir="ltr"\] \.merchant-sidebar\.sidebar\{transform:translateX\(-105%\)\}/, 'the mobile navigation drawer opens from the correct edge in English and French');
 assert.match(merchantTemplateCss, /\.operation-line-head[\s\S]*\.operation-line-fields/, 'operation items use grouped and responsive form cards');
 assert.doesNotMatch(merchantTemplateCss, /https?:\/\//, 'template dashboard styles use only local assets');
 for (const [stylesheet, css] of [['merchant.css', merchantCss], ['merchant-template.css', merchantTemplateCss]]) {
