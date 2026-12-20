@@ -910,12 +910,45 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and only ex
   db.close();
 });
 
+test('year-end promotion preserves access for existing sessions and excludes suspended or cancelled merchants', async () => {
+  const { db, sqlite, tenantDb } = makeDatabase();
+  const env = makeEnv(db, {
+    TENANT_DATA_DB: tenantDb,
+    FIELD_ENCRYPTION_ACTIVE_VERSION: '1',
+    FIELD_ENCRYPTION_KEY_V1: testFieldKey,
+  });
+  const signup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
+    body: { slug: 'year-end-merchant', displayName: 'تاجر قائم', password: 'year-end-password-12345' },
+  }), env);
+  assert.equal(signup.status, 201);
+  const cookie = signup.headers.get('Set-Cookie').split(';')[0];
+  const storeId = sqlite.prepare("SELECT store_id FROM stores WHERE slug = 'year-end-merchant'").get().store_id;
+  sqlite.prepare("UPDATE stores SET trial_started_at = ?, trial_ends_at = ?, status = 'trial' WHERE store_id = ?")
+    .run('2026-11-01T00:00:00.000Z', '2026-11-08T00:00:00.000Z', storeId);
+
+  const session = await worker.fetch(merchantRequest('/api/merchant/session', 'GET', { cookie }), env);
+  assert.equal(session.status, 200);
+  const sessionBody = await session.json();
+  assert.equal(sessionBody.access.allowed, true);
+  assert.equal(sessionBody.access.endsAt, '2027-01-10T23:00:00.000Z');
+  assert.equal(sessionBody.store.status, 'trial');
+  assert.equal((await worker.fetch(merchantRequest('/api/merchant/overview', 'GET', { cookie }), env)).status, 200);
+
+  for (const status of ['suspended', 'cancelled']) {
+    sqlite.prepare('UPDATE stores SET status = ? WHERE store_id = ?').run(status, storeId);
+    const blocked = await worker.fetch(merchantRequest('/api/merchant/session', 'GET', { cookie }), env);
+    assert.equal(blocked.status, 401, status);
+  }
+  db.close();
+});
+
 test('expires trial access permanently until owner confirms WhatsApp payment and grants a 30-day subscription', async () => {
   const { db, sqlite, tenantDb } = makeDatabase();
   const env = makeEnv(db, {
     TENANT_DATA_DB: tenantDb,
     FIELD_ENCRYPTION_ACTIVE_VERSION: '1',
     FIELD_ENCRYPTION_KEY_V1: testFieldKey,
+    MERCHANT_PROMOTION_END_AT: '2026-11-01T00:00:00.000Z',
   });
   const signup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
     body: { slug: 'locked-wholesale', displayName: 'مستودع تجريبي', password: 'locked-trial-password-12345' },

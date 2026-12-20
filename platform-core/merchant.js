@@ -4,6 +4,7 @@ import { D1InvoiceBatchError, listD1CompactInvoices, recordD1InvoiceBatch, summa
   trendD1CompactInvoices, voidD1CompactInvoice } from './database/invoice-batch-d1.js';
 import { MAX_DISTINCT_PRODUCTS_PER_BATCH, MAX_INVOICES_PER_BATCH } from './database/invoice-batch.js';
 import { d1TenantWritesAllowed } from './database/d1-write-budget.js';
+import { getPromotionEndTime, resolveMerchantAccess } from './subscription-access.js';
 import { applyD1MerchantAction, MerchantActionError } from './database/merchant-action-d1.js';
 import {
   initializeTenantData, removeTenantDataRegistry, selectTenantD1Shard, selectTenantShardForRegistration,
@@ -144,7 +145,7 @@ async function authenticate(request, env, now = Date.now() / 1000) {
       || typeof session.csrf !== 'string') return null;
     const account = await env.CONTROL_PLANE_DB.prepare(`
       SELECT a.merchant_id, a.store_id, a.session_version, a.active,
-        s.slug, s.display_name, s.status, s.trial_ends_at,
+        s.slug, s.display_name, s.status, s.trial_ends_at, s.created_at AS store_created_at,
         sub.subscription_id, sub.starts_at AS subscription_starts_at, sub.ends_at AS subscription_ends_at,
         (SELECT latest.ends_at FROM subscriptions latest WHERE latest.store_id = s.store_id ORDER BY latest.ends_at DESC LIMIT 1) AS last_subscription_ends_at
       FROM merchant_accounts a JOIN stores s ON s.store_id = a.store_id
@@ -153,11 +154,10 @@ async function authenticate(request, env, now = Date.now() / 1000) {
     `).bind(session.sub, session.store).first();
     if (!account || account.active !== 1 || account.session_version !== session.sv
       || account.slug !== session.slug || ['suspended', 'cancelled'].includes(account.status)) return null;
-    const nowIso = new Date(now * 1000).toISOString();
-    const trialIsCurrent = account.status === 'trial' && account.trial_ends_at > nowIso;
-    const subscriptionIsCurrent = account.status === 'active' && account.subscription_id
-      && account.subscription_starts_at <= nowIso && account.subscription_ends_at > nowIso;
-    if (!trialIsCurrent && !subscriptionIsCurrent && ['trial', 'active'].includes(account.status)) {
+    const nowMs = now * 1000;
+    const access = resolveMerchantAccess(account, nowMs, getPromotionEndTime(env));
+    if (!access.accessAllowed && ['trial', 'active'].includes(account.status)) {
+      const nowIso = new Date(nowMs).toISOString();
       if (account.subscription_id && account.subscription_ends_at <= nowIso) {
         await env.CONTROL_PLANE_DB.prepare("UPDATE subscriptions SET status = 'expired' WHERE subscription_id = ?1 AND status = 'active'")
           .bind(account.subscription_id).run();
@@ -174,10 +174,8 @@ async function authenticate(request, env, now = Date.now() / 1000) {
       }
       account.status = 'expired';
     }
-    const accessEndsAt = subscriptionIsCurrent ? account.subscription_ends_at
-      : account.last_subscription_ends_at || account.trial_ends_at;
-    return { ...session, accessAllowed: trialIsCurrent || subscriptionIsCurrent,
-      accessEndsAt, storeInfo: account };
+    return { ...session, ...access, accessAllowed: access.accessAllowed,
+      accessEndsAt: access.accessEndsAt, storeInfo: account };
   } catch { return null; }
 }
 async function ipFingerprint(request, env, scope) {
@@ -1001,7 +999,7 @@ async function api(request, env, pathname) {
       access: { allowed: session.accessAllowed, endsAt: session.accessEndsAt,
         reason: session.accessAllowed ? null : session.storeInfo.status },
       store: { slug: session.slug, displayName: session.storeInfo.display_name, status: session.storeInfo.status,
-        trialEndsAt: session.storeInfo.trial_ends_at,
+        trialEndsAt: session.storeInfo.trial_ends_at, promotionActive: session.promotionActive,
         subscriptionEndsAt: session.storeInfo.last_subscription_ends_at || session.storeInfo.subscription_ends_at },
       aiUsage, csrfToken: session.csrf });
   }

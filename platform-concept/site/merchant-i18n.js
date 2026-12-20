@@ -8,6 +8,8 @@
     'دخول آمن': ['Secure sign in', 'Connexion sécurisée'],
     'هذه المساحة خاصة بالتاجر. رابط المتجر وحده لا يمنح الدخول.': ['This workspace is private. The store link alone does not grant access.', 'Cet espace est privé. Le lien de la boutique ne suffit pas pour y accéder.'],
     'إنشاء مساحة تجارية وتجربة مجانية': ['Create a business workspace and start a free trial', 'Créer un espace professionnel et démarrer un essai gratuit'],
+    'عرض نهاية السنة حتى 10 يناير 2027': ['Year-end offer through January 10, 2027', 'Offre de fin d’année jusqu’au 10 janvier 2027'],
+
     'مساحة التاجر · وصول موقوف': ['Merchant workspace · Access paused', 'Espace commerçant · Accès suspendu'],
     'انتهت فترة الوصول': ['Access period ended', 'La période d’accès a expiré'],
     'لوحتك وبيانات نشاطك محمية وموقوفة حتى تأكيد الدفع وتفعيل الاشتراك من إدارة سير.': ['Your dashboard and business data are protected and paused until Sayyer confirms payment and activates your subscription.', 'Votre tableau de bord et vos données sont protégés et suspendus jusqu’à la confirmation du paiement et l’activation de votre abonnement par Sayyer.'],

@@ -81,7 +81,8 @@ function setStore(data) {
   $('#topAvatar').textContent = first;
   $('#crumbStore').textContent = data.displayName;
   $('#welcomeName').textContent = data.displayName;
-  $('#trialBadge').textContent = data.status === 'trial' ? `تجربة حتى ${new Intl.DateTimeFormat(dashboardLocale(), { dateStyle: 'medium' }).format(new Date(data.trialEndsAt))}` : 'مساحة التاجر';
+  $('#trialBadge').textContent = data.promotionActive ? 'عرض نهاية السنة حتى 10 يناير 2027'
+    : data.status === 'trial' ? `تجربة حتى ${new Intl.DateTimeFormat(dashboardLocale(), { dateStyle: 'medium' }).format(new Date(data.trialEndsAt))}` : 'مساحة التاجر';
   $('#brandLink').href = `/s/${encodeURIComponent(data.slug)}`;
 }
 const outboxCopy = {
