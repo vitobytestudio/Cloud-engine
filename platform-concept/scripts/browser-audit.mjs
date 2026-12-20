@@ -127,6 +127,11 @@ try {
       wholesale_price_minor: 2000, cost_price_minor: 1500, currency: 'DZD', description: 'Pagination fixture',
     }));
     let demoSales = [];
+    let demoRevision = 100;
+    let offlineCreatedProducts = [];
+    let invoiceConflictRemaining = 1;
+    const invoiceBatchRequests = [];
+    const merchantActionRequests = [];
     const demoPurchases = [{ purchase_id: 'audit-purchase-2026', supplier_name: 'QA supplier', status: 'received', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: 5000, currency: 'DZD', items: [{ name: 'Coffee beans', quantity: 3 }] }];
     const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'orange' };
     const merchantPage = await context.newPage();
@@ -158,7 +163,9 @@ try {
       window.MediaRecorder = AuditMediaRecorder;
     });
     merchantPage.on('pageerror', error => errors.push(error.message));
-    merchantPage.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    merchantPage.on('console', message => {
+      if (message.type() === 'error' && !message.text().includes('ERR_INTERNET_DISCONNECTED')) errors.push(message.text());
+    });
     merchantPage.on('response', response => {
       const url = new URL(response.url());
       if (url.origin === new URL(previewUrl).origin && response.status() >= 400) badResponses.push(`${url.pathname}: ${response.status()}`);
@@ -171,12 +178,38 @@ try {
       signedIn = true;
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ csrfToken: 'browser-audit-csrf' }) });
     });
-    await merchantPage.route('**/api/merchant/overview', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
-      store: demoStore,
-      stats: { product_count: 1, total_stock: demoProduct.stock_on_hand, low_stock_count: 0 },
-      summary: { sales_total_minor: demoSales.reduce((sum, sale) => sum + sale.total_minor, 0), purchase_total_minor: demoPurchases.reduce((sum, purchase) => sum + purchase.total_minor, 0), completed_sales: demoSales.length },
-      products: [demoProduct, ...auditProducts], sales: demoSales, purchases: demoPurchases,
-    }) }));
+    await merchantPage.route('**/api/merchant/overview', route => {
+      const products = [demoProduct, ...auditProducts, ...offlineCreatedProducts].filter(product => Number(product.active ?? 1) === 1);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        revision: demoRevision,
+        store: demoStore,
+        stats: { product_count: products.length, total_stock: products.reduce((sum, product) => sum + Number(product.stock_on_hand || 0), 0), low_stock_count: products.filter(product => Number(product.stock_on_hand || 0) <= 5).length },
+        summary: { sales_total_minor: demoSales.reduce((sum, sale) => sum + sale.total_minor, 0), purchase_total_minor: demoPurchases.reduce((sum, purchase) => sum + purchase.total_minor, 0), completed_sales: demoSales.filter(sale => sale.status === 'completed').length },
+        products, sales: demoSales, purchases: demoPurchases,
+      }) });
+    });
+    await merchantPage.route('**/api/merchant/invoices/batch', async route => {
+      const body = route.request().postDataJSON();
+      invoiceBatchRequests.push({ batchId: body.batchId, requestId: body.requestId, baseRevision: body.baseRevision, invoices: body.invoices });
+      if (invoiceConflictRemaining > 0) {
+        invoiceConflictRemaining -= 1;
+        demoRevision += 1;
+        await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'revision_conflict', revision: demoRevision }) });
+        return;
+      }
+      for (const invoice of body.invoices || []) {
+        const quantity = (invoice.items || []).reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+        const total = (invoice.items || []).reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPriceMinor || 0), 0);
+        const isSale = invoice.type === 'sale';
+        demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand + (isSale ? -quantity : quantity) };
+        const record = { [isSale ? 'sale_id' : 'purchase_id']: invoice.invoiceId, status: isSale ? 'completed' : 'received',
+          supplier_name: invoice.supplierName || '', occurred_at: invoice.occurredAt, total_minor: total, currency: 'DZD',
+          items: (invoice.items || []).map(item => ({ name: demoProduct.name, quantity: item.quantity })) };
+        if (isSale) demoSales = [record, ...demoSales]; else demoPurchases.unshift(record);
+      }
+      demoRevision += 1;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, revision: demoRevision }) });
+    });
     await merchantPage.route('**/api/merchant/analytics**', async route => {
       const range = new URL(route.request().url()).searchParams.get('range') || 'week';
       const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
@@ -204,22 +237,44 @@ try {
     await merchantPage.route('**/api/merchant/agent/action', async route => {
       const payload = route.request().postDataJSON();
       const action = payload.action;
-      const id = 'audit-sale-2026';
-      let actionName = 'sale.created';
-      if (action.type === 'record_sale') {
-        const total = action.items.reduce((sum, item) => sum + item.quantity * item.unitPriceMinor, 0);
+      merchantActionRequests.push({ actionId: payload.actionId, baseRevision: payload.baseRevision, type: action.type });
+      let status = 200;
+      const result = { ok: true, revision: ++demoRevision };
+      const created = offlineCreatedProducts.find(product => product.product_id === action.productId);
+      if (action.type === 'create_product') {
+        status = 201;
+        offlineCreatedProducts.push({ product_id: action.productId, name: action.name, sku: action.sku || null,
+          description: action.description || '', unit_code: action.unitCode || 'unit', currency: 'DZD', active: 1,
+          stock_on_hand: Number(action.stock || 0), retail_price_minor: Number(action.retailPriceMinor || 0),
+          wholesale_price_minor: action.wholesalePriceMinor ?? null, cost_price_minor: action.costPriceMinor ?? null });
+        result.productId = action.productId;
+      } else if (action.type === 'update_product' && created) {
+        if (action.name !== undefined) created.name = action.name;
+        if (action.sku !== undefined) created.sku = action.sku || null;
+        if (action.description !== undefined) created.description = action.description;
+        if (action.unitCode !== undefined) created.unit_code = action.unitCode;
+        if (action.retailPriceMinor !== undefined) created.retail_price_minor = action.retailPriceMinor;
+        if (action.wholesalePriceMinor !== undefined) created.wholesale_price_minor = action.wholesalePriceMinor;
+        if (action.costPriceMinor !== undefined) created.cost_price_minor = action.costPriceMinor;
+        result.productId = action.productId;
+      } else if (action.type === 'adjust_stock' && created) {
+        created.stock_on_hand += Number(action.delta || 0);
+        result.productId = action.productId;
+      } else if (action.type === 'archive_product' && created) {
+        created.active = 0;
+        result.productId = action.productId;
+      } else if (action.type === 'record_sale' || action.type === 'record_purchase') {
+        const isSale = action.type === 'record_sale';
         const quantity = action.items.reduce((sum, item) => sum + item.quantity, 0);
-        demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand - quantity };
-        demoSales = [{ sale_id: id, status: 'completed', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: total, currency: 'DZD',
-          items: action.items.map(item => ({ name: demoProduct.name, quantity: item.quantity })) }, ...demoSales];
-      } else if (action.type === 'record_purchase') {
-        actionName = 'purchase.received';
+        demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand + (isSale ? -quantity : quantity) };
         const total = action.items.reduce((sum, item) => sum + item.quantity * item.unitPriceMinor, 0);
-        demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand + action.items.reduce((sum, item) => sum + item.quantity, 0) };
-        demoPurchases.unshift({ purchase_id: 'audit-new-purchase', supplier_name: action.supplierName, status: 'received', occurred_at: action.occurredAt,
-          total_minor: total, currency: 'DZD', items: action.items.map(item => ({ name: demoProduct.name, quantity: item.quantity })) });
+        const record = { [isSale ? 'sale_id' : 'purchase_id']: 'audit-sale-2026', status: isSale ? 'completed' : 'received',
+          occurred_at: action.occurredAt, total_minor: total, currency: 'DZD',
+          items: action.items.map(item => ({ name: demoProduct.name, quantity: item.quantity })) };
+        if (isSale) demoSales = [record, ...demoSales]; else demoPurchases.unshift({ ...record, supplier_name: action.supplierName });
+        result.recordId = 'audit-sale-2026';
       }
-      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true, action: actionName, recordId: id }) });
+      await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(result) });
     });
     const merchantResponse = await merchantPage.goto(new URL('/s/qa-store', previewUrl).href, { waitUntil: 'networkidle', timeout: 45000 });
     assert.equal(merchantResponse?.status(), 200, `${viewport.name}: private merchant workspace route loads`);
@@ -241,6 +296,10 @@ try {
     assert.equal(await merchantPage.locator('html').getAttribute('lang'), 'en', `${viewport.name}: English dashboard is active`);
     await merchantPage.locator('#merchantPassword').fill('AuditPassword123');
     await merchantPage.locator('#merchantLoginForm button[type="submit"]').click();
+    await merchantPage.locator('#offlinePinDialog').waitFor({ state: 'visible' });
+    await merchantPage.locator('#offlinePinCreate').fill('12345678');
+    await merchantPage.locator('#offlinePinConfirm').fill('12345678');
+    await merchantPage.locator('#offlinePinForm button[type="submit"]').click();
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#crumbView').innerText(), 'Overview', `${viewport.name}: dashboard labels render in English after sign-in`);
     const typography = await merchantPage.evaluate(() => ({
@@ -296,6 +355,10 @@ try {
     assert.equal(await merchantPage.locator('#posReceiptId').innerText(), 'audit-sa', `${viewport.name}: saved invoice reference is shown`);
     assert.match(await merchantPage.locator('#posReceiptTotal').innerText(), /240/, `${viewport.name}: saved invoice displays the confirmed total`);
     assert.equal(await merchantPage.locator('#posReceiptMode').innerText(), 'Wholesale sale', `${viewport.name}: receipt identifies the wholesale sale`);
+    assert.equal(invoiceBatchRequests.length, 2, `${viewport.name}: a 409 revision conflict is retried once against the latest revision`);
+    assert.equal(invoiceBatchRequests[0].invoices[0].invoiceId, invoiceBatchRequests[1].invoices[0].invoiceId, `${viewport.name}: invoice idempotency key remains stable across conflict retry`);
+    assert.equal(invoiceBatchRequests[0].baseRevision, 100, `${viewport.name}: first invoice attempt uses its captured base revision`);
+    assert.equal(invoiceBatchRequests[1].baseRevision, 101, `${viewport.name}: retry rebases onto the conflicting server revision`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="history"]').click());
     const saleHistoryRow = merchantPage.locator('#salesRows tr').first();
     await saleHistoryRow.waitFor({ state: 'visible' });
@@ -423,6 +486,46 @@ try {
     await merchantPage.getByText('Voice message received.').waitFor();
     assert.equal(audioApiCalls, 1, `${viewport.name}: confirming the draft sends the recording once`);
     assert.equal(await voiceDraft.locator('.voice-draft-actions').count(), 0, `${viewport.name}: sent recording remains in the chat without draft controls`);
+
+    if (viewport.name === 'desktop') {
+      await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="overview"]').click());
+      await merchantPage.locator('#newProductButton').waitFor({ state: 'visible' });
+      await context.setOffline(true);
+      await merchantPage.locator('#newProductButton').click();
+      await merchantPage.locator('#actionFields input[name="name"]').fill('Offline product');
+      await merchantPage.locator('#actionFields input[name="stock"]').fill('3');
+      await merchantPage.locator('#actionFields input[name="retailPrice"]').fill('120');
+      await merchantPage.locator('#productForm button[type="submit"]').click();
+      await merchantPage.locator('#invoiceSyncStatus[data-state="pending"]').waitFor({ state: 'visible' });
+      assert.equal(merchantActionRequests.length, 0, 'offline product creation is persisted locally without a network mutation');
+      assert.equal(await merchantPage.locator('#productList').innerText().then(text => text.includes('Offline product')), true, 'offline product appears in the local catalog projection');
+      assert.equal(await merchantPage.locator('#productList .stock-estimate-tag').count() > 0, true, 'offline product projection is visibly labeled as estimated');
+
+      await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="products"]').click());
+      let offlineRow = merchantPage.locator('#inventoryRows tr').filter({ hasText: 'Offline product' });
+      await offlineRow.waitFor({ state: 'visible' });
+      await offlineRow.locator('button.row-action').nth(0).click();
+      await merchantPage.locator('#actionFields input[name="name"]').fill('Offline product edited');
+      await merchantPage.locator('#productForm button[type="submit"]').click();
+      offlineRow = merchantPage.locator('#inventoryRows tr').filter({ hasText: 'Offline product edited' });
+      await offlineRow.waitFor({ state: 'visible' });
+      await offlineRow.locator('button.row-action').nth(1).click();
+      await merchantPage.locator('#actionFields input[name="delta"]').fill('5');
+      await merchantPage.locator('#productForm button[type="submit"]').click();
+      offlineRow = merchantPage.locator('#inventoryRows tr').filter({ hasText: 'Offline product edited' });
+      await offlineRow.waitFor({ state: 'visible' });
+      assert.match(await offlineRow.innerText(), /≈\s*8|تقديري/u, 'offline stock adjustment updates the local estimate');
+      await offlineRow.locator('button.row-action').nth(2).click();
+      await merchantPage.locator('#productForm button[type="submit"]').click();
+      await merchantPage.waitForFunction(() => ![...document.querySelectorAll('#inventoryRows tr')].some(row => row.innerText.includes('Offline product edited')));
+      assert.equal(merchantActionRequests.length, 0, 'offline product edit, stock adjustment, and archive remain queued locally');
+      await context.setOffline(false);
+      await merchantPage.waitForFunction(() => document.querySelector('#invoiceSyncStatus')?.dataset.state === 'synced', null, { timeout: 30000 });
+      assert.deepEqual(merchantActionRequests.map(request => request.type), ['create_product', 'update_product', 'adjust_stock', 'archive_product'], 'reconnection syncs queued actions in order');
+      assert.equal(new Set(merchantActionRequests.map(request => request.actionId)).size, 4, 'each queued action sync uses its own stable idempotency key');
+      assert.deepEqual(merchantActionRequests.map(request => request.baseRevision), [demoRevision - 4, demoRevision - 3, demoRevision - 2, demoRevision - 1], 'sequential offline actions rebase against successive server revisions');
+      assert.equal(offlineCreatedProducts[0].active, 0, 'server confirms the queued archive only after reconnection');
+    }
     await merchantPage.close();
 
     assert.deepEqual(badResponses, [], `${viewport.name}: public resources load successfully`);
