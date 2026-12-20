@@ -75,7 +75,7 @@ function showLogin(message = '') {
 function setStore(data) {
   storeInfo = data;
   void updateInvoiceOutboxStatus();
-  document.documentElement.dataset.theme = data.theme === 'green' ? 'green' : 'orange';
+  document.documentElement.dataset.theme = 'orange';
   const first = [...(data.displayName || 'س')][0];
   $('#storeName').textContent = data.displayName;
   $('#storeAvatar').textContent = first;
@@ -1626,7 +1626,7 @@ function actionProductName(productId) { return workspaceProducts.find(product =>
 function actionLabel(action) {
   const labels = { create_product: `إضافة المنتج «${action.name || ''}»`, create_product_and_purchase: `إضافة «${action.name || ''}» وتسجيل شرائه`, adjust_stock: `تعديل مخزون «${actionProductName(action.productId)}»`,
     update_product: `تعديل بيانات «${actionProductName(action.productId)}»`, archive_product: `أرشفة «${actionProductName(action.productId)}»`,
-    record_sale: 'تسجيل عملية بيع', record_purchase: 'تسجيل عملية شراء', update_store_settings: 'تعديل بيانات النشاط ومظهر اللوحة',
+    record_sale: 'تسجيل عملية بيع', record_purchase: 'تسجيل عملية شراء', update_store_settings: 'تعديل بيانات النشاط',
     void_sale: `إلغاء عملية البيع ${String(action.recordId || '').slice(0, 8)}`,
     void_purchase: `إلغاء فاتورة الشراء ${String(action.recordId || '').slice(0, 8)}` };
   return labels[action.type] || 'إجراء على لوحة النشاط';
@@ -1637,7 +1637,7 @@ function actionDetails(action) {
   if (action.type === 'adjust_stock') return `${Number(action.delta) > 0 ? '+' : ''}${action.delta} وحدة · لن يتغير المخزون حتى توافق.`;
   if (action.type === 'update_product') return 'تحديث الحقول المحددة فقط. لن يتغير شيء حتى توافق.';
   if (action.type === 'archive_product') return 'سيختفي المنتج من قائمة المنتجات النشطة، مع الاحتفاظ بسجلاته السابقة.';
-  if (action.type === 'update_store_settings') return 'سيتم تحديث اسم النشاط أو لون اللوحة فقط. إعدادات كلمة المرور والأمان غير متاحة للوكيل.';
+  if (action.type === 'update_store_settings') return 'سيتم تحديث اسم النشاط فقط. تغيير كلمة المرور متاح حصراً في إعدادات الحساب.';
   if (action.type === 'void_sale' || action.type === 'void_purchase') return 'سيُلغى السجل دون حذفه من سجل التدقيق، وسيُعكس أثره على المخزون عند الإمكان.';
   const quantity = action.items?.reduce((sum, item) => sum + Number(item.quantity || 0), 0) || 0;
   const total = action.items?.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPriceMinor || 0), 0) || 0;
@@ -1688,6 +1688,63 @@ function showActionCard(messageNode, action) {
   card.append(status, title, description, button); messageNode.append(card);
   return card;
 }
+function appendPasswordSettings(container) {
+  const section = document.createElement('section'); section.className = 'settings-security settings-password';
+  const heading = document.createElement('h3'); heading.textContent = 'تغيير كلمة المرور';
+  const note = document.createElement('p'); note.textContent = 'أدخل كلمة المرور الحالية ثم كلمة جديدة من 12 حرفاً على الأقل. تُحفظ بصمة مشتقة ومملّحة على الخادم، ولا تُخزّن كلمة المرور كنص قابل للقراءة.';
+  section.append(heading, note);
+  const addPasswordField = (id, labelText, autocomplete) => {
+    const wrapper = document.createElement('div'); wrapper.className = 'field';
+    const label = document.createElement('label'); label.className = 'field-label'; label.htmlFor = id; label.textContent = labelText;
+    const input = document.createElement('input'); input.id = id; input.className = 'text-input'; input.type = 'password';
+    input.autocomplete = autocomplete; input.maxLength = 128; input.spellcheck = false;
+    input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); $('#settingsPasswordSubmit').click(); } });
+    wrapper.append(label, input); section.append(wrapper);
+  };
+  addPasswordField('settingsCurrentPassword', 'كلمة المرور الحالية', 'current-password');
+  addPasswordField('settingsNewPassword', 'كلمة المرور الجديدة', 'new-password');
+  addPasswordField('settingsConfirmPassword', 'تأكيد كلمة المرور الجديدة', 'new-password');
+  const status = document.createElement('p'); status.id = 'settingsPasswordStatus'; status.className = 'settings-password-status';
+  status.setAttribute('role', 'status'); status.hidden = true; section.append(status);
+  const submit = document.createElement('button'); submit.id = 'settingsPasswordSubmit'; submit.className = 'primary-button primary-btn';
+  submit.type = 'button'; submit.textContent = 'حفظ كلمة المرور الجديدة';
+  submit.addEventListener('click', () => void submitSettingsPassword(submit));
+  section.append(submit); container.append(section);
+}
+function showPasswordStatus(message, error = false) {
+  const status = $('#settingsPasswordStatus');
+  if (!status) return;
+  status.textContent = message; status.hidden = false;
+  status.classList.toggle('error', error); status.setAttribute('role', error ? 'alert' : 'status');
+}
+async function submitSettingsPassword(button) {
+  const currentPassword = $('#settingsCurrentPassword')?.value || '';
+  const newPassword = $('#settingsNewPassword')?.value || '';
+  const confirmPassword = $('#settingsConfirmPassword')?.value || '';
+  if (offlineMode || !navigator.onLine) return showPasswordStatus('تغيير كلمة المرور يحتاج اتصالاً آمناً. لم يُرسل أي تغيير.', true);
+  if (currentPassword.length < 12 || currentPassword.length > 128 || newPassword.length < 12 || newPassword.length > 128) {
+    return showPasswordStatus('يجب أن تتراوح كل كلمة مرور بين 12 و128 حرفاً.', true);
+  }
+  if (newPassword !== confirmPassword) return showPasswordStatus('تأكيد كلمة المرور الجديدة غير مطابق.', true);
+  if (currentPassword === newPassword) return showPasswordStatus('اختر كلمة مرور جديدة مختلفة عن الحالية.', true);
+  button.disabled = true;
+  try {
+    const response = await request('/api/merchant/password', { method: 'POST', body: { currentPassword, newPassword } });
+    const result = await response.json();
+    if (!response.ok) {
+      if (result.error === 'unauthorized') { showLogin('انتهت الجلسة. سجّل الدخول مجدداً.'); return; }
+      const message = result.error === 'current_password_invalid' ? 'كلمة المرور الحالية غير صحيحة.'
+        : result.error === 'too_many_attempts' ? 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.'
+          : result.error === 'session_changed' ? 'تغيّرت الجلسة؛ سجّل الدخول مجدداً ثم أعد المحاولة.'
+            : 'تعذّر تغيير كلمة المرور. تحقق من المدخلات وحاول مجدداً.';
+      return showPasswordStatus(message, true);
+    }
+    csrfToken = result.csrfToken;
+    $('#settingsCurrentPassword').value = ''; $('#settingsNewPassword').value = ''; $('#settingsConfirmPassword').value = '';
+    showPasswordStatus('تم تغيير كلمة المرور بأمان. أُبطلت الجلسات السحابية الأخرى.');
+  } catch { showPasswordStatus('تعذّر الاتصال. لم يتأكد تغيير كلمة المرور؛ تحقق من تسجيل الدخول قبل إعادة المحاولة.', true); }
+  finally { button.disabled = false; }
+}
 function openActionDialog(action, actionCard = null) {
   pendingAction = action;
   pendingActionCard = actionCard;
@@ -1727,14 +1784,7 @@ function openActionDialog(action, actionCard = null) {
     addField('costPrice', 'تكلفة الشراء بالدينار (اختياري)', action.costPriceMinor == null ? '' : (Number(action.costPriceMinor) / 100).toFixed(2), 'number');
   } else if (action.type === 'update_store_settings') {
     if (action.displayName !== undefined) addField('displayName', 'اسم النشاط', action.displayName, 'text', true);
-    if (action.theme !== undefined) {
-      const wrapper = document.createElement('label'); wrapper.className = 'dialog-field'; wrapper.textContent = 'لون لوحة النشاط';
-      const select = document.createElement('select'); select.name = 'theme'; select.className = 'select-input';
-      for (const [value, label] of [['orange', 'أسود وبرتقالي'], ['green', 'أخضر وأبيض']]) {
-        const option = document.createElement('option'); option.value = value; option.textContent = label; option.selected = (action.theme || 'orange') === value; select.append(option);
-      }
-      wrapper.append(select); fields.append(wrapper);
-    }
+    if (action.source !== 'agent') appendPasswordSettings(fields);
   } else if (action.type === 'adjust_stock') {
     addField('delta', 'تغيير الكمية (+ زيادة، − نقصان)', Number(action.delta || 0), 'number', true);
     addField('note', 'ملاحظة (اختياري)', action.note || '');
@@ -1805,7 +1855,6 @@ async function applyAction(event) {
   if (pendingAction.type === 'update_store_settings') {
     action = { type: pendingAction.type };
     if (pendingAction.displayName !== undefined) action.displayName = values.displayName;
-    if (pendingAction.theme !== undefined) action.theme = values.theme;
   } else if (pendingAction.type === 'create_product_and_purchase') {
     action = { type: pendingAction.type, name: values.name, description: values.description, sku: values.sku,
       unitCode: values.unitCode, quantity: Number(values.quantity), unitCostMinor: Math.round(Number(values.unitCost) * 100),
@@ -2106,7 +2155,7 @@ document.querySelectorAll('[data-analytics-range]').forEach(button => button.add
 $('#newProductButton').addEventListener('click', () => openActionDialog({ type: 'create_product', name: '', sku: '', stock: 0, retailPriceMinor: 0, wholesalePriceMinor: null }));
 $('#inventoryAddButton').addEventListener('click', () => openActionDialog({ type: 'create_product', name: '', sku: '', stock: 0, retailPriceMinor: 0, wholesalePriceMinor: null }));
 $('#merchantSettingsButton').addEventListener('click', () => openActionDialog({ type: 'update_store_settings',
-  displayName: storeInfo?.displayName || '', theme: storeInfo?.theme || 'orange' }));
+  displayName: storeInfo?.displayName || '' }));
 $('#menuButton').addEventListener('click', () => { $('#merchantSidebar').classList.add('open'); $('#mobileBackdrop').hidden = false; });
 $('#mobileBackdrop').addEventListener('click', () => { $('#merchantSidebar').classList.remove('open'); $('#mobileBackdrop').hidden = true; });
 $('#invoiceSyncNow').addEventListener('click', () => void syncInvoiceOutbox());

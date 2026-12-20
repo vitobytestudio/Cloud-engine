@@ -333,6 +333,69 @@ function merchantRequest(path, method = 'GET', { body, cookie, csrf, requestOrig
     body: body === undefined ? undefined : contentType === 'application/json' ? JSON.stringify(body) : body });
 }
 
+test('merchant password changes are settings-only, salted, CSRF-protected, and revoke previous cloud sessions', async () => {
+  const { db, sqlite, tenantDb } = makeDatabase();
+  const env = makeEnv(db, { TENANT_DATA_DB: tenantDb });
+  const oldPassword = 'merchant-password-before-change-123!';
+  const newPassword = 'merchant-password-after-change-456!';
+  const signup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
+    body: { slug: 'password-settings-store', displayName: 'Password settings', password: oldPassword },
+  }), env);
+  assert.equal(signup.status, 201);
+  const originalCookie = signup.headers.get('Set-Cookie').split(';')[0];
+  const originalCsrf = (await signup.json()).csrfToken;
+  const initial = sqlite.prepare('SELECT password_salt, password_hash, password_iterations, session_version FROM merchant_accounts').get();
+
+  const noCsrf = await worker.fetch(merchantRequest('/api/merchant/password', 'POST', {
+    cookie: originalCookie, body: { currentPassword: oldPassword, newPassword },
+  }), env);
+  assert.equal(noCsrf.status, 403);
+  const wrongCurrent = await worker.fetch(merchantRequest('/api/merchant/password', 'POST', {
+    cookie: originalCookie, csrf: originalCsrf, body: { currentPassword: 'incorrect-current-password!', newPassword },
+  }), env);
+  assert.equal(wrongCurrent.status, 401);
+  assert.equal(sqlite.prepare('SELECT password_hash FROM merchant_accounts').get().password_hash, initial.password_hash,
+    'a wrong current password does not change stored credentials');
+  const samePassword = await worker.fetch(merchantRequest('/api/merchant/password', 'POST', {
+    cookie: originalCookie, csrf: originalCsrf, body: { currentPassword: oldPassword, newPassword: oldPassword },
+  }), env);
+  assert.equal(samePassword.status, 400);
+  const rejectedByAgent = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie: originalCookie, csrf: originalCsrf, body: { action: { type: 'change_password', newPassword } },
+  }), env);
+  assert.equal(rejectedByAgent.status, 400, 'password changes cannot be proposed or executed through agent actions');
+
+  const changed = await worker.fetch(merchantRequest('/api/merchant/password', 'POST', {
+    cookie: originalCookie, csrf: originalCsrf, body: { currentPassword: oldPassword, newPassword },
+  }), env);
+  assert.equal(changed.status, 200, await changed.clone().text());
+  const changedBody = await changed.json();
+  assert.equal(changedBody.passwordChanged, true);
+  assert.ok(changedBody.csrfToken);
+  const freshCookie = changed.headers.get('Set-Cookie').split(';')[0];
+  assert.notEqual(freshCookie, originalCookie, 'the changing browser receives a newly issued session');
+  const stored = sqlite.prepare('SELECT password_salt, password_hash, password_iterations, session_version FROM merchant_accounts').get();
+  assert.notEqual(stored.password_salt, initial.password_salt, 'the new password receives a fresh random salt');
+  assert.notEqual(stored.password_hash, newPassword, 'the raw new password is never stored');
+  assert.notEqual(stored.password_hash, initial.password_hash);
+  assert.equal(stored.password_iterations, 100_000);
+  assert.equal(stored.session_version, initial.session_version + 1);
+  assert.equal(JSON.stringify(stored).includes(newPassword), false);
+  const staleSession = await worker.fetch(merchantRequest('/api/merchant/session', 'GET', { cookie: originalCookie }), env);
+  assert.equal(staleSession.status, 401, 'previous cloud sessions are revoked');
+  const refreshedSession = await worker.fetch(merchantRequest('/api/merchant/session', 'GET', { cookie: freshCookie }), env);
+  assert.equal(refreshedSession.status, 200, 'the current browser stays signed in with its refreshed session');
+  const oldLogin = await worker.fetch(merchantRequest('/api/merchant/login', 'POST', {
+    body: { slug: 'password-settings-store', password: oldPassword },
+  }), env);
+  assert.equal(oldLogin.status, 401);
+  const newLogin = await worker.fetch(merchantRequest('/api/merchant/login', 'POST', {
+    body: { slug: 'password-settings-store', password: newPassword },
+  }), env);
+  assert.equal(newLogin.status, 200);
+  db.close();
+});
+
 test('limits merchant password guesses and stores no raw client IP in throttle keys', async () => {
   const { db, sqlite, tenantDb } = makeDatabase();
   const env = makeEnv(db, { TENANT_DATA_DB: tenantDb });
@@ -578,13 +641,17 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and only ex
   const cookie = signup.headers.get('Set-Cookie').split(';')[0];
   const csrf = signupBody.csrfToken;
   const profileUpdate = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
-    cookie, csrf, body: { action: { type: 'update_store_settings', displayName: 'مستودع التاجر', theme: 'green' } },
+    cookie, csrf, body: { action: { type: 'update_store_settings', displayName: 'مستودع التاجر' } },
   }), env);
   assert.equal(profileUpdate.status, 200, await profileUpdate.clone().text());
   const updatedSession = await worker.fetch(merchantRequest('/api/merchant/session', 'GET', { cookie }), env);
   const updatedSessionBody = await updatedSession.json();
   assert.equal(updatedSessionBody.store.displayName, 'مستودع التاجر');
-  assert.equal(updatedSessionBody.store.theme, 'green');
+  assert.equal(updatedSessionBody.store.theme, undefined, 'theme preferences are no longer exposed through merchant settings');
+  const rejectedGreenTheme = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { type: 'update_store_settings', theme: 'green' } },
+  }), env);
+  assert.equal(rejectedGreenTheme.status, 400, 'the legacy green theme can no longer be selected or persisted');
   const forbiddenSecurityChange = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
     cookie, csrf, body: { action: { type: 'change_password', password: 'unsafe' } },
   }), env);

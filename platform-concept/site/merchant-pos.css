@@ -27,7 +27,7 @@
 .pos-product-card:hover{transform:translateY(-1px);border-color:#e9c3ad;box-shadow:0 6px 20px #31170b0b}
 .pos-product-card-top{display:flex;align-items:center;justify-content:space-between;gap:7px}
 .pos-product-icon{width:31px;height:31px;display:grid;place-items:center;flex:none;border-radius:10px;background:#fff0e7;color:#c05a2a;font:600 13px ReemKufi,IBMPlexArabic,sans-serif}
-.pos-stock-badge{max-width:110px;padding:4px 7px;overflow:hidden;border-radius:999px;background:#f0f8f2;color:#4b7957;font-size:8px;text-overflow:ellipsis;white-space:nowrap}
+.pos-stock-badge{max-width:110px;padding:4px 7px;overflow:hidden;border-radius:999px;background:#f8f4f0;color:#79604b;font-size:8px;text-overflow:ellipsis;white-space:nowrap}
 .pos-stock-badge.is-low{background:#fff7e7;color:#a16c23}
 .pos-stock-badge.is-empty{background:#fff0ed;color:#b84c3f}
 .pos-product-name{overflow:hidden;color:#302a25;font-size:11px;text-overflow:ellipsis;white-space:nowrap}
@@ -73,14 +73,14 @@
 .pos-checkout-note{display:block;margin-top:8px;color:#a19890;font-size:8px;text-align:center}
 .pos-receipt-saved{padding:14px 2px 3px;text-align:center}
 .pos-receipt-saved[hidden]{display:none}
-.pos-receipt-check{width:48px;height:48px;margin:0 auto 11px;display:grid;place-items:center;border-radius:50%;background:#e9f7ed;color:#288251;font-size:24px;box-shadow:0 0 0 7px #f4faf5}
+.pos-receipt-check{width:48px;height:48px;margin:0 auto 11px;display:grid;place-items:center;border-radius:50%;background:#f7f0e9;color:#825228;font-size:24px;box-shadow:0 0 0 7px #faf7f4}
 .pos-receipt-saved h2{margin:6px 0;color:#2d2925;font:600 22px ReemKufi,IBMPlexArabic,sans-serif}
 .pos-receipt-id{margin:0 0 13px;color:#8f857c;font-size:9px}
 .pos-receipt-id b{color:#5d5147;font-family:IBMPlexLatin,Arial,sans-serif;direction:ltr;unicode-bidi:isolate}
 .pos-receipt-lines{margin-bottom:10px;padding:7px 0;border-block:1px dashed #e7e0d9;text-align:right}
 .pos-receipt-line{padding:6px 1px;display:flex;align-items:center;justify-content:space-between;gap:10px;color:#63594f;font-size:9px}
 .pos-receipt-line b{color:#44382f;font-size:9px;white-space:nowrap}
-.pos-receipt-stock{margin:7px 0 12px;color:#5f8568;font-size:9px}
+.pos-receipt-stock{margin:7px 0 12px;color:#85715f;font-size:9px}
 .pos-new-sale{width:100%;min-height:40px;justify-content:center;gap:10px;border-radius:11px;font-size:10px}
 .pos-purchase-mode{max-width:1000px;margin:8px auto 0}
 .pos-purchase-mode[hidden]{display:none}

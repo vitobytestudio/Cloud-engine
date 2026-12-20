@@ -132,8 +132,9 @@ try {
     let invoiceConflictRemaining = 1;
     const invoiceBatchRequests = [];
     const merchantActionRequests = [];
+    const passwordChangeRequests = [];
     const demoPurchases = [{ purchase_id: 'audit-purchase-2026', supplier_name: 'QA supplier', status: 'received', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: 5000, currency: 'DZD', items: [{ name: 'Coffee beans', quantity: 3 }] }];
-    const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'orange' };
+    const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'green' };
     const merchantPage = await context.newPage();
     await merchantPage.addInitScript(() => {
       function testWav() {
@@ -179,6 +180,13 @@ try {
     await merchantPage.route('**/api/merchant/login', async route => {
       signedIn = true;
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ csrfToken: 'browser-audit-csrf' }) });
+    });
+    await merchantPage.route('**/api/merchant/password', async route => {
+      const request = route.request();
+      const body = request.postDataJSON();
+      assert.equal(request.headers()['x-csrf-token'], 'browser-audit-csrf', `${viewport.name}: password change sends its CSRF token`);
+      passwordChangeRequests.push(body);
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ passwordChanged: true, csrfToken: 'rotated-audit-csrf' }) });
     });
     await merchantPage.route('**/api/merchant/overview', route => {
       const products = [demoProduct, ...auditProducts, ...offlineCreatedProducts].filter(product => Number(product.active ?? 1) === 1);
@@ -325,6 +333,21 @@ try {
     assert.equal(JSON.stringify(savedOfflineAuth).includes('12345678'), false, `${viewport.name}: raw local PIN is never stored`);
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#crumbView').innerText(), 'Overview', `${viewport.name}: dashboard labels render in English after sign-in`);
+    assert.equal(await merchantPage.locator('html').getAttribute('data-theme'), 'orange', `${viewport.name}: a legacy green preference cannot override the orange dashboard identity`);
+    const sidebarBackground = await merchantPage.locator('.merchant-sidebar').evaluate(node => getComputedStyle(node).backgroundColor);
+    assert.equal(sidebarBackground, 'rgb(23, 23, 23)', `${viewport.name}: merchant navigation uses black rather than a green surface`);
+    await merchantPage.locator('#merchantSettingsButton').click();
+    await merchantPage.locator('#settingsCurrentPassword').waitFor({ state: 'visible' });
+    assert.equal(passwordChangeRequests.length, 0, `${viewport.name}: opening account settings never submits a password`);
+    await merchantPage.locator('#settingsCurrentPassword').fill('AuditPassword123');
+    await merchantPage.locator('#settingsNewPassword').fill('AuditNewPassword456');
+    await merchantPage.locator('#settingsConfirmPassword').fill('AuditNewPassword456');
+    await merchantPage.locator('#settingsPasswordSubmit').click();
+    await merchantPage.locator('#settingsPasswordStatus:not([hidden])').waitFor();
+    assert.deepEqual(passwordChangeRequests, [{ currentPassword: 'AuditPassword123', newPassword: 'AuditNewPassword456' }], `${viewport.name}: password is sent only from account settings after explicit submission`);
+    assert.equal(await merchantPage.locator('#settingsCurrentPassword').inputValue(), '', `${viewport.name}: current password is cleared after success`);
+    assert.equal(await merchantPage.locator('#settingsNewPassword').inputValue(), '', `${viewport.name}: new password is cleared after success`);
+    await merchantPage.locator('#dialogClose').click();
     const agentCardLayout = await merchantPage.evaluate(() => {
       const card = document.querySelector('.agent-teaser');
       const action = card.querySelector('.primary-button');

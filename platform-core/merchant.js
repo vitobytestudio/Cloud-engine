@@ -144,7 +144,7 @@ async function authenticate(request, env, now = Date.now() / 1000) {
       || typeof session.csrf !== 'string') return null;
     const account = await env.CONTROL_PLANE_DB.prepare(`
       SELECT a.merchant_id, a.store_id, a.session_version, a.active,
-        s.slug, s.display_name, s.theme, s.status, s.trial_ends_at,
+        s.slug, s.display_name, s.status, s.trial_ends_at,
         sub.subscription_id, sub.starts_at AS subscription_starts_at, sub.ends_at AS subscription_ends_at,
         (SELECT latest.ends_at FROM subscriptions latest WHERE latest.store_id = s.store_id ORDER BY latest.ends_at DESC LIMIT 1) AS last_subscription_ends_at
       FROM merchant_accounts a JOIN stores s ON s.store_id = a.store_id
@@ -318,6 +318,47 @@ async function login(request, env) {
   const session = await issueSession(row, row, env, now);
   return json({ authenticated: true, store: { slug: row.slug, displayName: row.display_name, status: row.status,
     trialEndsAt: row.trial_ends_at }, csrfToken: session.csrf }, 200, { 'Set-Cookie': session.cookie });
+}
+
+async function changeMerchantPassword(request, env, session) {
+  if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
+  const body = await readJson(request, 2048);
+  const currentPassword = body?.currentPassword;
+  const newPassword = body?.newPassword;
+  if (!passwordValid(currentPassword) || !passwordValid(newPassword)) return json({ error: 'invalid_password' }, 400);
+  const now = Math.floor(Date.now() / 1000);
+  const attemptKey = await ipFingerprint(request, env, `password-change:${session.slug}`);
+  if (!await allowAttempt(env.CONTROL_PLANE_DB, attemptKey, now, MERCHANT_LOGIN_MAX_ATTEMPTS)) {
+    return json({ error: 'too_many_attempts' }, 429, { 'Retry-After': String(MERCHANT_LOGIN_BLOCK_SECONDS) });
+  }
+  const account = await env.CONTROL_PLANE_DB.prepare(`
+    SELECT password_salt, password_hash, password_iterations
+    FROM merchant_accounts
+    WHERE merchant_id = ?1 AND store_id = ?2 AND session_version = ?3 AND active = 1
+  `).bind(session.sub, session.store, session.sv).first();
+  let currentIsValid = false;
+  try {
+    if (account) {
+      const supplied = await derivePassword(currentPassword, decode(account.password_salt), account.password_iterations);
+      currentIsValid = equal(supplied, decode(account.password_hash));
+    }
+  } catch { currentIsValid = false; }
+  if (!currentIsValid) return json({ error: 'current_password_invalid' }, 401);
+  if (currentPassword === newPassword) return json({ error: 'password_unchanged' }, 400);
+
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const passwordHash = await derivePassword(newPassword, salt, PASSWORD_ITERATIONS);
+  const updated = await env.CONTROL_PLANE_DB.prepare(`
+    UPDATE merchant_accounts
+    SET password_salt = ?1, password_hash = ?2, password_iterations = ?3, session_version = session_version + 1
+    WHERE merchant_id = ?4 AND store_id = ?5 AND session_version = ?6 AND active = 1
+  `).bind(encode(salt), encode(passwordHash), PASSWORD_ITERATIONS, session.sub, session.store, session.sv).run();
+  if (!(updated?.meta?.changes > 0 || updated?.changes > 0)) return json({ error: 'session_changed' }, 409);
+  await env.CONTROL_PLANE_DB.prepare('DELETE FROM merchant_login_attempts WHERE attempt_key = ?1').bind(attemptKey).run();
+
+  const refreshed = await issueSession({ merchant_id: session.sub, store_id: session.store, session_version: session.sv + 1 },
+    { store_id: session.store, slug: session.slug }, env, now);
+  return json({ passwordChanged: true, csrfToken: refreshed.csrf }, 200, { 'Set-Cookie': refreshed.cookie });
 }
 
 async function applyMerchantInvoiceBatch(request, env, session) {
@@ -546,11 +587,8 @@ function safeAction(action) {
   }
   if (action.type === 'update_store_settings') {
     const displayName = action.displayName === undefined ? undefined : cleanText(action.displayName, 1, 100);
-    const theme = action.theme === undefined ? undefined : action.theme;
-    if ((action.displayName !== undefined && !displayName)
-      || (theme !== undefined && !['orange', 'green'].includes(theme))
-      || (displayName === undefined && theme === undefined)) return null;
-    return { type: action.type, displayName, theme };
+    if ((action.displayName !== undefined && !displayName) || displayName === undefined) return null;
+    return { type: action.type, displayName };
   }
   if (action.type === 'void_sale' || action.type === 'void_purchase') {
     const recordId = cleanText(action.recordId, 1, 64);
@@ -663,13 +701,10 @@ async function applyAgentAction(request, env, session) {
   const auditId = crypto.randomUUID();
   if (action.type === 'update_store_settings') {
     const result = await env.CONTROL_PLANE_DB.prepare(`UPDATE stores SET
-        display_name = COALESCE(?1, display_name), theme = COALESCE(?2, theme),
-        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE store_id = ?3`)
-      .bind(action.displayName ?? null, action.theme ?? null, tenantId).run();
+        display_name = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE store_id = ?2`)
+      .bind(action.displayName, tenantId).run();
     if (!(result?.meta?.changes > 0 || result?.changes > 0)) return json({ error: 'store_not_found' }, 404);
-    return json({ ok: true, action: 'store.settings_updated', settings: {
-      displayName: action.displayName ?? session.storeInfo.display_name,
-      theme: action.theme ?? session.storeInfo.theme ?? 'orange' } });
+    return json({ ok: true, action: 'store.settings_updated', settings: { displayName: action.displayName } });
   }
   const budget = await d1TenantWritesAllowed(env.CONTROL_PLANE_DB);
   if (!budget.allowed) return json({ error: 'd1_write_budget_paused', retryable: true }, 503);
@@ -965,11 +1000,12 @@ async function api(request, env, pathname) {
     return json({ authenticated: true,
       access: { allowed: session.accessAllowed, endsAt: session.accessEndsAt,
         reason: session.accessAllowed ? null : session.storeInfo.status },
-      store: { slug: session.slug, displayName: session.storeInfo.display_name, theme: session.storeInfo.theme || 'orange', status: session.storeInfo.status,
+      store: { slug: session.slug, displayName: session.storeInfo.display_name, status: session.storeInfo.status,
         trialEndsAt: session.storeInfo.trial_ends_at,
         subscriptionEndsAt: session.storeInfo.last_subscription_ends_at || session.storeInfo.subscription_ends_at },
       aiUsage, csrfToken: session.csrf });
   }
+  if (pathname === '/api/merchant/password' && request.method === 'POST') return changeMerchantPassword(request, env, session);
   if (pathname === '/api/merchant/payment/whatsapp-request' && request.method === 'POST') return requestWhatsAppPayment(request, env, session);
   if (!session.accessAllowed) return json({ error: 'subscription_required', status: session.storeInfo.status,
     endsAt: session.accessEndsAt, whatsapp: '213777845635' }, 402);
@@ -978,7 +1014,7 @@ async function api(request, env, pathname) {
     try {
       const workspace = await loadWorkspace(env, session);
       return json({ store: { slug: session.slug, displayName: session.storeInfo.display_name,
-        theme: session.storeInfo.theme || 'orange', status: session.storeInfo.status, trialEndsAt: session.storeInfo.trial_ends_at }, ...workspace });
+        status: session.storeInfo.status, trialEndsAt: session.storeInfo.trial_ends_at }, ...workspace });
     } catch { return json({ error: 'workspace_unavailable' }, 503); }
   }
   if (pathname === '/api/merchant/analytics' && request.method === 'GET') {
