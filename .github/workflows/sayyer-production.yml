@@ -93,7 +93,7 @@ jobs:
         env:
           SAYYER_WORKER_NAME: sayyer
           SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
-        run: node platform-core/scripts/prepare-cloudflare-production.mjs
+        run: node platform-core/scripts/prepare-cloudflare-production.mjs --resolve-only
       - name: Check production control-plane schema and initial shard
         working-directory: platform-core
         shell: bash
