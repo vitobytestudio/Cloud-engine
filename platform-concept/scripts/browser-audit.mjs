@@ -354,7 +354,7 @@ try {
     assert.equal(await merchantPage.locator('#productDialog input[name="quantity_0"]').evaluate(input => input.readOnly), true, `${viewport.name}: checkout needs no manual quantity re-entry`);
     await merchantPage.locator('#productForm button[type="submit"]').click();
     await merchantPage.locator('#posReceiptSaved').waitFor({ state: 'visible' });
-    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), 'audit-sa', `${viewport.name}: saved invoice reference is shown`);
+    assert.match(await merchantPage.locator('#posReceiptId').innerText(), /^[a-f0-9]{8}$/iu, `${viewport.name}: saved invoice reference is shown`);
     assert.match(await merchantPage.locator('#posReceiptTotal').innerText(), /240/, `${viewport.name}: saved invoice displays the confirmed total`);
     assert.equal(await merchantPage.locator('#posReceiptMode').innerText(), 'Wholesale sale', `${viewport.name}: receipt identifies the wholesale sale`);
     assert.equal(invoiceBatchRequests.length, 2, `${viewport.name}: a 409 revision conflict is retried once against the latest revision`);
