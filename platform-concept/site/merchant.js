@@ -173,6 +173,12 @@ async function deriveOfflinePinVerifier(pin, salt) {
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PIN_PBKDF2_ITERATIONS }, material, 256);
   return encodeBytes(new Uint8Array(bits));
 }
+function normalizeOfflinePin(value) {
+  return String(value).replace(/[٠-٩۰-۹]/gu, digit => {
+    const code = digit.codePointAt(0);
+    return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
+  }).replace(/[^0-9]/gu, '').slice(0, 12);
+}
 async function readOfflineRecord(storeSlug = pageSlug) {
   const row = await readInvoiceOutbox(storeSlug);
   return { row, auth: row.offlineAuth || null, snapshot: row.cachedWorkspace || null };
@@ -216,10 +222,16 @@ async function saveOfflineAuth(store) {
     const finish = value => { dialog.removeEventListener('cancel', onCancel); dialog.close(); resolve(value); };
     const onCancel = event => { event.preventDefault(); finish(null); };
     dialog.addEventListener('cancel', onCancel, { once: true });
+    for (const selector of ['#offlinePinCreate', '#offlinePinConfirm']) {
+      const input = $(selector);
+      input.dir = 'ltr';
+      input.oninput = () => { input.value = normalizeOfflinePin(input.value); };
+    }
     $('#offlinePinSkip').onclick = () => finish(null);
     $('#offlinePinForm').onsubmit = event => {
       event.preventDefault();
-      const first = $('#offlinePinCreate').value; const second = $('#offlinePinConfirm').value;
+      const first = normalizeOfflinePin($('#offlinePinCreate').value);
+      const second = normalizeOfflinePin($('#offlinePinConfirm').value);
       if (!/^\d{8,12}$/u.test(first) || first !== second) {
         $('#offlinePinError').hidden = false; $('#offlinePinError').textContent = 'تأكد من تطابق رمز مكوّن من 8 إلى 12 رقماً.'; return;
       }
@@ -231,6 +243,7 @@ async function saveOfflineAuth(store) {
   const verifier = await deriveOfflinePinVerifier(pin, salt);
   await updateInvoiceOutbox(row => { row.offlineAuth = { storeSlug: store.slug, salt: encodeBytes(salt), verifier,
     lastVerifiedAt: verifiedAt, locked: false }; return { value: true }; }, store.slug);
+  toast('تم حفظ رمز الدخول المحلي على هذا الجهاز.');
   return true;
 }
 async function hydrateOfflineWorkspace() {
@@ -241,10 +254,12 @@ async function hydrateOfflineWorkspace() {
   if (auth.locked) {
     $('#merchantLoginForm').hidden = true; $('#offlineUnlockForm').hidden = false;
     $('#offlineLoginNotice').hidden = false; $('#authDescription').textContent = 'أدخل الرمز المحلي لفتح بيانات هذا الجهاز. يلزم الاتصال لتجديد التحقق بعد انتهاء المهلة.';
+    $('#offlinePin').dir = 'ltr';
+    $('#offlinePin').oninput = event => { event.currentTarget.value = normalizeOfflinePin(event.currentTarget.value); };
     $('#offlineUnlockForm').onsubmit = async event => {
       event.preventDefault(); $('#offlineUnlockError').hidden = true;
       try {
-        const pin = $('#offlinePin').value; const salt = Uint8Array.from(atob(auth.salt), character => character.charCodeAt(0));
+        const pin = normalizeOfflinePin($('#offlinePin').value); const salt = Uint8Array.from(atob(auth.salt), character => character.charCodeAt(0));
         const verifier = await deriveOfflinePinVerifier(pin, salt);
         if (verifier !== auth.verifier) throw new Error('wrong_pin');
         $('#offlinePin').value = '';
@@ -909,7 +924,7 @@ async function restoreSession() {
     setAgentUsage(payload.aiUsage);
     if (!payload.access?.allowed) return showPaymentGate(payload);
     $('#paymentGate').hidden = true;
-    try { await saveOfflineAuth(payload.store); } catch { /* online access remains available if local PIN setup is unavailable */ }
+    try { await saveOfflineAuth(payload.store); } catch { toast('تعذّر حفظ رمز الدخول المحلي على هذا الجهاز. يمكنك المتابعة عبر الإنترنت والمحاولة مجدداً بعد تسجيل الدخول.', true); }
     explicitLoginPending = false;
     const localAuth = (await readOfflineRecord(pageSlug).catch(() => ({ auth: null }))).auth;
     if (localAuth?.locked && !localPinUnlocked) {

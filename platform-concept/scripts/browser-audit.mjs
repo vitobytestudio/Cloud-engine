@@ -301,9 +301,28 @@ try {
     await merchantPage.locator('#merchantPassword').fill('AuditPassword123');
     await merchantPage.locator('#merchantLoginForm button[type="submit"]').click();
     await merchantPage.locator('#offlinePinDialog').waitFor({ state: 'visible' });
-    await merchantPage.locator('#offlinePinCreate').fill('12345678');
-    await merchantPage.locator('#offlinePinConfirm').fill('12345678');
+    await merchantPage.locator('#offlinePinCreate').fill('١٢٣٤٥٦٧٨');
+    await merchantPage.locator('#offlinePinConfirm').fill('١٢٣٤٥٦٧٨');
+    assert.equal(await merchantPage.locator('#offlinePinCreate').inputValue(), '12345678', `${viewport.name}: Arabic-Indic local PIN digits normalize safely`);
     await merchantPage.locator('#offlinePinForm button[type="submit"]').click();
+    await merchantPage.locator('#toast.shown').waitFor({ state: 'visible' });
+    assert.match(await merchantPage.locator('#toast').innerText(), /تم حفظ رمز الدخول المحلي/u, `${viewport.name}: local PIN save is visibly confirmed`);
+    const savedOfflineAuth = await merchantPage.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const record = await new Promise((resolve, reject) => {
+        const request = db.transaction('stores', 'readonly').objectStore('stores').get('qa-store');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return record?.offlineAuth || null;
+    });
+    assert.ok(savedOfflineAuth?.salt && savedOfflineAuth?.verifier, `${viewport.name}: local PIN verifier is saved in IndexedDB`);
+    assert.equal(JSON.stringify(savedOfflineAuth).includes('12345678'), false, `${viewport.name}: raw local PIN is never stored`);
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#crumbView').innerText(), 'Overview', `${viewport.name}: dashboard labels render in English after sign-in`);
     const typography = await merchantPage.evaluate(() => ({
