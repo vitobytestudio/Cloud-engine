@@ -168,7 +168,8 @@ try {
     });
     merchantPage.on('response', response => {
       const url = new URL(response.url());
-      if (url.origin === new URL(previewUrl).origin && response.status() >= 400) badResponses.push(`${url.pathname}: ${response.status()}`);
+      const expectedRevisionConflict = url.pathname === '/api/merchant/invoices/batch' && response.status() === 409;
+      if (url.origin === new URL(previewUrl).origin && response.status() >= 400 && !expectedRevisionConflict) badResponses.push(`${url.pathname}: ${response.status()}`);
     });
     await merchantPage.route('**/api/merchant/session', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(signedIn ? {
       authenticated: true, csrfToken: 'browser-audit-csrf', store: demoStore,
