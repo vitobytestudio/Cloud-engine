@@ -1,6 +1,3 @@
-import * as THREE from 'three';
-import { animate, inView } from 'motion';
-
 const copy = {
   ar: {
     skip:'تجاوز إلى المحتوى',brandLine:'تجارتك، على طريقتك',footerAbout:'من VITO BYTE STUDIO',footerTerms:'الشروط',footerPrivacy:'الخصوصية',navPlatform:'المنصة',navFeatures:'المزايا',navPlans:'الباقات',navFaq:'الأسئلة',navCta:'ابدأ مجاناً',
@@ -45,9 +42,9 @@ languageButton.addEventListener('click', () => applyLanguage(languageOrder[(lang
 document.querySelector('#year').textContent = String(new Date().getFullYear());
 applyLanguage(language);
 
-function initCommerceWorld() {
+function initCommerceWorld(THREE) {
   const mount = document.querySelector('#threeWorld');
-  if (!mount || !window.WebGLRenderingContext) return;
+  if (!mount || !window.WebGLRenderingContext) { mount?.classList.add('world-fallback'); return; }
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
@@ -189,16 +186,54 @@ function initCommerceWorld() {
   }, { once: true });
 }
 
-function initMotion() {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  for (const selector of ['.feature-card', '.steps-list article', '.plan-card', '.faq-list details']) {
-    inView(selector, element => {
-      animate(element, { opacity: [0, 1], y: [22, 0] }, { duration: 0.62, ease: 'easeOut' });
-    }, { amount: 0.16 });
-  }
-  const hero = document.querySelector('.hero-copy');
-  if (hero) animate(hero, { opacity: [0, 1], y: [18, 0] }, { duration: 0.8, ease: 'easeOut' });
+function hasConstrainedConnection() {
+  const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  return Boolean(connection?.saveData || ['slow-2g', '2g'].includes(connection?.effectiveType));
 }
 
-initCommerceWorld();
-initMotion();
+function whenIdle(callback, timeout = 2500) {
+  if ('requestIdleCallback' in window) window.requestIdleCallback(callback, { timeout });
+  else window.setTimeout(callback, 300);
+}
+
+function loadCommerceWorld() {
+  const mount = document.querySelector('#threeWorld');
+  if (!mount) return;
+  if (hasConstrainedConnection() || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    mount.classList.add('world-fallback');
+    return;
+  }
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    void import('three').then(module => initCommerceWorld(module)).catch(() => mount.classList.add('world-fallback'));
+  };
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        whenIdle(start, 1200);
+      }
+    }, { rootMargin: '100px' });
+    observer.observe(mount);
+  } else whenIdle(start, 1200);
+}
+
+function loadMotionEffects() {
+  if (hasConstrainedConnection() || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  whenIdle(() => {
+    void import('motion').then(({ animate, inView }) => {
+      for (const selector of ['.feature-card', '.steps-list article', '.plan-card', '.faq-list details']) {
+        inView(selector, element => {
+          animate(element, { opacity: [0, 1], y: [22, 0] }, { duration: 0.62, ease: 'easeOut' });
+        }, { amount: 0.16 });
+      }
+      const hero = document.querySelector('.hero-copy');
+      if (hero) animate(hero, { opacity: [0, 1], y: [18, 0] }, { duration: 0.8, ease: 'easeOut' });
+    }).catch(() => {});
+  });
+}
+
+loadCommerceWorld();
+loadMotionEffects();

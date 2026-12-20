@@ -12,7 +12,7 @@ npm run check
 python3 -m http.server 4173 --bind 0.0.0.0 --directory site
 ```
 
-`npm run check` validates translations, fonts, security boundaries and Latin digits, then bundles Three.js and Motion locally into the ignored `site/landing.bundle.js`. The deployed page makes no third-party runtime requests for those libraries. For full API use, run the local Worker instructions in `../platform-core/README.md` instead of the static file server.
+`npm run check` validates translations, fonts, security boundaries and Latin digits, then builds an ignored, small `site/assets/js/landing.js` entry plus hashed Three.js and Motion chunks. The page loads the visual effects only when appropriate: the Three.js hero waits until it approaches the viewport, animations wait for idle time, and both are skipped for data-saver/2G or reduced-motion preferences. The core layout and dashboard illustration work without either library; generated chunks use immutable caching while the entry stays revalidated. For full API use, run the local Worker instructions in `../platform-core/README.md` instead of the static file server.
 
 ## Preview and production
 

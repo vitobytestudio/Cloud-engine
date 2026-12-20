@@ -12,3 +12,12 @@
 
 /assets/fonts/*
   Cache-Control: public, max-age=31536000, immutable
+
+/assets/producer-company-mark.jpg
+  Cache-Control: public, max-age=31536000, immutable
+
+/assets/js/landing.js
+  Cache-Control: no-cache
+
+/assets/js/chunk-*
+  Cache-Control: public, max-age=31536000, immutable

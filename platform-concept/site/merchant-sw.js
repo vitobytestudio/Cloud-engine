@@ -1,8 +1,9 @@
-const CACHE_NAME = 'sayyer-merchant-shell-v3';
+const CACHE_NAME = 'sayyer-merchant-shell-v4';
 const SHELL = [
   '/merchant.html', '/merchant.css', '/merchant-template.css', '/merchant-agent-ui.css',
   '/voice-preview.css', '/merchant-pos.css', '/operation-history.css', '/merchant-i18n.css',
-  '/merchant-typography.css', '/merchant-analytics.css', '/merchant-offline.css', '/merchant.js', '/merchant-i18n.js', '/favicon.svg',
+  '/merchant-typography.css', '/merchant-analytics.css', '/merchant-offline.css', '/merchant.js', '/merchant-i18n.js',
+  '/assets/producer-company-mark.jpg', '/favicon.svg',
 ];
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

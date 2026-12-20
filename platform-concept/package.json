@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild site/landing.js --bundle --minify --format=esm --outfile=site/landing.bundle.js",
+    "build": "esbuild site/landing.js --bundle --minify --format=esm --splitting --outdir=site/assets/js --entry-names=landing --chunk-names=chunk-[name]-[hash]",
     "check": "node scripts/check.mjs && npm run build"
   },
   "dependencies": {
