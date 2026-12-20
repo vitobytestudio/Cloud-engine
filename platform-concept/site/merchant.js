@@ -1814,9 +1814,11 @@ async function applyAction(event) {
     if (pendingAction.wholesalePriceMinor !== undefined) action.wholesalePriceMinor = values.wholesalePrice === '' ? null : Math.round(Number(values.wholesalePrice) * 100);
     if (pendingAction.costPriceMinor !== undefined) action.costPriceMinor = values.costPrice === '' ? null : Math.round(Number(values.costPrice) * 100);
   } else if (pendingAction.type === 'record_sale' || pendingAction.type === 'record_purchase') {
-    action = { type: pendingAction.type, occurredAt: algiersDateTimeToIso(values.occurredAt), items: pendingAction.items.map((item, index) => ({
-      productId: item.productId, quantity: Number(values[`quantity_${index}`]), unitPriceMinor: Math.round(Number(values[`unitPrice_${index}`]) * 100),
-    })) };
+    action = { type: pendingAction.type, occurredAt: algiersDateTimeToIso(values.occurredAt),
+      ...(pendingAction.type === 'record_sale' ? { customerType: pendingAction.customerType || posSaleMode } : {}),
+      items: pendingAction.items.map((item, index) => ({
+        productId: item.productId, quantity: Number(values[`quantity_${index}`]), unitPriceMinor: Math.round(Number(values[`unitPrice_${index}`]) * 100),
+      })) };
     if (pendingAction.type === 'record_purchase') action.supplierName = values.supplierName;
   } else if (pendingAction.type === 'void_sale' || pendingAction.type === 'void_purchase') {
     action = { type: pendingAction.type, recordId: pendingAction.recordId };
