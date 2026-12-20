@@ -634,11 +634,14 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and only ex
     cookie, body: { action: { type: 'adjust_stock', productId: created.productId, delta: 2 } },
   }), env);
   assert.equal(noCsrf.status, 403);
-  const adjust = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
-    cookie, csrf, body: { action: { type: 'adjust_stock', productId: created.productId, delta: 3 } },
-  }), env);
-  assert.equal(adjust.status, 200);
-  assert.equal((await adjust.json()).stock, 8);
+  const adjustBody = { actionId: 'offline-adjust-key-000001',
+    baseRevision: tenantSqlite.prepare('SELECT revision FROM tenant_state WHERE tenant_id = ?').get(tenantId).revision,
+    action: { type: 'adjust_stock', productId: created.productId, delta: 3 } };
+  const adjust = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', { cookie, csrf, body: adjustBody }), env);
+  assert.equal(adjust.status, 200, await adjust.clone().text());
+  const adjustRetry = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', { cookie, csrf, body: adjustBody }), env);
+  assert.equal(adjustRetry.status, 200);
+  assert.deepEqual(await adjustRetry.json(), await adjust.clone().json());
   assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
     .get(product.tenant_id, created.productId).stock_on_hand, 8);
   assert.equal(tenantSqlite.prepare("SELECT count(*) AS n FROM tenant_audit_events WHERE tenant_id = ? AND action = 'inventory.adjusted'")
@@ -749,10 +752,14 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and only ex
   }), env);
   assert.equal(oversell.status, 409);
   assert.equal(tenantSqlite.prepare('SELECT count(*) AS n FROM sales WHERE tenant_id = ?').get(product.tenant_id).n, 1);
-  const voidSale = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
-    cookie, csrf, body: { action: { type: 'void_sale', recordId: saleResult.recordId } },
-  }), env);
+  const voidSaleBody = { actionId: 'offline-void-sale-key-001',
+    baseRevision: tenantSqlite.prepare('SELECT revision FROM tenant_state WHERE tenant_id = ?').get(tenantId).revision,
+    action: { type: 'void_sale', recordId: saleResult.recordId } };
+  const voidSale = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', { cookie, csrf, body: voidSaleBody }), env);
   assert.equal(voidSale.status, 200, await voidSale.clone().text());
+  const voidSaleRetry = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', { cookie, csrf, body: voidSaleBody }), env);
+  assert.equal(voidSaleRetry.status, 200);
+  assert.deepEqual(await voidSaleRetry.json(), await voidSale.clone().json());
   assert.equal(tenantSqlite.prepare('SELECT status FROM sales WHERE tenant_id = ? AND sale_id = ?')
     .get(product.tenant_id, saleResult.recordId).status, 'voided');
   assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
@@ -773,10 +780,14 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and only ex
     cookie, csrf, body: { action: { type: 'adjust_stock', productId: created.productId, delta: 14 } },
   }), env);
   assert.equal(restoreBeforePurchaseVoid.status, 200);
-  const voidPurchase = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
-    cookie, csrf, body: { action: { type: 'void_purchase', recordId: purchaseResult.recordId } },
-  }), env);
+  const voidPurchaseBody = { actionId: 'offline-void-purchase-key-01',
+    baseRevision: tenantSqlite.prepare('SELECT revision FROM tenant_state WHERE tenant_id = ?').get(tenantId).revision,
+    action: { type: 'void_purchase', recordId: purchaseResult.recordId } };
+  const voidPurchase = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', { cookie, csrf, body: voidPurchaseBody }), env);
   assert.equal(voidPurchase.status, 200, await voidPurchase.clone().text());
+  const voidPurchaseRetry = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', { cookie, csrf, body: voidPurchaseBody }), env);
+  assert.equal(voidPurchaseRetry.status, 200);
+  assert.deepEqual(await voidPurchaseRetry.json(), await voidPurchase.clone().json());
   assert.equal(tenantSqlite.prepare('SELECT status FROM purchases WHERE tenant_id = ? AND purchase_id = ?')
     .get(product.tenant_id, purchaseResult.recordId).status, 'voided');
   assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
@@ -800,6 +811,35 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and only ex
   assert.equal(archive.status, 200, await archive.clone().text());
   assert.equal(tenantSqlite.prepare('SELECT active FROM products WHERE tenant_id = ? AND product_id = ?')
     .get(product.tenant_id, created.productId).active, 0);
+
+  const offlineActionId = 'offline-action-key-000001';
+  const offlineCreateBody = { actionId: offlineActionId,
+    baseRevision: tenantSqlite.prepare('SELECT revision FROM tenant_state WHERE tenant_id = ?').get(tenantId).revision,
+    action: { type: 'create_product', productId: 'offline-product-0001', name: 'منتج محلي', description: '', sku: 'OFF-1',
+      unitCode: 'قطعة', stock: 4, retailPriceMinor: 9900, wholesalePriceMinor: null, costPriceMinor: null } };
+  const offlineCreate = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', { cookie, csrf, body: offlineCreateBody }), env);
+  assert.equal(offlineCreate.status, 201, await offlineCreate.clone().text());
+  const offlineCreatedBody = await offlineCreate.json();
+  const offlineCreateRetry = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', { cookie, csrf, body: offlineCreateBody }), env);
+  assert.equal(offlineCreateRetry.status, 201);
+  assert.deepEqual(await offlineCreateRetry.json(), offlineCreatedBody, 'idempotent merchant-action retry returns its original response');
+  assert.equal(tenantSqlite.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?')
+    .get(tenantId, 'offline-product-0001').stock_on_hand, 4, 'merchant-action retry does not repeat initial stock');
+  assert.equal(tenantSqlite.prepare('SELECT COUNT(*) AS n FROM merchant_action_receipts WHERE tenant_id = ? AND action_id = ?')
+    .get(tenantId, offlineActionId).n, 1);
+  const reusedActionKey = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', { cookie, csrf,
+    body: { ...offlineCreateBody, action: { ...offlineCreateBody.action, name: 'محتوى مختلف' } } }), env);
+  assert.equal(reusedActionKey.status, 409);
+  const staleAction = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', { cookie, csrf,
+    body: { actionId: 'offline-action-key-000002', baseRevision: offlineCreateBody.baseRevision,
+      action: { type: 'adjust_stock', productId: 'offline-product-0001', delta: 1 } } }), env);
+  assert.equal(staleAction.status, 409);
+  assert.equal((await staleAction.json()).error, 'revision_conflict');
+  const sensitiveOfflineAction = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', { cookie, csrf,
+    body: { actionId: 'offline-sensitive-key-01', baseRevision: tenantSqlite.prepare('SELECT revision FROM tenant_state WHERE tenant_id = ?').get(tenantId).revision,
+      action: { type: 'update_store_settings', displayName: 'تغيير حساس' } } }), env);
+  assert.equal(sensitiveOfflineAction.status, 400);
+  assert.equal((await sensitiveOfflineAction.json()).error, 'offline_action_unsupported');
   db.close();
 });
 

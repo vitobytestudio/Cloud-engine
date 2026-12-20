@@ -247,7 +247,7 @@ export async function trendD1CompactInvoices(db, tenantId, period) {
   return result.results || [];
 }
 
-export async function voidD1CompactInvoice(db, tenantId, actorId, auditId, requestId, type, invoiceId) {
+export async function voidD1CompactInvoice(db, tenantId, actorId, auditId, requestId, type, invoiceId, options = {}) {
   const invoice = await db.prepare(`SELECT i.value AS invoice_json, CASE WHEN v.invoice_id IS NULL THEN 0 ELSE 1 END AS is_voided
     FROM tenant_invoice_batches b, json_each(b.payload_json, '$.invoices') i
     LEFT JOIN tenant_invoice_voids v ON v.tenant_id = b.tenant_id AND v.invoice_id = json_extract(i.value, '$.invoiceId')
@@ -268,7 +268,8 @@ export async function voidD1CompactInvoice(db, tenantId, actorId, auditId, reque
   if ([...deltas].some(([id, delta]) => current.get(id) + delta < 0)) throw new D1InvoiceBatchError('stock_conflict');
   const state = await db.prepare('SELECT revision FROM tenant_state WHERE tenant_id = ?').bind(tenantId).first();
   if (!state) throw new D1InvoiceBatchError('tenant_not_initialized');
-  const baseRevision = Number(state.revision), nextRevision = baseRevision + 1;
+  const baseRevision = options.expectedRevision == null ? Number(state.revision) : options.expectedRevision;
+  const nextRevision = baseRevision + 1;
   const guard = buildStockGuard(tenantId, [...deltas], false), writeToken = crypto.randomUUID();
   const statements = [db.prepare(`UPDATE tenant_state SET revision = ?, batch_write_token = ?,
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -281,6 +282,13 @@ export async function voidD1CompactInvoice(db, tenantId, actorId, auditId, reque
   statements.push(db.prepare(`INSERT INTO tenant_invoice_voids (tenant_id, invoice_id, invoice_type, request_id, actor_id, base_revision)
     SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM tenant_state WHERE tenant_id = ? AND batch_write_token = ?)`)
     .bind(tenantId, invoiceId, type, requestId, actorId, baseRevision, tenantId, writeToken));
+  if (options.actionReceipt) {
+    statements.push(db.prepare(`INSERT INTO merchant_action_receipts
+      (tenant_id, action_id, payload_hash, response_json)
+      SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM tenant_invoice_voids
+        WHERE tenant_id = ?1 AND invoice_id = ?5 AND request_id = ?2)`)
+      .bind(tenantId, requestId, options.actionReceipt.payloadHash, JSON.stringify(options.actionReceipt.response), invoiceId));
+  }
   const result = await db.batch(statements);
   if (changes(result[0]) !== 1) throw new D1InvoiceBatchError('revision_conflict');
   return { revision: nextRevision };

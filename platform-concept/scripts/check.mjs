@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const site = path.join(root, 'site');
 const publicHtml = await readFile(path.join(site, 'index.html'), 'utf8');
+const robotsTxt = await readFile(path.join(site, 'robots.txt'), 'utf8');
+const sitemapXml = await readFile(path.join(site, 'sitemap.xml'), 'utf8');
 const publicCss = await readFile(path.join(site, 'landing.css'), 'utf8');
 const publicJs = await readFile(path.join(site, 'landing.js'), 'utf8');
 const companyCss = await readFile(path.join(site, 'company-pages.css'), 'utf8');
@@ -26,6 +28,8 @@ const merchantLoginHtml = await readFile(path.join(site, 'merchant-login.html'),
 const merchantLoginJs = await readFile(path.join(site, 'merchant-login.js'), 'utf8');
 const merchantHtml = await readFile(path.join(site, 'merchant.html'), 'utf8');
 const merchantJs = await readFile(path.join(site, 'merchant.js'), 'utf8');
+const merchantServiceWorker = await readFile(path.join(site, 'merchant-sw.js'), 'utf8');
+const merchantOfflineCss = await readFile(path.join(site, 'merchant-offline.css'), 'utf8');
 const merchantCss = await readFile(path.join(site, 'merchant.css'), 'utf8');
 const merchantTemplateCss = await readFile(path.join(site, 'merchant-template.css'), 'utf8');
 const merchantAgentCss = await readFile(path.join(site, 'merchant-agent-ui.css'), 'utf8');
@@ -44,6 +48,11 @@ assert.match(publicJs, /orbitSpeed:'سرعة'.*orbitOrder:'تنظيم'.*orbitPro
 assert.match(publicJs, /المستودعات وتجار الجملة/u, 'Arabic positioning explicitly includes warehouses and wholesalers');
 assert.match(publicJs, /warehouse owners, wholesalers/u, 'English positioning explicitly includes warehouses and wholesalers');
 assert.match(publicHtml, /landing\.bundle\.js/, 'the browser loads locally bundled Three.js and Motion libraries');
+assert.match(publicHtml, /rel="canonical" href="https:\/\/sayyer\.vitobytestudio\.workers\.dev\/"/, 'the home page declares its canonical public URL');
+assert.match(publicHtml, /عمارة محمد زين الدين[\s\S]*قائد فريق AS2/, 'the public page credits the requested AS2 team lead');
+assert.match(publicHtml, /application\/ld\+json[\s\S]*schema\.org[\s\S]*Organization[\s\S]*Person[\s\S]*SoftwareApplication/, 'the public home page exposes structured site, studio, person, and software metadata');
+assert.match(robotsTxt, /Sitemap: https:\/\/sayyer\.vitobytestudio\.workers\.dev\/sitemap\.xml/, 'robots.txt advertises the XML sitemap');
+for (const publicPath of ['/', '/about', '/terms', '/privacy']) assert.ok(sitemapXml.includes(`https://sayyer.vitobytestudio.workers.dev${publicPath}`), `sitemap includes ${publicPath}`);
 assert.match(publicJs, /from 'three'/, 'Three.js powers the public hero');
 assert.match(publicJs, /from 'motion'/, 'Motion animates the public sections');
 assert.match(publicCss, /prefers-reduced-motion/, 'motion respects reduced-motion preferences');
@@ -68,6 +77,8 @@ for (const [name, html] of [['about', aboutHtml], ['terms', termsHtml], ['privac
   const header = html.match(/<header[\s\S]*?<\/header>/)?.[0] || '';
   assert.equal((header.match(/<strong>VITO BYTE STUDIO<\/strong>/g) || []).length, 1, `${name} header displays the studio name only once`);
 }
+assert.match(aboutHtml, /عمارة محمد زين الدين[\s\S]*قائد فريق AS2/, 'about page publicly names the requested AS2 team lead');
+assert.match(aboutCopy, /Amara Mohamed Zine Eddine leads the AS2 team[\s\S]*dirige l’équipe AS2/, 'team-lead credit is translated for English and French readers');
 assert.match(aboutHtml, /سير من مشاريع VITO BYTE STUDIO/, 'about page credits Sayyer as a VITO BYTE STUDIO project');
 assert.match(aboutCopy, /one of VITO BYTE STUDIO’s projects[\s\S]*l’un des projets de VITO BYTE STUDIO/, 'about page credits Sayyer as a project in English and French too');
 assert.match(aboutHtml, /من VITO BYTE STUDIO/, 'company branding uses the requested “from VITO BYTE STUDIO” wording');
@@ -145,9 +156,21 @@ for (const translation of ['New purchase invoice', 'Available inventory now', 'P
   assert.ok(merchantI18nJs.includes(translation), `new purchases and analytics translate ${translation} for dashboard languages`);
 }
 assert.match(merchantJs, /void_sale[\s\S]*void_purchase/, 'merchant records can be cancelled through the explicit confirmation flow');
+assert.match(merchantJs, /indexedDB\.open\(invoiceOutboxDbName[\s\S]*keyPath: 'storeSlug'/, 'local operations are isolated by merchant workspace in IndexedDB');
+assert.match(merchantJs, /\['create_product', 'create_product_and_purchase', 'update_product', 'archive_product', 'adjust_stock', 'void_sale', 'void_purchase'\]/, 'offline outbox accepts only explicitly supported product, stock, and return actions');
+assert.match(merchantJs, /actionId: entry\.actionId, baseRevision: entry\.expectedRevision \?\? workspaceRevision/, 'queued merchant actions sync with stable idempotency keys and base revisions');
+assert.match(merchantJs, /response\.status === 409 && result\.error === 'revision_conflict'[\s\S]*finishOutboxBatch\(batch, \{ requeue: true, rebaseRevision: workspaceRevision \}\)/, 'invoice sync rebases bounded 409 revision conflicts instead of duplicating writes');
+assert.match(merchantJs, /if \(offlineMode\) \{ addChatMessage\([\s\S]*المساعد الذكي يحتاج اتصالاً بالإنترنت/, 'the AI assistant remains online-only');
+assert.match(merchantJs, /if \(offlineMode\) return toast\('خدمة الصوت تحتاج اتصالاً بالإنترنت\./, 'voice features remain online-only');
+assert.match(merchantJs, /if \(offlineMode && action\.type === 'update_store_settings'/, 'sensitive store settings are never queued while offline');
+assert.match(merchantServiceWorker, /request\.method !== 'GET' \|\| url\.pathname\.startsWith\('\/api\/'\)/, 'service worker never caches API or mutation requests');
+assert.match(merchantServiceWorker, /merchant-offline\.css/, 'offline merchant shell includes its offline-specific interface styles');
+assert.match(merchantCss, /\.stock-estimate-tag[\s\S]*\.stock-pill\.is-estimated/, 'the local merchant UI visibly distinguishes estimated stock');
+assert.match(merchantOfflineCss, /\.offline-session-banner[\s\S]*\.offline-pin-dialog/, 'offline login and local-session controls receive dedicated styling');
 
 assert.doesNotMatch(publicHtml, /admin\.html|دخول الإدارة/u, 'public navigation does not expose manager-only resources');
-assert.doesNotMatch(publicHtml, /<script(?![^>]*\bsrc=)[^>]*>/i, 'public HTML has no inline scripts');
+const publicHtmlWithoutJsonLd = publicHtml.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/giu, '');
+assert.doesNotMatch(publicHtmlWithoutJsonLd, /<script(?![^>]*\bsrc=)[^>]*>/i, 'public HTML has no inline executable scripts');
 assert.doesNotMatch(publicHtml, /\sstyle\s*=/i, 'public HTML has no inline styles');
 assert.match(publicJs, /localStorage\.setItem\('sayyer-public-language'/, 'public landing supports persistent language selection');
 assert.match(adminJs, /request\('\/api\/admin\/session'\)/, 'admin UI restores an authenticated backend session');

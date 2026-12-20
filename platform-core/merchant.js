@@ -4,6 +4,7 @@ import { D1InvoiceBatchError, listD1CompactInvoices, recordD1InvoiceBatch, summa
   trendD1CompactInvoices, voidD1CompactInvoice } from './database/invoice-batch-d1.js';
 import { MAX_DISTINCT_PRODUCTS_PER_BATCH, MAX_INVOICES_PER_BATCH } from './database/invoice-batch.js';
 import { d1TenantWritesAllowed } from './database/d1-write-budget.js';
+import { applyD1MerchantAction, MerchantActionError } from './database/merchant-action-d1.js';
 import {
   initializeTenantData, removeTenantDataRegistry, selectTenantD1Shard, selectTenantShardForRegistration,
   tenantDataBackendConfigured, tenantD1DatabaseForStore,
@@ -520,7 +521,11 @@ function safeAction(action) {
       || (wholesale !== null && (!Number.isSafeInteger(wholesale) || wholesale < 0 || wholesale > 100_000_000_000))
       || !occurredAt || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/u.test(occurredAt)
       || !Number.isFinite(Date.parse(occurredAt)) || !supplierName) return null;
-    return { type: action.type, name, sku, description, unitCode, quantity, unitCost, retailPrice, wholesale, occurredAt, supplierName };
+    const productId = action.productId === undefined ? undefined : cleanText(action.productId, 1, 64);
+    const purchaseId = action.purchaseId === undefined ? undefined : cleanText(action.purchaseId, 1, 64);
+    if ((action.productId !== undefined && (!productId || !/^[A-Za-z0-9_-]{1,64}$/u.test(productId)))
+      || (action.purchaseId !== undefined && (!purchaseId || !/^[A-Za-z0-9_-]{1,64}$/u.test(purchaseId)))) return null;
+    return { type: action.type, name, sku, description, unitCode, quantity, unitCost, retailPrice, wholesale, occurredAt, supplierName, productId, purchaseId };
   }
   if (action.type === 'create_product') {
     const name = cleanText(action.name, 1, 120);
@@ -535,7 +540,9 @@ function safeAction(action) {
       || !Number.isSafeInteger(price) || price < 0 || price > 100_000_000_000
       || (wholesale !== null && (!Number.isSafeInteger(wholesale) || wholesale < 0 || wholesale > 100_000_000_000))
       || (cost !== null && (!Number.isSafeInteger(cost) || cost < 0 || cost > 100_000_000_000))) return null;
-    return { type: action.type, name, sku, description, unitCode, stock, price, wholesale, cost };
+    const productId = action.productId === undefined ? undefined : cleanText(action.productId, 1, 64);
+    if (action.productId !== undefined && (!productId || !/^[A-Za-z0-9_-]{1,64}$/u.test(productId))) return null;
+    return { type: action.type, name, sku, description, unitCode, stock, price, wholesale, cost, productId };
   }
   if (action.type === 'update_store_settings') {
     const displayName = action.displayName === undefined ? undefined : cleanText(action.displayName, 1, 100);
@@ -629,6 +636,29 @@ async function applyAgentAction(request, env, session) {
   const action = safeAction(body?.action);
   if (!action) return json({ error: 'invalid_action' }, 400);
   const tenantId = session.store;
+  if (body.actionId !== undefined) {
+    const actionId = cleanText(body.actionId, 16, 128);
+    const baseRevision = Number(body.baseRevision);
+    if (!actionId || !/^[A-Za-z0-9_-]{16,128}$/u.test(actionId)
+      || !Number.isSafeInteger(baseRevision) || baseRevision < 0) return json({ error: 'invalid_merchant_action_envelope' }, 400);
+    if (!['create_product', 'create_product_and_purchase', 'update_product', 'archive_product',
+      'adjust_stock', 'void_sale', 'void_purchase'].includes(action.type)) return json({ error: 'offline_action_unsupported' }, 400);
+    try {
+      const db = await tenantD1DatabaseForStore(env, tenantId);
+      const budget = await d1TenantWritesAllowed(env.CONTROL_PLANE_DB);
+      const result = await applyD1MerchantAction(db, tenantId, session.sub,
+        { action, actionId, baseRevision, allowNew: budget.allowed });
+      return json(result.body, result.status);
+    } catch (error) {
+      if (error instanceof MerchantActionError) return json({ error: error.code,
+        retryable: error.code === 'd1_write_budget_paused' || error.status >= 500 }, error.status);
+      if (error instanceof D1InvoiceBatchError) {
+        const status = error.code === 'product_not_found' ? 404 : 409;
+        return json({ error: error.code }, status);
+      }
+      return json({ error: 'action_failed', retryable: true }, 503);
+    }
+  }
   const requestId = crypto.randomUUID();
   const auditId = crypto.randomUUID();
   if (action.type === 'update_store_settings') {

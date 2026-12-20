@@ -586,6 +586,14 @@ export default {
       const url = new URL(request.url);
       if (url.pathname.startsWith('/api/')) return await route(request, env);
       if (!env.ASSETS) return json({ error: 'not_found' }, 404);
+      if (url.pathname === '/merchant-sw.js') {
+        if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'not_found' }, 404);
+        const swUrl = new URL(request.url); swUrl.pathname = '/merchant-sw.js';
+        const asset = await env.ASSETS.fetch(new Request(swUrl, { method: request.method, headers: request.headers }));
+        const headers = new Headers(asset.headers); headers.set('Content-Type', 'application/javascript; charset=utf-8');
+        headers.set('Cache-Control', 'no-cache'); headers.set('Service-Worker-Allowed', '/s/');
+        return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
+      }
       if (['/admin.html', '/admin', '/admin/', '/merchant.html', '/merchant-signup.html', '/merchant-login.html'].includes(url.pathname)) return json({ error: 'not_found' }, 404);
       const companyPages = { '/about': '/about.html', '/about/': '/about.html', '/terms': '/terms.html', '/terms/': '/terms.html', '/privacy': '/privacy.html', '/privacy/': '/privacy.html' };
       if (Object.hasOwn(companyPages, url.pathname)) {

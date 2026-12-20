@@ -11,7 +11,19 @@ let audioChunks = [];
 let pendingAudioDraft = null;
 let currentView = 'overview';
 let workspaceProducts = [];
+let offlineMode = false;
+let localPinUnlocked = false;
+let explicitLoginPending = false;
+let workspaceServerProducts = [];
+let workspaceServerSales = [];
+let workspaceServerPurchases = [];
+let workspaceSalesCount = 0;
+let workspaceProductBaseLoaded = false;
+let workspaceProductsFromCache = false;
+let workspaceProductCacheAt = null;
+let workspaceServerStats = null;
 let workspaceRevision = null;
+let workspaceBaseRevision = null;
 let invoiceOutboxDbPromise;
 let invoiceOutboxSyncPromise;
 const invoiceBatchSize = 20;
@@ -57,6 +69,7 @@ function showLogin(message = '') {
   $('#paymentGate').hidden = true;
   $('#authScreen').hidden = false;
   $('#merchantApp').hidden = true;
+  $('#offlineUnlockForm').hidden = true; $('#merchantLoginForm').hidden = false;
   if (message) { $('#loginError').hidden = false; $('#loginError').textContent = message; }
 }
 function setStore(data) {
@@ -73,9 +86,9 @@ function setStore(data) {
   $('#brandLink').href = `/s/${encodeURIComponent(data.slug)}`;
 }
 const outboxCopy = {
-  ar: { idle: 'كل الفواتير متزامنة', pending: count => `بانتظار المزامنة: ${count} فاتورة`, offline: count => `دون اتصال · محفوظ محلياً: ${count} فاتورة`, blocked: error => `تحتاج الفاتورة مراجعة: ${error}`, unavailable: 'التخزين المحلي غير متاح؛ لم تُحفظ الفاتورة.', sync: 'مزامنة الفواتير', remove: 'إزالة المتعارضة', removed: 'أُزيلت الفواتير المتعارضة من قائمة الإرسال. أعد مراجعتها قبل تسجيلها.', queued: 'حُفظت الفاتورة على هذا الجهاز؛ المخزون لن يتغير حتى تأكيد المزامنة.', blockedError: 'حُفظت الفاتورة محلياً لكنها تحتاج مراجعة قبل الإرسال.' },
-  en: { idle: 'All invoices are synced', pending: count => `Waiting to sync: ${count} invoice(s)`, offline: count => `Offline · saved locally: ${count} invoice(s)`, blocked: error => `Invoice needs review: ${error}`, unavailable: 'Local storage is unavailable; the invoice was not saved.', sync: 'Sync invoices', remove: 'Remove conflicted', removed: 'Conflicted invoices were removed from the queue. Review them before recording again.', queued: 'Invoice saved on this device; stock will not change until the server confirms it.', blockedError: 'Invoice is saved locally but needs review before sending.' },
-  fr: { idle: 'Toutes les factures sont synchronisées', pending: count => `En attente de synchronisation : ${count} facture(s)`, offline: count => `Hors ligne · sauvegardées localement : ${count} facture(s)`, blocked: error => `Facture à vérifier : ${error}`, unavailable: 'Stockage local indisponible ; la facture n’a pas été enregistrée.', sync: 'Synchroniser les factures', remove: 'Retirer les conflits', removed: 'Les factures en conflit ont été retirées. Vérifiez-les avant de les enregistrer à nouveau.', queued: 'Facture enregistrée sur cet appareil ; le stock ne changera qu’après confirmation du serveur.', blockedError: 'Facture enregistrée localement, mais à vérifier avant l’envoi.' },
+  ar: { idle: 'كل العمليات متزامنة', pending: (count, actions) => `بانتظار المزامنة: ${count} فاتورة و${actions} إجراء`, offline: (count, actions) => `دون اتصال · محفوظ محلياً: ${count} فاتورة و${actions} إجراء`, blocked: error => `عملية محلية تحتاج مراجعة: ${error}`, unavailable: 'التخزين المحلي غير متاح؛ لم تُحفظ العملية.', sync: 'مزامنة العمليات', remove: 'إزالة المتعارضة', removed: 'أُزيلت الفواتير المتعارضة من قائمة الإرسال. أعد مراجعتها قبل تسجيلها.', queued: 'حُفظت الفاتورة على هذا الجهاز؛ المخزون لن يتغير حتى تأكيد المزامنة.', queuedAction: 'حُفظ الإجراء محلياً كتقدير؛ لن يصبح معتمداً حتى تأكيد D1.', blockedError: 'حُفظت الفاتورة محلياً لكنها تحتاج مراجعة قبل الإرسال.', estimate: count => `تنبيه: رصيد المنتجات تقديري ويشمل ${count} فاتورة معلّقة. لا يُعتمد نهائياً إلا بعد قبول الخادم.`, cache: date => `تعذّر الاتصال. هذه المنتجات من آخر نسخة محلية محفوظة${date ? ` في ${date}` : ''}؛ بقية بيانات اللوحة قديمة أو غير متاحة.`, exportJson: 'تصدير JSON', exportCsv: 'تصدير CSV', exportDone: 'تم تنزيل نسخة العمليات المحلية المعلّقة.' },
+  en: { idle: 'All operations are synced', pending: (count, actions) => `Waiting to sync: ${count} invoice(s), ${actions} action(s)`, offline: (count, actions) => `Offline · saved locally: ${count} invoice(s), ${actions} action(s)`, blocked: error => `An operation needs review: ${error}`, unavailable: 'Local storage is unavailable; the operation was not saved.', sync: 'Sync operations', remove: 'Remove conflicted', removed: 'Conflicted invoices were removed from the queue. Review them before recording again.', queued: 'Invoice saved on this device; stock will not change until the server confirms it.', queuedAction: 'Action saved locally as an estimate; it is not authoritative until D1 confirms it.', blockedError: 'Invoice is saved locally but needs review before sending.', estimate: count => `Estimate only: stock includes ${count} pending invoice(s). The server remains authoritative.`, cache: date => `Connection unavailable. Products are from the last local cache${date ? ` saved ${date}` : ''}; other dashboard data may be stale or unavailable.`, exportJson: 'Export JSON', exportCsv: 'Export CSV', exportDone: 'Pending local operations backup downloaded.' },
+  fr: { idle: 'Toutes les opérations sont synchronisées', pending: (count, actions) => `En attente de synchronisation : ${count} facture(s), ${actions} action(s)`, offline: (count, actions) => `Hors ligne · enregistrées localement : ${count} facture(s), ${actions} action(s)`, blocked: error => `Une opération doit être vérifiée : ${error}`, unavailable: 'Stockage local indisponible ; l’opération n’a pas été enregistrée.', sync: 'Synchroniser les opérations', remove: 'Retirer les conflits', removed: 'Les factures en conflit ont été retirées. Vérifiez-les avant de les enregistrer à nouveau.', queued: 'Facture enregistrée sur cet appareil ; le stock ne changera qu’après confirmation du serveur.', queuedAction: 'Action enregistrée localement comme estimation ; elle ne sera définitive qu’après confirmation de D1.', blockedError: 'Facture enregistrée localement, mais à vérifier avant l’envoi.', estimate: count => `Estimation uniquement : le stock inclut ${count} facture(s) en attente. Le serveur reste la référence.`, cache: date => `Connexion indisponible. Produits issus du dernier cache local${date ? ` enregistré le ${date}` : ''} ; les autres données peuvent être anciennes ou indisponibles.`, exportJson: 'Exporter JSON', exportCsv: 'Exporter CSV', exportDone: 'Sauvegarde des opérations locales en attente téléchargée.' },
 };
 function outboxLocale() { return outboxCopy[window.MerchantI18n?.locale] ? window.MerchantI18n.locale : 'ar'; }
 function openInvoiceOutbox() {
@@ -93,11 +106,11 @@ function openInvoiceOutbox() {
   return invoiceOutboxDbPromise;
 }
 function readInvoiceOutbox(storeSlug = storeInfo?.slug) {
-  if (!storeSlug) return Promise.resolve({ storeSlug: '', invoices: [], activeBatch: null });
+  if (!storeSlug) return Promise.resolve({ storeSlug: '', invoices: [], pendingActions: [], activeBatch: null, nextOperationSeq: 0 });
   return openInvoiceOutbox().then(db => new Promise((resolve, reject) => {
     const transaction = db.transaction('stores', 'readonly');
     const request = transaction.objectStore('stores').get(storeSlug);
-    request.onsuccess = () => resolve(request.result || { storeSlug, invoices: [], activeBatch: null });
+    request.onsuccess = () => resolve(request.result || { storeSlug, invoices: [], pendingActions: [], activeBatch: null, nextOperationSeq: 0 });
     request.onerror = () => reject(request.error || new Error('indexeddb_read_failed'));
     transaction.onerror = () => reject(transaction.error || new Error('indexeddb_transaction_failed'));
   }));
@@ -111,7 +124,7 @@ function updateInvoiceOutbox(mutator, storeSlug = storeInfo?.slug) {
     let value;
     let failure;
     request.onsuccess = () => {
-      const row = request.result || { storeSlug, invoices: [], activeBatch: null };
+      const row = request.result || { storeSlug, invoices: [], pendingActions: [], activeBatch: null, nextOperationSeq: 0 };
       try {
         const result = mutator(row);
         value = result?.value;
@@ -124,20 +137,454 @@ function updateInvoiceOutbox(mutator, storeSlug = storeInfo?.slug) {
     transaction.onabort = () => reject(failure || transaction.error || new Error('indexeddb_transaction_aborted'));
   }));
 }
+function sanitizeCachedProducts(products) {
+  if (!Array.isArray(products)) return [];
+  return products.filter(product => product && typeof product.product_id === 'string' && typeof product.name === 'string')
+    .map(product => ({ product_id: product.product_id, sku: product.sku || null, name: product.name,
+      description: product.description || '', unit_code: product.unit_code || 'unit', currency: product.currency || 'DZD',
+      retail_price_minor: Number(product.retail_price_minor || 0),
+      wholesale_price_minor: product.wholesale_price_minor == null ? null : Number(product.wholesale_price_minor),
+      cost_price_minor: product.cost_price_minor == null ? null : Number(product.cost_price_minor),
+      stock_on_hand: Number(product.stock_on_hand || 0), active: Number(product.active ?? 1), updated_at: product.updated_at || '' }));
+}
+async function cacheWorkspaceProducts(products, stats = null) {
+  const cachedProducts = sanitizeCachedProducts(products);
+  const cachedStats = stats ? { product_count: Number(stats.product_count || 0),
+    total_stock: Number(stats.total_stock || 0), low_stock_count: Number(stats.low_stock_count || 0) } : null;
+  await updateInvoiceOutbox(row => {
+    row.cachedProducts = cachedProducts;
+    row.cachedProductStats = cachedStats;
+    row.cachedProductsAt = new Date().toISOString();
+    return { value: true };
+  });
+}
+async function readCachedWorkspaceProducts(storeSlug = storeInfo?.slug) {
+  if (!storeSlug) return null;
+  const row = await readInvoiceOutbox(storeSlug);
+  if (!Array.isArray(row.cachedProducts)) return null;
+  return { products: sanitizeCachedProducts(row.cachedProducts), stats: row.cachedProductStats || null,
+    savedAt: row.cachedProductsAt || null };
+}
+const OFFLINE_ACCESS_MS = 72 * 60 * 60 * 1000;
+const PIN_PBKDF2_ITERATIONS = 210000;
+function encodeBytes(bytes) { return btoa(String.fromCharCode(...bytes)); }
+async function deriveOfflinePinVerifier(pin, salt) {
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PIN_PBKDF2_ITERATIONS }, material, 256);
+  return encodeBytes(new Uint8Array(bits));
+}
+async function readOfflineRecord(storeSlug = pageSlug) {
+  const row = await readInvoiceOutbox(storeSlug);
+  return { row, auth: row.offlineAuth || null, snapshot: row.cachedWorkspace || null };
+}
+async function setOfflineLocked(locked = true) {
+  await updateInvoiceOutbox(row => {
+    if (row.offlineAuth) row.offlineAuth.locked = locked;
+    return { value: true };
+  });
+}
+async function clearOfflineAuthorization() {
+  await updateInvoiceOutbox(row => { row.offlineAuth = { ...(row.offlineAuth || {}), storeSlug: storeInfo?.slug || pageSlug,
+    disabled: true, loggedOutAt: new Date().toISOString() }; return { value: true }; }, storeInfo?.slug || pageSlug);
+}
+async function cacheWorkspaceSnapshot(data) {
+  await updateInvoiceOutbox(row => {
+    row.cachedWorkspace = {
+      store: data.store, products: sanitizeCachedProducts(data.products || []),
+      stats: { product_count: Number(data.stats?.product_count || 0), total_stock: Number(data.stats?.total_stock || 0),
+        low_stock_count: Number(data.stats?.low_stock_count || 0) },
+      summary: data.summary || {}, sales: Array.isArray(data.sales) ? data.sales : [],
+      purchases: Array.isArray(data.purchases) ? data.purchases : [], revision: data.revision ?? null,
+      savedAt: new Date().toISOString(), analytics: row.cachedWorkspace?.analytics || {},
+    };
+    return { value: true };
+  });
+}
+async function saveOfflineAuth(store) {
+  const existing = (await readOfflineRecord(store.slug)).auth;
+  const verifiedAt = new Date().toISOString();
+  if (existing?.salt && existing?.verifier) {
+    await updateInvoiceOutbox(row => { row.offlineAuth = { ...row.offlineAuth, storeSlug: store.slug,
+      lastVerifiedAt: verifiedAt, disabled: false, locked: Boolean(row.offlineAuth.locked) }; return { value: true }; }, store.slug);
+    return false;
+  }
+  $('#offlinePinError').hidden = true;
+  $('#offlinePinCreate').value = ''; $('#offlinePinConfirm').value = '';
+  if (!$('#offlinePinDialog').open) $('#offlinePinDialog').showModal();
+  const pin = await new Promise(resolve => {
+    const dialog = $('#offlinePinDialog');
+    const finish = value => { dialog.removeEventListener('cancel', onCancel); dialog.close(); resolve(value); };
+    const onCancel = event => { event.preventDefault(); finish(null); };
+    dialog.addEventListener('cancel', onCancel, { once: true });
+    $('#offlinePinSkip').onclick = () => finish(null);
+    $('#offlinePinForm').onsubmit = event => {
+      event.preventDefault();
+      const first = $('#offlinePinCreate').value; const second = $('#offlinePinConfirm').value;
+      if (!/^\d{8,12}$/u.test(first) || first !== second) {
+        $('#offlinePinError').hidden = false; $('#offlinePinError').textContent = 'تأكد من تطابق رمز مكوّن من 8 إلى 12 رقماً.'; return;
+      }
+      finish(first);
+    };
+  });
+  if (!pin) return false;
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const verifier = await deriveOfflinePinVerifier(pin, salt);
+  await updateInvoiceOutbox(row => { row.offlineAuth = { storeSlug: store.slug, salt: encodeBytes(salt), verifier,
+    lastVerifiedAt: verifiedAt, locked: false }; return { value: true }; }, store.slug);
+  return true;
+}
+async function hydrateOfflineWorkspace() {
+  const { auth, snapshot } = await readOfflineRecord(pageSlug);
+  if (!auth || auth.storeSlug !== pageSlug || !snapshot?.store) return false;
+  const expires = Date.parse(auth.lastVerifiedAt || '') + OFFLINE_ACCESS_MS;
+  if (!Number.isFinite(expires) || expires <= Date.now()) return false;
+  if (auth.locked) {
+    $('#merchantLoginForm').hidden = true; $('#offlineUnlockForm').hidden = false;
+    $('#offlineLoginNotice').hidden = false; $('#authDescription').textContent = 'أدخل الرمز المحلي لفتح بيانات هذا الجهاز. يلزم الاتصال لتجديد التحقق بعد انتهاء المهلة.';
+    $('#offlineUnlockForm').onsubmit = async event => {
+      event.preventDefault(); $('#offlineUnlockError').hidden = true;
+      try {
+        const pin = $('#offlinePin').value; const salt = Uint8Array.from(atob(auth.salt), character => character.charCodeAt(0));
+        const verifier = await deriveOfflinePinVerifier(pin, salt);
+        if (verifier !== auth.verifier) throw new Error('wrong_pin');
+        $('#offlinePin').value = '';
+        if (navigator.onLine) { localPinUnlocked = true; await restoreSession(); return; }
+        await setOfflineLocked(false); await enterOfflineWorkspace(snapshot);
+      } catch { $('#offlineUnlockError').hidden = false; $('#offlineUnlockError').textContent = 'الرمز غير صحيح أو تعذّر فتح التخزين المحلي.'; }
+    };
+    return true;
+  }
+  await enterOfflineWorkspace(snapshot);
+  return true;
+}
+async function enterOfflineWorkspace(snapshot) {
+  offlineMode = true; csrfToken = '';
+  const localAuth = (await readOfflineRecord(pageSlug).catch(() => ({ auth: null }))).auth;
+  const remaining = Date.parse(localAuth?.lastVerifiedAt || '') + OFFLINE_ACCESS_MS - Date.now();
+  clearTimeout(accessTimer);
+  if (remaining > 0) accessTimer = setTimeout(() => {
+    offlineMode = false; $('#merchantApp').hidden = true; $('#authScreen').hidden = false;
+    $('#offlineUnlockForm').hidden = true; $('#merchantLoginForm').hidden = false;
+    $('#offlineLoginNotice').hidden = false;
+    $('#authDescription').textContent = 'انتهت مهلة الوصول المحلي. اتصل بالإنترنت لتجديد التحقق؛ ستبقى بياناتك والفواتير المعلقة محفوظة على هذا الجهاز.';
+    void setOfflineLocked(true);
+  }, Math.min(remaining, 2_147_000_000));
+  $('#paymentGate').hidden = true;
+  $('#offlineSessionBanner').hidden = false;
+  $('#offlineSessionMessage').textContent = 'وضع محلي محدود حتى 72 ساعة من آخر تحقق سحابي. حالة الاشتراك/إلغاء الجلسة قديمة، والمساعد والدفع غير متاحين. بيانات المتصفح ليست مشفرة على مستوى الجهاز؛ تجنّب الملفات المشتركة واستخدم قفل الجلسة.';
+  showApp(snapshot.store);
+  workspaceServerStats = snapshot.stats || null;
+  workspaceServerProducts = sanitizeCachedProducts(snapshot.products || []);
+  workspaceProductBaseLoaded = true; workspaceProductsFromCache = true;
+  workspaceProductCacheAt = snapshot.savedAt || null;
+  workspaceRevision = snapshot.revision; workspaceBaseRevision = snapshot.revision;
+  workspaceSales = snapshot.sales || [];
+  workspaceServerSales = snapshot.sales || []; workspaceServerPurchases = snapshot.purchases || [];
+  workspaceSalesCount = Number(snapshot.summary?.completed_sales || 0);
+  tableRecords.sales = [...(snapshot.sales || [])].sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
+  tableRecords.purchases = snapshot.purchases || [];
+  $('#salesEmpty').hidden = tableRecords.sales.length > 0; $('#purchaseEmpty').hidden = tableRecords.purchases.length > 0;
+  renderTablePage('sales'); renderTablePage('purchases');
+  await mergePendingInvoiceRecords();
+  await refreshWorkspaceProductProjection();
+  await updateInvoiceOutboxStatus();
+}
+async function registerMerchantServiceWorker() {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    try { await navigator.serviceWorker.register(`/merchant-sw.js?workspace=${encodeURIComponent(pageSlug)}`, { scope: '/s/' }); } catch { /* offline app shell is a progressive enhancement */ }
+  }
+}
+async function mergePendingInvoiceRecords() {
+  const row = await readInvoiceOutbox();
+  const baseSales = tableRecords.sales.filter(record => !record.localPending && !record.localPendingVoid);
+  const basePurchases = tableRecords.purchases.filter(record => !record.localPending && !record.localPendingVoid);
+  const pendingSales = []; const pendingPurchases = [];
+  for (const entry of row.invoices || []) {
+    const acceptedRevision = Number(row.activeBatch?.acceptedRevision);
+    if (row.activeBatch?.invoiceIds?.includes(entry.invoiceId) && Number.isFinite(acceptedRevision) && acceptedRevision <= Number(workspaceBaseRevision)) continue;
+    const invoice = entry.invoice || {};
+    const isSale = invoice.type === 'sale';
+    if (isSale ? baseSales.some(record => record.sale_id === entry.invoiceId) : basePurchases.some(record => record.purchase_id === entry.invoiceId)) continue;
+    if (!isSale && invoice.type !== 'purchase') continue;
+    const items = (invoice.items || []).map(item => {
+      const product = workspaceServerProducts.find(value => value.product_id === item.productId);
+      return { product_id: item.productId, name: product?.name || 'منتج محلي', quantity: Number(item.quantity || 0),
+        unit_price_minor: Number(item.unitPriceMinor || 0) };
+    });
+    const record = { ...(isSale ? { sale_id: entry.invoiceId, status: 'pending' }
+      : { purchase_id: entry.invoiceId, status: 'pending', supplier_name: invoice.supplierName || '—' }),
+      localPending: true, occurred_at: invoice.occurredAt, items,
+      total_minor: items.reduce((sum, item) => sum + item.quantity * item.unit_price_minor, 0), currency: 'DZD' };
+    (isSale ? pendingSales : pendingPurchases).push(record);
+  }
+  for (const entry of row.pendingActions || []) {
+    if (entry.state === 'accepted' && Number(entry.acceptedRevision) <= Number(workspaceBaseRevision)) continue;
+    const action = entry.action || {};
+    if (action.type === 'void_sale') {
+      const source = baseSales.find(record => record.sale_id === action.recordId);
+      if (source) { pendingSales.push({ ...source, status: 'voided', localPendingVoid: true }); }
+    } else if (action.type === 'void_purchase') {
+      const source = basePurchases.find(record => record.purchase_id === action.recordId);
+      if (source) pendingPurchases.push({ ...source, status: 'voided', localPendingVoid: true });
+    }
+  }
+  tableRecords.sales = [...baseSales.filter(record => !pendingSales.some(pending => pending.localPendingVoid && pending.sale_id === record.sale_id)), ...pendingSales]
+    .sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
+  tableRecords.purchases = [...basePurchases.filter(record => !pendingPurchases.some(pending => pending.localPendingVoid && pending.purchase_id === record.purchase_id)), ...pendingPurchases]
+    .sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
+  $('#salesEmpty').hidden = tableRecords.sales.length > 0; $('#purchaseEmpty').hidden = tableRecords.purchases.length > 0;
+  const pendingSaleVoids = (row.pendingActions || []).filter(entry => entry.action?.type === 'void_sale').length;
+  $('#metricSales').textContent = `${pendingSales.length || pendingSaleVoids ? '≈ ' : ''}${Math.max(0, workspaceSalesCount + pendingSales.filter(record => record.localPending).length - pendingSaleVoids)}`;
+  renderTablePage('sales'); renderTablePage('purchases');
+}
+function ensureOutboxSequence(row) {
+  row.invoices ||= []; row.pendingActions ||= [];
+  const all = [...row.invoices, ...row.pendingActions].sort((a, b) =>
+    (Date.parse(a.createdAt || '') || 0) - (Date.parse(b.createdAt || '') || 0)
+    || (Number(a.operationSeq) || 0) - (Number(b.operationSeq) || 0));
+  all.forEach((entry, index) => { entry.operationSeq = index + 1; });
+  row.nextOperationSeq = all.length;
+}
+function orderedOutboxOperations(outboxRow) {
+  return [
+    ...(outboxRow?.invoices || []).map(entry => ({ ...entry, kind: 'invoice', order: Number(entry.operationSeq) || Date.parse(entry.createdAt || '') || 0 })),
+    ...(outboxRow?.pendingActions || []).map(entry => ({ ...entry, kind: 'action', order: Number(entry.operationSeq) || Date.parse(entry.createdAt || '') || 0 })),
+  ].sort((a, b) => a.order - b.order);
+}
+function assignOutboxExpectedRevisions(row) {
+  const initialRevision = Number.isSafeInteger(workspaceBaseRevision) ? workspaceBaseRevision : Number(workspaceRevision) || 0;
+  let cursor = initialRevision;
+  const operations = orderedOutboxOperations(row);
+  for (let index = 0; index < operations.length;) {
+    const current = operations[index];
+    if (current.kind === 'action') {
+      const target = (row.pendingActions || []).find(entry => entry.actionId === current.actionId);
+      if (target && !Number.isSafeInteger(target.expectedRevision)) target.expectedRevision = cursor;
+      const expected = Number.isSafeInteger(target?.expectedRevision) ? target.expectedRevision : cursor;
+      cursor = Math.max(cursor, expected) + 1;
+      if (target?.state === 'accepted' && Number.isSafeInteger(target.acceptedRevision)) cursor = Math.max(cursor, target.acceptedRevision);
+      index += 1; continue;
+    }
+    const batch = row.activeBatch;
+    const firstExpected = batch?.invoiceIds?.includes(current.invoiceId) && Number.isSafeInteger(batch.body?.baseRevision)
+      ? batch.body.baseRevision : (Number.isSafeInteger(current.expectedRevision) ? current.expectedRevision : cursor);
+    let count = 0;
+    while (index < operations.length && operations[index].kind === 'invoice' && count < invoiceBatchSize) {
+      const item = operations[index++];
+      const target = (row.invoices || []).find(entry => entry.invoiceId === item.invoiceId);
+      if (target && !Number.isSafeInteger(target.expectedRevision)) target.expectedRevision = firstExpected;
+      count += 1;
+    }
+    cursor = Math.max(cursor, firstExpected) + 1;
+    if (batch?.acceptedRevision != null) cursor = Math.max(cursor, Number(batch.acceptedRevision) || cursor);
+  }
+  row.nextExpectedRevision = cursor;
+}
+function projectPendingInventory(products, outboxRow) {
+  const base = new Map(products.map(product => [product.product_id, { ...product, stock_on_hand: Number(product.stock_on_hand || 0) }]));
+  const projected = new Map([...base].map(([id, product]) => [id, { ...product }]));
+  const touched = new Set();
+  const applyDelta = (id, delta) => {
+    if (!Number.isFinite(delta) || !delta) return;
+    const product = projected.get(id); if (!product) return;
+    product.stock_on_hand = Number(product.stock_on_hand || 0) + delta; touched.add(id);
+  };
+  const getRecord = (action, isSale) => (isSale ? workspaceServerSales : workspaceServerPurchases)
+    .find(record => (isSale ? record.sale_id : record.purchase_id) === action.recordId);
+  for (const operation of orderedOutboxOperations(outboxRow)) {
+    if (operation.kind === 'invoice') {
+      const batch = outboxRow?.activeBatch;
+      if (batch?.acceptedRevision != null && Number(batch.acceptedRevision) <= Number(workspaceBaseRevision)
+        && batch.invoiceIds?.includes(operation.invoiceId)) continue;
+    } else if (operation.state === 'accepted' && Number(operation.acceptedRevision) <= Number(workspaceBaseRevision)) continue;
+    if (operation.kind === 'invoice') {
+      const invoice = operation.invoice || {}, sign = invoice.type === 'sale' ? -1 : invoice.type === 'purchase' ? 1 : 0;
+      for (const item of invoice.items || []) applyDelta(item.productId, sign * Number(item.quantity || 0));
+      continue;
+    }
+    const action = operation.action || {};
+    if (action.type === 'create_product' || action.type === 'create_product_and_purchase') {
+      const productId = action.productId;
+      if (!productId || projected.has(productId)) continue;
+      const isPurchase = action.type === 'create_product_and_purchase';
+      projected.set(productId, { product_id: productId, sku: action.sku || null, name: action.name,
+        description: action.description || '', unit_code: action.unitCode || 'unit', currency: 'DZD', active: 1,
+        retail_price_minor: Number(isPurchase ? action.retailPriceMinor : action.retailPriceMinor || 0),
+        wholesale_price_minor: action.wholesalePriceMinor == null ? null : Number(action.wholesalePriceMinor),
+        cost_price_minor: action.costPriceMinor == null ? (isPurchase ? Number(action.unitCostMinor || 0) : null) : Number(action.costPriceMinor),
+        stock_on_hand: Number(isPurchase ? action.quantity || 0 : action.stock || 0), stock_estimated: true });
+      touched.add(productId); continue;
+    }
+    if (action.type === 'update_product') {
+      const product = projected.get(action.productId); if (!product) continue;
+      if (action.name !== undefined) product.name = action.name;
+      if (action.sku !== undefined) product.sku = action.sku || null;
+      if (action.description !== undefined) product.description = action.description;
+      if (action.unitCode !== undefined) product.unit_code = action.unitCode;
+      if (action.retailPriceMinor !== undefined) product.retail_price_minor = Number(action.retailPriceMinor);
+      if (action.wholesalePriceMinor !== undefined) product.wholesale_price_minor = action.wholesalePriceMinor == null ? null : Number(action.wholesalePriceMinor);
+      if (action.costPriceMinor !== undefined) product.cost_price_minor = action.costPriceMinor == null ? null : Number(action.costPriceMinor);
+      product.pending_edit = true; continue;
+    }
+    if (action.type === 'archive_product') {
+      const product = projected.get(action.productId); if (product) { product.active = 0; product.pending_archive = true; }
+      continue;
+    }
+    if (action.type === 'adjust_stock') { applyDelta(action.productId, Number(action.delta)); continue; }
+    if (action.type === 'void_sale' || action.type === 'void_purchase') {
+      const isSale = action.type === 'void_sale'; const record = getRecord(action, isSale);
+      for (const item of record?.items || []) applyDelta(item.productId || item.product_id, (isSale ? 1 : -1) * Number(item.quantity || 0));
+    }
+  }
+  return [...projected.values()].filter(product => Number(product.active ?? 1) === 1).map(product => {
+    const before = base.get(product.product_id)?.stock_on_hand;
+    const estimateDelta = touched.has(product.product_id) ? Number(product.stock_on_hand || 0) - Number(before || 0) : 0;
+    return { ...product, stock_estimated: touched.has(product.product_id), stock_estimate_delta: estimateDelta };
+  });
+}
+function renderEstimatedInventoryStats(outboxRow) {
+  if (!workspaceServerStats) return;
+  const projected = projectPendingInventory(workspaceServerProducts, outboxRow);
+  const beforeProducts = new Map(workspaceServerProducts.map(product => [product.product_id, product]));
+  const afterProducts = new Map(projected.map(product => [product.product_id, product]));
+  let productCountDelta = 0, stockDelta = 0, lowStockDelta = 0, hasPendingProductAction = false;
+  const ids = new Set([...beforeProducts.keys(), ...afterProducts.keys()]);
+  for (const id of ids) {
+    const before = beforeProducts.get(id), after = afterProducts.get(id);
+    const beforeActive = Boolean(before && Number(before.active ?? 1) === 1), afterActive = Boolean(after);
+    if (beforeActive !== afterActive) { productCountDelta += Number(afterActive) - Number(beforeActive); hasPendingProductAction = true; }
+    if (beforeActive || afterActive) stockDelta += (afterActive ? Number(after.stock_on_hand || 0) : 0) - (beforeActive ? Number(before.stock_on_hand || 0) : 0);
+    if (beforeActive !== afterActive || (beforeActive && afterActive && Number(before.stock_on_hand || 0) !== Number(after.stock_on_hand || 0))) {
+      lowStockDelta += (afterActive && Number(after.stock_on_hand || 0) <= 5 ? 1 : 0) - (beforeActive && Number(before.stock_on_hand || 0) <= 5 ? 1 : 0);
+    }
+  }
+  hasPendingProductAction ||= Boolean(outboxRow?.pendingActions?.some(entry => ['create_product', 'create_product_and_purchase', 'update_product', 'archive_product'].includes(entry.action?.type)));
+  $('#metricProducts').textContent = `${hasPendingProductAction ? '≈ ' : ''}${Math.max(0, Number(workspaceServerStats.product_count || 0) + productCountDelta)}`;
+  $('#metricStock').textContent = `${stockDelta ? '≈ ' : ''}${new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 0 }).format(Number(workspaceServerStats.total_stock || 0) + stockDelta)}`;
+  $('#metricLowStock').textContent = `${lowStockDelta ? '≈ ' : ''}${Math.max(0, Number(workspaceServerStats.low_stock_count || 0) + lowStockDelta)}`;
+}
 async function enqueueInvoiceForSync(action, invoiceId) {
   const type = action.type === 'record_sale' ? 'sale' : 'purchase';
   const invoice = { invoiceId, type, occurredAt: action.occurredAt,
     customerType: type === 'sale' ? (action.customerType || 'retail') : undefined, supplierName: type === 'purchase' ? action.supplierName : undefined,
     items: action.items.map(item => ({ productId: item.productId, quantity: item.quantity, unitPriceMinor: item.unitPriceMinor })) };
   return updateInvoiceOutbox(row => {
+    ensureOutboxSequence(row); assignOutboxExpectedRevisions(row);
     const existing = row.invoices.find(item => item.invoiceId === invoiceId);
     if (existing) {
       if (JSON.stringify(existing.invoice) !== JSON.stringify(invoice)) throw new Error('outbox_invoice_id_conflict');
-      return { save: false, value: existing };
+      return { value: existing };
     }
-    row.invoices.push({ invoiceId, invoice, createdAt: new Date().toISOString(), state: 'queued' });
+    row.nextOperationSeq = Number(row.nextOperationSeq || 0) + 1;
+    row.invoices.push({ invoiceId, invoice, createdAt: new Date().toISOString(), operationSeq: row.nextOperationSeq, state: 'queued' });
+    assignOutboxExpectedRevisions(row);
     return { value: invoiceId };
   });
+}
+async function enqueueMerchantAction(action, actionId) {
+  return updateInvoiceOutbox(row => {
+    ensureOutboxSequence(row); assignOutboxExpectedRevisions(row);
+    const existing = row.pendingActions.find(item => item.actionId === actionId);
+    if (existing) {
+      if (JSON.stringify(existing.action) !== JSON.stringify(action)) throw new Error('outbox_action_id_conflict');
+      return { value: existing };
+    }
+    row.nextOperationSeq = Number(row.nextOperationSeq || 0) + 1;
+    const entry = { actionId, action, createdAt: new Date().toISOString(), operationSeq: row.nextOperationSeq, state: 'queued', blocked: null };
+    row.pendingActions.push(entry);
+    assignOutboxExpectedRevisions(row);
+    return { value: entry };
+  });
+}
+function renderWorkspaceProductCatalog(products) {
+  workspaceProducts = [...products].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), dashboardLocale()));
+  for (const productId of posCart.keys()) if (!workspaceProducts.some(product => product.product_id === productId)) posCart.delete(productId);
+  const hasProducts = workspaceProducts.length > 0;
+  $('#operationEditor').hidden = !hasProducts;
+  $('#operationEmpty').hidden = hasProducts;
+  $('#posSaleMode').hidden = !hasProducts;
+  $('#posModebar').hidden = !hasProducts;
+  $('#purchaseFormToggle').disabled = !hasProducts;
+  renderPosProductGrid();
+  renderPosCart();
+  $('#purchaseStockEmpty').hidden = hasProducts;
+  document.querySelectorAll('.operation-product').forEach(fillOperationProductSelect);
+  $('#productList').replaceChildren();
+  if (!hasProducts) {
+    $('#productList').innerHTML = workspaceProductsFromCache
+      ? '<div class="empty-dashboard">لا توجد منتجات في آخر نسخة محلية محفوظة.</div>'
+      : '<div class="empty-dashboard">لا توجد منتجات بعد. اطلب من وكيل سير إضافة أول منتج.</div>';
+    $('#inventoryEmpty').hidden = false;
+  } else {
+    $('#inventoryEmpty').hidden = true;
+    for (const product of workspaceProducts.slice(0, 6)) $('#productList').append(productRow(product));
+  }
+  tableRecords.inventory = workspaceProducts;
+  tableRecords.stock = workspaceProducts;
+  renderTablePage('inventory');
+  renderTablePage('stock');
+}
+async function refreshWorkspaceProductProjection(outboxRow = null) {
+  if (!workspaceProductBaseLoaded) return;
+  let row = outboxRow;
+  if (!row) {
+    try { row = await readInvoiceOutbox(); } catch { row = { invoices: [] }; }
+  }
+  const projected = projectPendingInventory(workspaceServerProducts, row);
+  workspaceProducts = [...projected].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), dashboardLocale()));
+  renderEstimatedInventoryStats(row);
+  renderWorkspaceProductCatalog(workspaceProducts);
+}
+function downloadLocalBackup(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function csvBackupCell(value) {
+  let text = String(value ?? '');
+  if (/^[\s\u0000-\u001f]*[=+@-]/u.test(text)) text = `'${text}`;
+  return `"${text.replaceAll('"', '""')}"`;
+}
+async function exportPendingInvoiceBackup(format) {
+  try {
+    const row = await readInvoiceOutbox();
+    const copy = outboxCopy[outboxLocale()];
+    const invoices = (row.invoices || []).map(item => ({
+      invoiceId: item.invoiceId, state: item.state || 'queued', createdAt: item.createdAt || null,
+      invoice: item.invoice,
+    }));
+    const actions = (row.pendingActions || []).map(item => ({
+      actionId: item.actionId, state: item.state || 'queued', blocked: item.blocked || null,
+      createdAt: item.createdAt || null, action: item.action,
+    }));
+    if (!invoices.length && !actions.length) { toast(copy.idle); return; }
+    if (format === 'csv' && !invoices.length) { toast('تصدير CSV متاح للفواتير فقط؛ استخدم JSON لحفظ طابور العمليات.'); return; }
+    const date = new Date().toISOString().slice(0, 10);
+    const slug = String(storeInfo?.slug || 'store').replace(/[^a-z0-9-]/giu, '-').slice(0, 48) || 'store';
+    if (format === 'json') {
+      const backup = { format: 'sayyer-local-outbox', version: 2, storeSlug: storeInfo?.slug || '',
+        exportedAt: new Date().toISOString(), note: 'Local pending operations only; not a full store backup or import file.', invoices, actions,
+        activeBatch: row.activeBatch || null };
+      downloadLocalBackup(`sayyer-${slug}-pending-operations-${date}.json`, JSON.stringify(backup, null, 2), 'application/json;charset=utf-8');
+    } else {
+      const records = [['invoice_id', 'type', 'occurred_at', 'customer_type', 'supplier_name', 'product_id', 'quantity', 'unit_price_minor', 'state']];
+      for (const entry of invoices) {
+        const invoice = entry.invoice || {};
+        for (const item of invoice.items || []) records.push([entry.invoiceId, invoice.type, invoice.occurredAt,
+          invoice.customerType || '', invoice.supplierName || '', item.productId, item.quantity, item.unitPriceMinor, entry.state]);
+      }
+      const csv = `\uFEFF${records.map(record => record.map(csvBackupCell).join(',')).join('\r\n')}`;
+      downloadLocalBackup(`sayyer-${slug}-pending-invoices-${date}.csv`, csv, 'text/csv;charset=utf-8');
+    }
+    toast(copy.exportDone);
+  } catch { toast(outboxCopy[outboxLocale()].unavailable, true); }
 }
 async function refreshWorkspaceRevision() {
   const response = await request('/api/merchant/overview');
@@ -150,24 +597,33 @@ async function refreshWorkspaceRevision() {
 async function createOrReadOutboxBatch() {
   return updateInvoiceOutbox(row => {
     if (row.activeBatch) return { save: false, value: row.activeBatch };
-    const invoices = row.invoices.filter(item => item.state === 'queued').slice(0, invoiceBatchSize);
+    const ordered = orderedOutboxOperations(row);
+    if (ordered[0]?.kind !== 'invoice') return { save: false, value: null };
+    const invoices = [];
+    for (const operation of ordered) {
+      if (operation.kind !== 'invoice' || operation.state !== 'queued' || invoices.length >= invoiceBatchSize) break;
+      invoices.push(operation);
+    }
     if (!invoices.length) return { save: false, value: null };
-    const body = { batchId: crypto.randomUUID(), requestId: crypto.randomUUID(), baseRevision: workspaceRevision,
+    const body = { batchId: crypto.randomUUID(), requestId: crypto.randomUUID(), baseRevision: invoices[0].expectedRevision ?? workspaceRevision,
       invoices: invoices.map(item => item.invoice) };
     row.activeBatch = { body, invoiceIds: invoices.map(item => item.invoiceId), blocked: null };
     for (const item of invoices) item.state = 'sending';
     return { value: row.activeBatch };
   });
 }
-async function finishOutboxBatch(batch, { blocked = null, requeue = false } = {}) {
+async function finishOutboxBatch(batch, { blocked = null, requeue = false, acceptedRevision = null, rebaseRevision = null } = {}) {
   return updateInvoiceOutbox(row => {
     if (!row.activeBatch || row.activeBatch.body.requestId !== batch.body.requestId) return { save: false };
     if (blocked) { row.activeBatch.blocked = blocked; return { value: row.activeBatch }; }
     if (requeue) {
-      for (const item of row.invoices) if (row.activeBatch.invoiceIds.includes(item.invoiceId)) item.state = 'queued';
+      for (const item of row.invoices) if (row.activeBatch.invoiceIds.includes(item.invoiceId)) {
+        item.state = 'queued'; if (Number.isSafeInteger(rebaseRevision)) item.expectedRevision = rebaseRevision;
+      }
       row.activeBatch = null;
       return { value: null };
     }
+    if (acceptedRevision != null) { row.activeBatch.acceptedRevision = acceptedRevision; return { value: true }; }
     const committed = new Set(row.activeBatch.invoiceIds);
     row.invoices = row.invoices.filter(item => !committed.has(item.invoiceId));
     row.activeBatch = null;
@@ -186,35 +642,105 @@ async function discardBlockedInvoiceBatch() {
     current.activeBatch = null;
     return { value: true };
   });
-  updateInvoiceOutboxStatus();
+  await updateInvoiceOutboxStatus();
+  await mergePendingInvoiceRecords();
+  await refreshWorkspaceProductProjection();
   toast(outboxCopy[outboxLocale()].removed);
 }
 async function updateInvoiceOutboxStatus() {
   const statusNode = $('#invoiceSyncStatus');
+  const estimateNode = $('#invoiceSyncEstimate');
+  const offlineNotice = $('#offlineReadNotice');
   const syncButton = $('#invoiceSyncNow');
   const discardButton = $('#invoiceSyncDiscard');
+  const actionDiscardButton = $('#actionOutboxDiscard');
+  const exportJsonButton = $('#invoiceExportJson');
+  const exportCsvButton = $('#invoiceExportCsv');
   const panel = $('#invoiceSyncPanel');
   if (!statusNode || !syncButton || !discardButton || !panel) return;
-  if (!storeInfo?.slug) { panel.hidden = true; statusNode.textContent = ''; syncButton.hidden = true; discardButton.hidden = true; return; }
+  if (!storeInfo?.slug) {
+    panel.hidden = true; statusNode.textContent = ''; syncButton.hidden = true; discardButton.hidden = true; if (actionDiscardButton) actionDiscardButton.hidden = true;
+    if (estimateNode) estimateNode.hidden = true;
+    if (offlineNotice) offlineNotice.hidden = true;
+    if (exportJsonButton) exportJsonButton.hidden = true;
+    if (exportCsvButton) exportCsvButton.hidden = true;
+    return;
+  }
   try {
     const row = await readInvoiceOutbox();
     const copy = outboxCopy[outboxLocale()];
     const count = row.invoices.length;
-    panel.hidden = count === 0;
-    syncButton.hidden = count === 0;
+    const actionCount = (row.pendingActions || []).length;
+    const totalCount = count + actionCount;
+    const blockedAction = (row.pendingActions || []).find(entry => entry.state === 'blocked');
+    const blocked = row.activeBatch?.blocked || blockedAction?.blocked;
+    panel.hidden = totalCount === 0 && !workspaceProductsFromCache;
+    syncButton.hidden = totalCount === 0;
     discardButton.hidden = !row.activeBatch?.blocked;
-    syncButton.disabled = !navigator.onLine || Boolean(row.activeBatch?.blocked);
+    if (actionDiscardButton) actionDiscardButton.hidden = !blockedAction;
+    syncButton.disabled = !navigator.onLine || Boolean(blocked);
     syncButton.textContent = copy.sync;
     discardButton.textContent = copy.remove;
+    if (exportJsonButton) { exportJsonButton.hidden = totalCount === 0; exportJsonButton.textContent = copy.exportJson; }
+    if (exportCsvButton) { exportCsvButton.hidden = count === 0; exportCsvButton.textContent = copy.exportCsv; }
     statusNode.textContent = row.activeBatch?.blocked ? copy.blocked(row.activeBatch.blocked)
-      : count ? (navigator.onLine ? copy.pending(count) : copy.offline(count)) : copy.idle;
-    statusNode.dataset.state = row.activeBatch?.blocked ? 'blocked' : count ? 'pending' : 'synced';
+      : blockedAction ? copy.blocked(blockedAction.blocked)
+        : totalCount ? (navigator.onLine ? copy.pending(count, actionCount) : copy.offline(count, actionCount)) : copy.idle;
+    statusNode.dataset.state = blocked ? 'blocked' : totalCount ? 'pending' : 'synced';
+    if (estimateNode) {
+      estimateNode.hidden = totalCount === 0;
+      estimateNode.textContent = [count ? copy.estimate(count) : '', actionCount ? `التغييرات المحلية تقديرية وتشمل ${actionCount} إجراء بانتظار تأكيد D1.` : ''].filter(Boolean).join(' ');
+    }
+    if (offlineNotice) {
+      offlineNotice.hidden = !workspaceProductsFromCache;
+      const timestamp = workspaceProductCacheAt ? new Date(workspaceProductCacheAt) : null;
+      const date = timestamp && Number.isFinite(timestamp.getTime())
+        ? new Intl.DateTimeFormat(dashboardLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(timestamp) : '';
+      offlineNotice.textContent = workspaceProductsFromCache ? copy.cache(date) : '';
+    }
+    await refreshWorkspaceProductProjection(row);
   } catch {
     panel.hidden = false;
     statusNode.textContent = outboxCopy[outboxLocale()].unavailable;
     statusNode.dataset.state = 'unavailable';
-    syncButton.hidden = true; discardButton.hidden = true;
+    syncButton.hidden = true; discardButton.hidden = true; if (actionDiscardButton) actionDiscardButton.hidden = true;
+    if (exportJsonButton) exportJsonButton.hidden = true;
+    if (exportCsvButton) exportCsvButton.hidden = true;
+    if (estimateNode) estimateNode.hidden = true;
   }
+}
+async function markQueuedActionAccepted(actionId, acceptedRevision) {
+  await updateInvoiceOutbox(row => {
+    const entry = (row.pendingActions || []).find(item => item.actionId === actionId);
+    if (entry) { entry.state = 'accepted'; entry.acceptedRevision = acceptedRevision; entry.blocked = null; }
+    return { value: true };
+  });
+}
+async function finishQueuedAction(actionId) {
+  await updateInvoiceOutbox(row => { row.pendingActions = (row.pendingActions || []).filter(entry => entry.actionId !== actionId); return { value: true }; });
+}
+async function blockQueuedAction(actionId, error) {
+  await updateInvoiceOutbox(row => {
+    const entry = (row.pendingActions || []).find(item => item.actionId === actionId);
+    if (entry) { entry.state = 'blocked'; entry.blocked = error; }
+    return { value: true };
+  });
+}
+async function discardBlockedMerchantActions() {
+  const row = await readInvoiceOutbox();
+  const blocked = (row.pendingActions || []).filter(entry => entry.state === 'blocked');
+  if (!blocked.length || !window.confirm(`توجد ${blocked.length} عملية محلية متعارضة. إزالة المتعارض وحجز العمليات اللاحقة للمراجعة؟ ستبقى بيانات الطابور محفوظة حتى تؤكد الإزالة.`)) return;
+  const ordered = orderedOutboxOperations(row);
+  const firstBlockedOrder = Math.min(...ordered.filter(item => item.kind === 'action' && item.state === 'blocked').map(item => item.order));
+  await updateInvoiceOutbox(current => {
+    current.pendingActions = (current.pendingActions || []).filter(entry => entry.state !== 'blocked');
+    for (const entry of current.pendingActions) {
+      const operation = ordered.find(item => item.kind === 'action' && item.actionId === entry.actionId);
+      if (operation && operation.order > firstBlockedOrder) { entry.state = 'blocked'; entry.blocked = 'depends_on_removed_action_review_required'; }
+    }
+    return { value: true };
+  });
+  await loadOverview(); await mergePendingInvoiceRecords(); await updateInvoiceOutboxStatus();
 }
 async function syncInvoiceOutbox() {
   if (invoiceOutboxSyncPromise) return invoiceOutboxSyncPromise;
@@ -224,7 +750,45 @@ async function syncInvoiceOutbox() {
     const committed = [];
     while (navigator.onLine) {
       const queued = await readInvoiceOutbox();
-      if (!queued.activeBatch && !queued.invoices.some(invoice => invoice.state === 'queued')) break;
+      const ordered = orderedOutboxOperations(queued);
+      if (queued.activeBatch?.acceptedRevision != null) {
+        if (!await loadOverview()) return { state: 'waiting', committed };
+        const removed = await finishOutboxBatch(queued.activeBatch);
+        committed.push(...(removed || []));
+        if (posPendingReceipt && removed?.includes(posPendingReceipt.invoiceId)) { setPosReceiptSyncState(false); posPendingReceipt = null; }
+        continue;
+      }
+      if (!queued.activeBatch && !ordered.length) break;
+      if (!queued.activeBatch && ordered[0]?.kind === 'action') {
+        const entry = ordered[0];
+        if (entry.state === 'blocked') return { state: 'blocked', error: entry.blocked, committed };
+        if (entry.state === 'accepted') {
+          if (!await loadOverview()) return { state: 'waiting', committed };
+          await finishQueuedAction(entry.actionId); committed.push(entry.actionId); continue;
+        }
+        if (!Number.isSafeInteger(workspaceRevision)) await refreshWorkspaceRevision();
+        let response, result;
+        try {
+          response = await request('/api/merchant/agent/action', { method: 'POST', body: {
+            actionId: entry.actionId, baseRevision: entry.expectedRevision ?? workspaceRevision, action: entry.action,
+          } });
+          result = await response.json();
+        } catch { return { state: 'waiting', committed }; }
+        if (response.status === 401) { showLogin('انتهت الجلسة. سجّل الدخول لمزامنة العمليات المحفوظة على هذا الجهاز.'); return { state: 'needs_auth', committed }; }
+        if (response.ok) {
+          workspaceRevision = Number.isSafeInteger(Number(result.revision)) ? Number(result.revision) : workspaceRevision + 1;
+          await markQueuedActionAccepted(entry.actionId, workspaceRevision);
+          continue;
+        }
+        if (response.status === 503 || response.status >= 500) return { state: 'waiting', error: result.error || 'server_unavailable', committed };
+        if (result.error === 'revision_conflict') {
+          try { await refreshWorkspaceRevision(); } catch { /* keep cached revision and mark this entry for review */ }
+        }
+        const blockedError = result.error || `http_${response.status}`;
+        await blockQueuedAction(entry.actionId, blockedError);
+        await updateInvoiceOutboxStatus();
+        return { state: 'blocked', error: blockedError, committed };
+      }
       if (!queued.activeBatch && !Number.isSafeInteger(workspaceRevision)) await refreshWorkspaceRevision();
       const batch = await createOrReadOutboxBatch();
       if (!batch) break;
@@ -238,19 +802,13 @@ async function syncInvoiceOutbox() {
       if (response.ok) {
         workspaceRevision = result.revision != null && Number.isSafeInteger(Number(result.revision))
           ? Number(result.revision) : await refreshWorkspaceRevision();
-        const removed = await finishOutboxBatch(batch);
-        committed.push(...(removed || []));
-        if (posPendingReceipt && removed?.includes(posPendingReceipt.invoiceId)) {
-          setPosReceiptSyncState(false);
-          posPendingReceipt = null;
-        }
-        await loadOverview();
+        await finishOutboxBatch(batch, { acceptedRevision: workspaceRevision });
         continue;
       }
       if (response.status === 409 && result.error === 'revision_conflict') {
         workspaceRevision = result.revision != null && Number.isSafeInteger(Number(result.revision))
           ? Number(result.revision) : await refreshWorkspaceRevision();
-        await finishOutboxBatch(batch, { requeue: true });
+        await finishOutboxBatch(batch, { requeue: true, rebaseRevision: workspaceRevision });
         conflicts += 1;
         if (conflicts >= 3) return { state: 'waiting', committed };
         continue;
@@ -337,19 +895,37 @@ function scheduleAccessCheck(endsAt) {
 async function restoreSession() {
   if (!pageSlug || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(pageSlug)) return showLogin('رابط مساحة النشاط غير صالح.');
   try {
+    const storedAuth = (await readOfflineRecord(pageSlug).catch(() => ({ auth: null }))).auth;
+    if (storedAuth?.disabled && !explicitLoginPending) return showLogin('تم تسجيل الخروج على هذا الجهاز. سجّل الدخول بكلمة المرور للمتابعة؛ ستبقى بياناتك المحلية محفوظة.');
+  } catch { /* continue to cloud session verification */ }
+  try {
     const response = await request('/api/merchant/session');
     const payload = await response.json();
+    if (response.status >= 500) throw new Error('session_service_unavailable');
+    if (response.status === 401 || response.status === 403) return showLogin('يلزم اتصال سحابي صالح لتأكيد الجلسة؛ لا يمكن تجاوز رفض الخادم.');
     if (!response.ok || payload.authenticated !== true) return showLogin();
     if (payload.store.slug !== pageSlug) return showLogin('هذه الجلسة تخص مساحة نشاط أخرى. سجّل الدخول من رابطها الخاص.');
     csrfToken = payload.csrfToken;
     setAgentUsage(payload.aiUsage);
     if (!payload.access?.allowed) return showPaymentGate(payload);
     $('#paymentGate').hidden = true;
+    try { await saveOfflineAuth(payload.store); } catch { /* online access remains available if local PIN setup is unavailable */ }
+    explicitLoginPending = false;
+    const localAuth = (await readOfflineRecord(pageSlug).catch(() => ({ auth: null }))).auth;
+    if (localAuth?.locked && !localPinUnlocked) {
+      $('#merchantApp').hidden = true; $('#paymentGate').hidden = true; $('#authScreen').hidden = false;
+      await hydrateOfflineWorkspace(); return;
+    }
+    if (localAuth?.locked && localPinUnlocked) { await setOfflineLocked(false); localPinUnlocked = false; }
+    offlineMode = false; $('#offlineSessionBanner').hidden = true;
     showApp(payload.store);
     scheduleAccessCheck(payload.access.endsAt);
     await loadOverview();
     await syncInvoiceOutbox();
-  } catch { showLogin('تعذّر الاتصال الآن. حاول مجدداً.'); }
+  } catch {
+    try { if (await hydrateOfflineWorkspace()) return; } catch { /* show regular login state */ }
+    showLogin('تعذّر الاتصال الآن. لا توجد جلسة محلية صالحة؛ اتصل بالإنترنت لتسجيل الدخول أو تجديد التحقق.');
+  }
 }
 function formatQuantity(value) {
   return new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 0 }).format(Number(value) || 0);
@@ -378,8 +954,13 @@ function productUnitLabel(value) {
 function stockQuantityCell(product, showUnit = true) {
   const cell = document.createElement('td'); cell.className = 'stock-quantity-cell';
   const amount = document.createElement('strong'); amount.className = 'stock-quantity-value';
-  amount.textContent = formatQuantity(product.stock_on_hand);
+  amount.textContent = `${product.stock_estimated ? '≈ ' : ''}${formatQuantity(product.stock_on_hand)}`;
+  if (product.stock_estimated) cell.title = 'رصيد تقديري يشمل فواتير محلية بانتظار المزامنة';
   cell.append(amount);
+  if (product.stock_estimated) {
+    const estimate = document.createElement('small'); estimate.className = 'stock-estimate-tag';
+    estimate.textContent = 'تقديري'; cell.append(estimate);
+  }
   if (showUnit) {
     const unit = document.createElement('small'); unit.className = 'stock-quantity-unit';
     unit.textContent = productUnitLabel(product.unit_code);
@@ -394,7 +975,8 @@ function productRow(product) {
   const name = document.createElement('b'); name.textContent = product.name;
   const sku = document.createElement('small'); sku.textContent = product.sku || 'بدون معرّف';
   identity.append(name, sku);
-  const stock = document.createElement('span'); stock.className = `stock-pill${product.stock_on_hand <= 5 ? ' low' : ''}`; stock.textContent = `${formatQuantity(product.stock_on_hand)} ${productUnitLabel(product.unit_code)}`;
+  if (product.pending_edit) { const pending = document.createElement('small'); pending.className = 'stock-estimate-tag'; pending.textContent = 'تعديل محلي · بانتظار المزامنة'; identity.append(pending); }
+  const stock = document.createElement('span'); stock.className = `stock-pill${product.stock_on_hand <= 5 ? ' low' : ''}${product.stock_estimated ? ' is-estimated' : ''}`; stock.textContent = `${product.stock_estimated ? '≈ ' : ''}${formatQuantity(product.stock_on_hand)} ${productUnitLabel(product.unit_code)}${product.stock_estimated ? ' · تقديري' : ''}`;
   const price = document.createElement('small'); price.textContent = money(product.wholesale_price_minor ?? product.retail_price_minor, product.currency);
   row.append(identity, stock, price);
   return row;
@@ -438,7 +1020,7 @@ function createTableRow(table, record) {
     row.append(stockQuantityCell(record));
     for (const value of [money(record.retail_price_minor, record.currency), money(record.wholesale_price_minor, record.currency),
       record.cost_price_minor == null ? '—' : money(record.cost_price_minor, record.currency)]) addTextCell(value);
-    const status = document.createElement('td'); status.innerHTML = '<span class="status-dot">نشط</span>'; row.append(status);
+    const status = document.createElement('td'); status.innerHTML = record.pending_edit ? '<span class="status-dot">تعديل محلي · بانتظار المزامنة</span>' : '<span class="status-dot">نشط</span>'; row.append(status);
     const actions = document.createElement('td');
     const edit = document.createElement('button'); edit.className = 'row-action'; edit.type = 'button'; edit.textContent = 'تعديل';
     edit.addEventListener('click', () => openActionDialog({ type: 'update_product', productId: record.product_id,
@@ -451,9 +1033,9 @@ function createTableRow(table, record) {
     archive.addEventListener('click', () => openActionDialog({ type: 'archive_product', productId: record.product_id }));
     actions.append(edit, adjust, archive); row.append(actions);
   } else if (table === 'sales') {
-    addTextCell(record.sale_id.slice(0, 8));
+    addTextCell(String(record.sale_id || '').slice(0, 8));
     row.append(operationItemsCell(record));
-    addTextCell(record.status === 'completed' ? 'مكتملة' : 'ملغاة');
+    addTextCell(record.localPending ? 'محفوظة محلياً · تنتظر المزامنة' : record.localPendingVoid ? 'الإلغاء محفوظ محلياً · ينتظر المزامنة' : record.status === 'completed' ? 'مكتملة' : 'ملغاة');
     addTextCell(money(record.total_minor, record.currency));
     row.append(operationTimeCell(record.occurred_at));
     const actionCell = document.createElement('td');
@@ -464,9 +1046,9 @@ function createTableRow(table, record) {
     } else actionCell.textContent = '—';
     row.append(actionCell);
   } else if (table === 'purchases') {
-    addTextCell(record.purchase_id.slice(0, 8)); addTextCell(record.supplier_name || '—');
+    addTextCell(String(record.purchase_id || '').slice(0, 8)); addTextCell(record.supplier_name || '—');
     row.append(operationItemsCell(record));
-    addTextCell(record.status === 'received' ? 'مستلمة' : 'ملغاة');
+    addTextCell(record.localPending ? 'محفوظة محلياً · تنتظر المزامنة' : record.localPendingVoid ? 'الإلغاء محفوظ محلياً · ينتظر المزامنة' : record.status === 'received' ? 'مستلمة' : 'ملغاة');
     addTextCell(money(record.total_minor, record.currency));
     row.append(operationTimeCell(record.occurred_at));
     const action = document.createElement('td');
@@ -655,12 +1237,18 @@ async function loadAnalyticsRange(range = selectedAnalyticsRange) {
     const report = await response.json();
     if (sequence !== analyticsRequestSequence) return;
     analyticsReport = report;
+    try { await updateInvoiceOutbox(row => { const workspace = row.cachedWorkspace || {}; workspace.analytics = workspace.analytics || {}; workspace.analytics[range] = report; row.cachedWorkspace = workspace; return { value: true }; }); } catch { /* report remains available for this view */ }
     $('#analyticsChartLoading').hidden = true;
     drawMerchantChart(report);
   } catch {
     if (sequence !== analyticsRequestSequence) return;
+    try {
+      const { snapshot } = await readOfflineRecord(pageSlug);
+      const cached = snapshot?.analytics?.[range];
+      if (cached) { analyticsReport = cached; $('#analyticsChartLoading').hidden = true; drawMerchantChart(cached); return; }
+    } catch { /* show unavailable state below */ }
     $('#analyticsChartLoading').hidden = true;
-    $('#analyticsChartEmpty').textContent = window.MerchantI18n?.t('تعذّر تحميل بيانات هذه الفترة.') || 'تعذّر تحميل بيانات هذه الفترة.';
+    $('#analyticsChartEmpty').textContent = offlineMode ? 'لا توجد نسخة محلية محفوظة لهذه الفترة؛ التقارير تحتاج اتصالاً لتحديثها.' : (window.MerchantI18n?.t('تعذّر تحميل بيانات هذه الفترة.') || 'تعذّر تحميل بيانات هذه الفترة.');
     $('#analyticsChartEmpty').hidden = false;
     $('#merchantSalesChart').hidden = true;
   }
@@ -686,7 +1274,8 @@ function renderPosProductGrid() {
     const top = document.createElement('div'); top.className = 'pos-product-card-top';
     const icon = document.createElement('span'); icon.className = 'pos-product-icon'; icon.textContent = (product.name || '؟').trim().slice(0, 1);
     const stockBadge = document.createElement('span'); stockBadge.className = `pos-stock-badge${stock <= 0 ? ' is-empty' : stock <= 5 ? ' is-low' : ''}`;
-    stockBadge.textContent = stock <= 0 ? 'نفد المخزون' : `متوفر ${formatQuantity(stock)} ${productUnitLabel(product.unit_code)}`;
+    stockBadge.classList.toggle('is-estimated', Boolean(product.stock_estimated));
+    stockBadge.textContent = `${product.stock_estimated ? '≈ ' : ''}${stock <= 0 ? 'نفد المخزون' : `متوفر ${formatQuantity(stock)} ${productUnitLabel(product.unit_code)}`}${product.stock_estimated ? ' · تقديري' : ''}`;
     top.append(icon, stockBadge);
     const name = document.createElement('b'); name.className = 'pos-product-name'; name.textContent = product.name;
     const detail = document.createElement('span'); detail.className = 'pos-product-detail'; detail.textContent = product.sku ? `رمز ${product.sku}` : productUnitLabel(product.unit_code);
@@ -903,48 +1492,56 @@ let workspaceSales = [];
 async function loadOverview() {
   try {
     const response = await request('/api/merchant/overview');
-    if (response.status === 401) return showLogin('انتهت الجلسة. سجّل الدخول مجدداً.');
+    if (response.status === 401) { showLogin('انتهت الجلسة. سجّل الدخول مجدداً.'); return false; }
     if (!response.ok) throw new Error('overview');
     const data = await response.json();
-    if (data.revision != null && Number.isSafeInteger(Number(data.revision))) workspaceRevision = Number(data.revision);
+    if (data.revision != null && Number.isSafeInteger(Number(data.revision))) { workspaceRevision = Number(data.revision); workspaceBaseRevision = Number(data.revision); }
     workspaceSales = data.sales || [];
+    workspaceServerSales = data.sales || []; workspaceServerPurchases = data.purchases || [];
+    workspaceSalesCount = Number(data.summary?.completed_sales || 0);
     setStore(data.store);
+    workspaceServerStats = { product_count: Number(data.stats.product_count || 0),
+      total_stock: Number(data.stats.total_stock || 0), low_stock_count: Number(data.stats.low_stock_count || 0) };
     $('#metricProducts').textContent = String(data.stats.product_count || 0);
     $('#metricStock').textContent = new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 0 }).format(data.stats.total_stock || 0);
     $('#metricLowStock').textContent = String(data.stats.low_stock_count || 0);
     $('#metricSales').textContent = String(data.summary.completed_sales || 0);
-    const products = data.products || [];
-    workspaceProducts = [...products].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), dashboardLocale()));
-    for (const productId of posCart.keys()) if (!workspaceProducts.some(product => product.product_id === productId)) posCart.delete(productId);
-    const hasProducts = products.length > 0;
-    $('#operationEditor').hidden = !hasProducts;
-    $('#operationEmpty').hidden = hasProducts;
-    $('#posSaleMode').hidden = !hasProducts;
-    $('#posModebar').hidden = !hasProducts;
-    $('#purchaseFormToggle').disabled = !hasProducts;
-    renderPosProductGrid();
-    renderPosCart();
-    $('#purchaseStockEmpty').hidden = hasProducts;
-    document.querySelectorAll('.operation-product').forEach(fillOperationProductSelect);
-    $('#productList').replaceChildren();
-    if (!products.length) {
-      $('#productList').innerHTML = '<div class="empty-dashboard">لا توجد منتجات بعد. اطلب من وكيل سير إضافة أول منتج.</div>';
-      $('#inventoryEmpty').hidden = false;
-    } else {
-      $('#inventoryEmpty').hidden = true;
-      for (const product of products.slice(0, 6)) $('#productList').append(productRow(product));
-    }
-    tableRecords.inventory = products;
-    tableRecords.stock = products;
-    renderTablePage('inventory');
-    renderTablePage('stock');
+    const products = sanitizeCachedProducts(data.products || []);
+    workspaceServerProducts = products;
+    workspaceProductBaseLoaded = true;
+    workspaceProductsFromCache = false;
+    workspaceProductCacheAt = new Date().toISOString();
+    try { await cacheWorkspaceProducts(products, workspaceServerStats); } catch { /* the online catalog remains usable if local cache storage is unavailable */ }
+    await refreshWorkspaceProductProjection();
     tableRecords.sales = [...(data.sales || [])].sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
     $('#salesEmpty').hidden = tableRecords.sales.length > 0;
     renderTablePage('sales');
     tableRecords.purchases = data.purchases || [];
     $('#purchaseEmpty').hidden = tableRecords.purchases.length > 0;
     renderTablePage('purchases');
-  } catch { toast('تعذّر تحميل لوحة النشاط.', true); }
+    try { await cacheWorkspaceSnapshot(data); } catch { /* local cache is optional while online */ }
+    offlineMode = false; $('#offlineSessionBanner').hidden = true;
+    try { await mergePendingInvoiceRecords(); } catch { /* server-confirmed activity remains visible */ }
+    return true;
+  } catch {
+    try {
+      const cached = await readCachedWorkspaceProducts();
+      if (cached) {
+        workspaceServerProducts = cached.products;
+        workspaceServerStats = cached.stats || { product_count: cached.products.length,
+          total_stock: cached.products.reduce((sum, product) => sum + Number(product.stock_on_hand || 0), 0),
+          low_stock_count: cached.products.filter(product => Number(product.stock_on_hand || 0) <= 5).length };
+        workspaceProductBaseLoaded = true;
+        workspaceProductsFromCache = true;
+        workspaceProductCacheAt = cached.savedAt;
+        await refreshWorkspaceProductProjection();
+        void updateInvoiceOutboxStatus();
+        return false;
+      }
+    } catch { /* continue with the normal unavailable notice */ }
+    toast('تعذّر تحميل لوحة النشاط؛ لا توجد قائمة منتجات محلية محفوظة.', true);
+    return false;
+  }
 }
 function scrollAgentConversationToLatest() {
   const conversation = $('#agentConversation');
@@ -1034,6 +1631,7 @@ function actionDetails(action) {
 }
 async function askAgent(message) {
   if (agentBusy) return;
+  if (offlineMode) { addChatMessage('المساعد الذكي يحتاج اتصالاً بالإنترنت. بيانات اللوحة المحلية تبقى متاحة، لكن لا يمكن تنفيذ أوامر المساعد دون اتصال.', 'assistant'); return; }
   agentBusy = true;
   const sendButton = $('#agentSendButton');
   const voiceButton = $('#voiceButton');
@@ -1168,14 +1766,14 @@ function actionCompletionText(action, result) {
   if (action.type === 'void_sale' || action.type === 'void_purchase') return `اكتمل التنفيذ: أُلغي السجل ${String(result.recordId || action.recordId || '').slice(0, 8)} مع الاحتفاظ بأثره في سجل التدقيق.`;
   return 'اكتمل التنفيذ بعد موافقتك. تم تحديث بيانات النشاط.';
 }
-function completeActionCard(card) {
+function completeActionCard(card, queued = false) {
   if (!card) return;
   card.classList.remove('is-pending');
-  card.classList.add('is-complete');
+  card.classList.add(queued ? 'is-queued' : 'is-complete');
   const status = card.querySelector('.action-card-status');
-  if (status) status.textContent = 'تم التنفيذ بنجاح';
+  if (status) status.textContent = queued ? 'محفوظ محلياً · ينتظر تأكيد الخادم' : 'تم التنفيذ بنجاح';
   const button = card.querySelector('button');
-  if (button) { button.disabled = true; button.textContent = 'تم التنفيذ'; }
+  if (button) { button.disabled = true; button.textContent = queued ? 'بانتظار المزامنة' : 'تم التنفيذ'; }
 }
 function addCompletionMessage(message) {
   const node = document.createElement('div');
@@ -1223,6 +1821,11 @@ async function applyAction(event) {
   } else if (pendingAction.type === 'void_sale' || pendingAction.type === 'void_purchase') {
     action = { type: pendingAction.type, recordId: pendingAction.recordId };
   } else action = { type: pendingAction.type, productId: pendingAction.productId };
+  if (offlineMode && action.type === 'update_store_settings') {
+    $('#actionError').hidden = false;
+    $('#actionError').textContent = 'إعدادات المتجر الحساسة تحتاج اتصالاً آمناً. لم يُنفّذ أي تغيير.';
+    return;
+  }
   try {
     let result;
     if (action.type === 'record_sale' || action.type === 'record_purchase') {
@@ -1233,7 +1836,21 @@ async function applyAction(event) {
       const outbox = await readInvoiceOutbox();
       const stillQueued = outbox.invoices.some(invoice => invoice.invoiceId === invoiceId);
       result = { recordId: invoiceId, queued: stillQueued, blocked: stillQueued && Boolean(outbox.activeBatch?.blocked) };
+      if (result.queued) { await refreshWorkspaceProductProjection(); await mergePendingInvoiceRecords(); }
       if (syncResult.state === 'blocked' && result.blocked) $('#actionError').textContent = outboxCopy[outboxLocale()].blockedError;
+    } else if (['create_product', 'create_product_and_purchase', 'update_product', 'archive_product', 'adjust_stock', 'void_sale', 'void_purchase'].includes(action.type)) {
+      if (action.type === 'create_product' || action.type === 'create_product_and_purchase') {
+        action.productId = pendingAction.outboxProductId || (pendingAction.outboxProductId = crypto.randomUUID());
+        if (action.type === 'create_product_and_purchase') action.purchaseId = pendingAction.outboxPurchaseId || (pendingAction.outboxPurchaseId = crypto.randomUUID());
+      }
+      const actionId = pendingAction.outboxActionId || (pendingAction.outboxActionId = crypto.randomUUID());
+      await enqueueMerchantAction(action, actionId);
+      await refreshWorkspaceProductProjection(); await mergePendingInvoiceRecords();
+      const syncResult = await syncInvoiceOutbox();
+      const outbox = await readInvoiceOutbox();
+      const queuedAction = (outbox.pendingActions || []).find(entry => entry.actionId === actionId);
+      result = { actionId, queued: Boolean(queuedAction), blocked: queuedAction?.state === 'blocked' };
+      if (syncResult.state === 'blocked' && result.blocked) $('#actionError').textContent = 'تعذر اعتماد الإجراء بسبب تعارض في بيانات الخادم. راجعه قبل إعادة الإرسال.';
     } else {
       const response = await request('/api/merchant/agent/action', { method: 'POST', body: { action } });
       result = await response.json();
@@ -1242,10 +1859,12 @@ async function applyAction(event) {
     const completedAction = { ...action, source: pendingAction.source };
     const completedCard = pendingActionCard;
     $('#productDialog').close(); pendingAction = null; pendingActionCard = null;
-    const confirmationText = result.queued ? (result.blocked ? outboxCopy[outboxLocale()].blockedError : outboxCopy[outboxLocale()].queued) : 'تم حفظ التغيير بنجاح.';
+    const confirmationText = result.queued ? (result.blocked ? outboxCopy[outboxLocale()].blockedError
+      : ['record_sale', 'record_purchase'].includes(action.type) ? outboxCopy[outboxLocale()].queued : outboxCopy[outboxLocale()].queuedAction)
+      : 'تم حفظ التغيير بنجاح.';
     toast(confirmationText, Boolean(result.blocked));
     await loadOverview();
-    if (completedCard) completeActionCard(completedCard);
+    if (completedCard) completeActionCard(completedCard, result.queued);
     if (completedAction.source === 'agent') addCompletionMessage(result.queued ? confirmationText : actionCompletionText(completedAction, result));
     if (completedAction.source === 'pos_sale') {
       posCart.clear();
@@ -1267,6 +1886,7 @@ async function applyAction(event) {
   }
 }
 async function startVoice() {
+  if (offlineMode) return toast('خدمة الصوت تحتاج اتصالاً بالإنترنت.', true);
   if (mediaRecorder?.state === 'recording') { mediaRecorder.stop(); return; }
   if (pendingAudioDraft) return;
   if (!window.isSecureContext) return toast('يلزم اتصال HTTPS لتفعيل طلب إذن الميكروفون من المتصفح.', true);
@@ -1351,6 +1971,7 @@ $('#paymentSentButton').addEventListener('click', async event => {
 });
 $('#refreshAccessButton').addEventListener('click', () => { void restoreSession(); });
 $('#paymentLogoutButton').addEventListener('click', async () => {
+  try { await clearOfflineAuthorization(); } catch { /* cached records are intentionally preserved */ }
   try { await request('/api/merchant/logout', { method: 'POST', body: {} }); } catch {}
   csrfToken = ''; location.reload();
 });
@@ -1360,7 +1981,7 @@ $('#merchantLoginForm').addEventListener('submit', async event => {
     const response = await request('/api/merchant/login', { method: 'POST', body: { slug: pageSlug, password: $('#merchantPassword').value } });
     const result = await response.json();
     if (!response.ok) { $('#loginError').hidden = false; $('#loginError').textContent = result.error === 'too_many_attempts' ? 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.' : 'الرابط أو كلمة المرور غير صحيحة.'; }
-    else { csrfToken = result.csrfToken; await restoreSession(); }
+    else { csrfToken = result.csrfToken; explicitLoginPending = true; await restoreSession(); }
   } catch { $('#loginError').hidden = false; $('#loginError').textContent = 'تعذّر الاتصال الآن.'; }
   finally { button.disabled = false; }
 });
@@ -1440,7 +2061,16 @@ $('#operationForm').addEventListener('submit', event => {
 });
 $('#dialogClose').addEventListener('click', () => $('#productDialog').close());
 $('#actionCancel').addEventListener('click', () => $('#productDialog').close());
+$('#lockOfflineButton').addEventListener('click', async () => {
+  try {
+    await setOfflineLocked(true);
+    clearTimeout(accessTimer); offlineMode = false; csrfToken = '';
+    $('#merchantApp').hidden = true; $('#paymentGate').hidden = true; $('#authScreen').hidden = false;
+    await hydrateOfflineWorkspace();
+  } catch { toast('تعذّر قفل الجلسة محلياً؛ بياناتك لم تُمسح.', true); }
+});
 $('#logoutButton').addEventListener('click', async () => {
+  try { await clearOfflineAuthorization(); } catch { /* retain dashboard data and outbox */ }
   try { await request('/api/merchant/logout', { method: 'POST', body: {} }); } catch {}
   csrfToken = ''; location.reload();
 });
@@ -1465,7 +2095,10 @@ $('#menuButton').addEventListener('click', () => { $('#merchantSidebar').classLi
 $('#mobileBackdrop').addEventListener('click', () => { $('#merchantSidebar').classList.remove('open'); $('#mobileBackdrop').hidden = true; });
 $('#invoiceSyncNow').addEventListener('click', () => void syncInvoiceOutbox());
 $('#invoiceSyncDiscard').addEventListener('click', () => void discardBlockedInvoiceBatch());
-window.addEventListener('online', () => { void updateInvoiceOutboxStatus(); void syncInvoiceOutbox(); });
+$('#actionOutboxDiscard').addEventListener('click', () => void discardBlockedMerchantActions());
+$('#invoiceExportJson').addEventListener('click', () => void exportPendingInvoiceBackup('json'));
+$('#invoiceExportCsv').addEventListener('click', () => void exportPendingInvoiceBackup('csv'));
+window.addEventListener('online', () => { void restoreSession(); });
 window.addEventListener('offline', () => void updateInvoiceOutboxStatus());
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && navigator.onLine && csrfToken) void syncInvoiceOutbox();
@@ -1474,4 +2107,5 @@ $('#footerYear').textContent = String(new Date().getFullYear());
 window.addEventListener('merchant:languagechange', () => {
   if (storeInfo && !$('#merchantApp').hidden) void loadOverview();
 });
+void registerMerchantServiceWorker();
 restoreSession();

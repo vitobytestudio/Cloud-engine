@@ -10,6 +10,7 @@ INSERT OR IGNORE INTO schema_migrations (version) VALUES ('tenant-shard-0002');
 INSERT OR IGNORE INTO schema_migrations (version) VALUES ('tenant-shard-0003');
 INSERT OR IGNORE INTO schema_migrations (version) VALUES ('tenant-shard-0004');
 INSERT OR IGNORE INTO schema_migrations (version) VALUES ('tenant-shard-0005');
+INSERT OR IGNORE INTO schema_migrations (version) VALUES ('tenant-shard-0006');
 
 CREATE TABLE IF NOT EXISTS tenant_state (
   tenant_id TEXT PRIMARY KEY CHECK (length(tenant_id) BETWEEN 8 AND 64),
@@ -17,6 +18,15 @@ CREATE TABLE IF NOT EXISTS tenant_state (
   batch_write_token TEXT CHECK (batch_write_token IS NULL OR length(batch_write_token) BETWEEN 16 AND 128),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS merchant_action_receipts (
+  tenant_id TEXT NOT NULL REFERENCES tenant_state(tenant_id) ON DELETE RESTRICT,
+  action_id TEXT NOT NULL CHECK (length(action_id) BETWEEN 16 AND 128),
+  payload_hash TEXT NOT NULL CHECK (length(payload_hash) = 64),
+  response_json TEXT NOT NULL CHECK (json_valid(response_json)),
+  applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (tenant_id, action_id)
 );
 
 CREATE TABLE IF NOT EXISTS products (
