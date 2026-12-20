@@ -62,9 +62,17 @@ jobs:
           SCREENSHOT_DIR: ${{ runner.temp }}
           PREVIEW_URL: https://platform-admin-review-0c157bc6.vitobytestudio.workers.dev
         run: node platform-concept/scripts/browser-audit.mjs
+      - name: Audit production landing and merchant flows in Chromium
+        env:
+          PW_DIR: ${{ runner.temp }}/platform-browser
+          SCREENSHOT_DIR: ${{ runner.temp }}/sayyer-production-audit
+          PREVIEW_URL: https://sayyer.vitobytestudio.workers.dev
+        run: mkdir -p "$RUNNER_TEMP/sayyer-production-audit" && node platform-concept/scripts/browser-audit.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: platform-ui-browser-screenshots
-          path: ${{ runner.temp }}/sayyer-*.png
+          path: |
+            ${{ runner.temp }}/sayyer-*.png
+            ${{ runner.temp }}/sayyer-production-audit/*.png
           if-no-files-found: ignore
