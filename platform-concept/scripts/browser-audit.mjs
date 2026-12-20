@@ -205,7 +205,7 @@ try {
         const isSale = invoice.type === 'sale';
         demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand + (isSale ? -quantity : quantity) };
         const record = { [isSale ? 'sale_id' : 'purchase_id']: invoice.invoiceId, status: isSale ? 'completed' : 'received',
-          supplier_name: invoice.supplierName || '', occurred_at: invoice.occurredAt, total_minor: total, currency: 'DZD',
+          supplier_name: invoice.supplierName || '', occurred_at: isSale ? '2026-02-01T12:34:56.000Z' : invoice.occurredAt, total_minor: total, currency: 'DZD',
           items: (invoice.items || []).map(item => ({ name: demoProduct.name, quantity: item.quantity })) };
         if (isSale) demoSales = [record, ...demoSales]; else demoPurchases.unshift(record);
       }
