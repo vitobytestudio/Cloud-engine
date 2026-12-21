@@ -666,7 +666,7 @@ try {
       seconds: Number(node.dataset.seconds), source: node.dataset.source,
     }));
     assert.equal(secondDuration.source, 'decoded', `${viewport.name}: second recording uses its own decoded samples`);
-    assert.ok(secondDuration.seconds > 0 && secondDuration.seconds < durationStability.recordedSeconds, `${viewport.name}: second short recording does not reuse or inflate the first duration`);
+    assert.ok(secondDuration.seconds > 0 && secondDuration.seconds < durationStability.recordedSeconds, `${viewport.name}: second short recording does not reuse or inflate the first duration (first=${durationStability.recordedSeconds}, second=${secondDuration.seconds})`);
     await secondVoiceDraft.locator('.voice-draft-discard').click();
     assert.equal(await merchantPage.locator('.agent-audio-message').count(), 1, `${viewport.name}: discarding the second draft removes only that recording`);
     assert.equal(audioApiCalls, 1, `${viewport.name}: discarding the second draft never sends it`);
