@@ -232,20 +232,12 @@ async function requestCompletion(env, fleet, messages) {
   return null;
 }
 
-function transcriptionPrompt(context = {}) {
-  const names = [...new Set((Array.isArray(context.products) ? context.products : [])
-    .map(product => typeof product?.name === 'string' ? product.name.replace(/[\u0000-\u001f\u007f]/gu, '').trim().slice(0, 30) : '')
-    .filter(name => name.length >= 2))].slice(0, 8);
-  const glossary = names.length ? ` Catalog names for spelling only (include only when clearly spoken): ${names.join('، ')}.` : '';
-  return `Transcribe verbatim in the language or languages spoken. The speaker may use Algerian Darija/Arabic, French, English, or switch between them. Do not translate, summarize, correct, or answer. Preserve names, quantities, dates, currency, and units exactly.${glossary}`;
-}
-
-async function transcribeGemini(credential, model, bytes, mimeType, prompt) {
+async function transcribeGemini(credential, model, bytes, mimeType) {
   const data = base64(bytes);
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': credential.key },
     body: JSON.stringify({ contents: [{ parts: [
-      { text: prompt },
+      { text: 'Transcribe the spoken audio accurately in its original language and dialect. Return only the transcription; do not answer the speaker.' },
       { inlineData: { mimeType, data } },
     ] }], generationConfig: { temperature: 0, maxOutputTokens: 700,
       ...( /^gemini-3(?:[.-])/u.test(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) } }), signal: timeoutSignal(),
@@ -257,11 +249,10 @@ async function transcribeGemini(credential, model, bytes, mimeType, prompt) {
   return text;
 }
 
-async function transcribeGroq(credential, bytes, mimeType, prompt) {
+async function transcribeGroq(credential, bytes, mimeType) {
   const form = new FormData();
   form.set('model', 'whisper-large-v3-turbo');
   form.set('response_format', 'json');
-  form.set('prompt', prompt);
   form.set('file', new Blob([bytes], { type: mimeType }), `voice.${mimeType.split('/')[1]?.replace(/[^a-z0-9]/giu, '') || 'webm'}`);
   const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST', headers: { Authorization: `Bearer ${credential.key}` }, body: form, signal: timeoutSignal(),
@@ -303,8 +294,7 @@ async function transcribeWorkersAi(env, credential, bytes, mimeType) {
   return text.trim();
 }
 
-async function requestTranscription(env, fleet, bytes, mimeType, context = {}) {
-  const prompt = transcriptionPrompt(context);
+async function requestTranscription(env, fleet, bytes, mimeType) {
   const audioProviders = ['groq', 'workers_ai', 'gemini', 'huggingface'];
   for (const provider of audioProviders) {
     const credentials = fleet[provider].length ? fleet[provider]
@@ -315,8 +305,8 @@ async function requestTranscription(env, fleet, bytes, mimeType, context = {}) {
       for (const model of models) {
         if (await isCooling(env, provider, credential, model)) continue;
         try {
-          if (provider === 'gemini') return await transcribeGemini(credential, model, bytes, mimeType, prompt);
-          if (provider === 'groq') return await transcribeGroq(credential, bytes, mimeType, prompt);
+          if (provider === 'gemini') return await transcribeGemini(credential, model, bytes, mimeType);
+          if (provider === 'groq') return await transcribeGroq(credential, bytes, mimeType);
           if (provider === 'workers_ai') return await transcribeWorkersAi(env, credential, bytes, mimeType);
           if (provider === 'huggingface') return await transcribeHuggingFace(credential, bytes, mimeType);
         } catch (error) {
@@ -372,7 +362,7 @@ export async function merchantAgentAudioReply(env, context, bytes, mimeType, his
   if (!PROVIDER_ORDER.some(provider => fleet[provider].length) && !env.AI?.run) return { error: 'agent_unavailable' };
 
   // Use the dedicated fast Whisper lane for audio, then give plain text to the normal, quota-aware chat chain.
-  const transcript = await requestTranscription(env, fleet, bytes, mimeType, context);
+  const transcript = await requestTranscription(env, fleet, bytes, mimeType);
   if (!transcript) return { error: 'transcription_unavailable' };
   const result = await merchantAgentReply(env, context, transcript, history);
   return { ...result, transcript };
