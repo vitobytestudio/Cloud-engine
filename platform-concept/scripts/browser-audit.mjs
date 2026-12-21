@@ -316,6 +316,7 @@ try {
     await merchantPage.locator('#merchantLoginForm button[type="submit"]').click();
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#offlineSetupBanner').count(), 0, `${viewport.name}: no separate local PIN setup is required`);
+    await merchantPage.locator('#productList').getByText('Coffee', { exact: true }).waitFor({ state: 'visible' });
     await merchantPage.waitForFunction(async () => {
       const db = await new Promise(resolve => { const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1); request.onsuccess = () => resolve(request.result); request.onerror = () => resolve(null); });
       if (!db) return false;
