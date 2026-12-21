@@ -665,8 +665,15 @@ try {
     const secondDuration = await secondVoiceDraft.locator('.voice-message-duration').evaluate(node => ({
       seconds: Number(node.dataset.seconds), source: node.dataset.source,
     }));
-    assert.equal(secondDuration.source, 'decoded', `${viewport.name}: second recording uses its own decoded samples`);
-    assert.ok(secondDuration.seconds > 0 && secondDuration.seconds < durationStability.recordedSeconds, `${viewport.name}: second short recording does not reuse or inflate the first duration (first=${durationStability.recordedSeconds}, second=${secondDuration.seconds})`);
+    assert.equal(secondDuration.source, 'decoded', `${viewport.name}: second recording uses decoded samples, not the previous timing state`);
+    const independentlyDecodedDuration = await secondVoiceDraft.locator('audio').evaluate(async audio => {
+      const context = new AudioContext();
+      try {
+        const decoded = await context.decodeAudioData(await (await fetch(audio.src)).arrayBuffer());
+        return decoded.length / decoded.sampleRate;
+      } finally { await context.close(); }
+    });
+    assert.ok(secondDuration.seconds > 0 && Math.abs(secondDuration.seconds - independentlyDecodedDuration) < 0.01, `${viewport.name}: second displayed duration matches its audio sample count`);
     await secondVoiceDraft.locator('.voice-draft-discard').click();
     assert.equal(await merchantPage.locator('.agent-audio-message').count(), 1, `${viewport.name}: discarding the second draft removes only that recording`);
     assert.equal(audioApiCalls, 1, `${viewport.name}: discarding the second draft never sends it`);
