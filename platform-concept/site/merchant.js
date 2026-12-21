@@ -1569,13 +1569,10 @@ function addChatMessage(text, who = 'assistant') {
 }
 function addThinkingMessage() {
   const wrapper = document.createElement('div'); wrapper.className = 'agent-message agent-assistant agent-pending';
-  const avatar = document.createElement('span'); avatar.className = 'agent-avatar'; avatar.textContent = '✳';
-  const bubble = document.createElement('p'); bubble.className = 'agent-thinking';
-  bubble.setAttribute('role', 'status'); bubble.setAttribute('aria-live', 'polite');
+  const status = document.createElement('div'); status.className = 'agent-thinking';
+  status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
   const icon = document.createElement('span'); icon.className = 'agent-thinking-icon'; icon.setAttribute('aria-hidden', 'true');
   const label = document.createElement('span'); label.className = 'agent-thinking-label';
-  const dots = document.createElement('span'); dots.className = 'agent-thinking-dots'; dots.setAttribute('aria-hidden', 'true');
-  dots.innerHTML = '<i></i><i></i><i></i>';
   const stages = [
     { icon: '⌕', text: 'أفهم طلبك…' },
     { icon: '◌', text: 'أراجع سياق المحادثة…' },
@@ -1586,11 +1583,11 @@ function addThinkingMessage() {
     const stage = stages[stageIndex];
     icon.textContent = stage.icon;
     label.textContent = window.MerchantI18n?.t(stage.text) || stage.text;
-    bubble.dataset.stage = String(stageIndex);
+    status.dataset.stage = String(stageIndex);
   };
   renderStage();
-  bubble.append(icon, label, dots);
-  wrapper.append(avatar, bubble); $('#agentConversation').append(wrapper);
+  status.append(icon, label);
+  wrapper.append(status); $('#agentConversation').append(wrapper);
   wrapper.thinkingTimer = setInterval(() => { stageIndex = (stageIndex + 1) % stages.length; renderStage(); }, 1500);
   wrapper.thinkingLocaleListener = () => renderStage();
   window.addEventListener('merchant:languagechange', wrapper.thinkingLocaleListener);
@@ -1664,13 +1661,6 @@ function prepareAudioDraft(blob, recordedSeconds = null) {
   pendingAudioDraft = addAudioMessage(blob, true, recordedSeconds);
   $('#voiceButton').disabled = true;
   $('#voiceStatus').textContent = 'استمع إلى التسجيل، ثم أرسله أو احذفه.';
-}
-function addAudioTranscript(messageNode, transcript) {
-  if (!transcript) return;
-  const details = document.createElement('details'); details.className = 'voice-transcript';
-  const summary = document.createElement('summary'); summary.textContent = 'عرض النص الذي التقطه الوكيل';
-  const text = document.createElement('p'); text.textContent = transcript;
-  details.append(summary, text); messageNode.querySelector('.voice-message-bubble')?.append(details);
 }
 function actionProductName(productId) { return workspaceProducts.find(product => product.product_id === productId)?.name || 'منتج'; }
 function actionLabel(action) {
@@ -2058,7 +2048,6 @@ async function sendAudio(draft) {
     setAgentUsage(result.aiUsage);
     if (response.status === 429 && result.error === 'daily_message_limit_reached') { addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant'); return; }
     if (!response.ok) { addChatMessage(result.error === 'transcription_unavailable' ? 'تعذّر تفريغ الصوت حالياً. جرّب الكتابة أو أعد المحاولة لاحقاً.' : 'تعذّر معالجة الرسالة الصوتية.', 'assistant'); return; }
-    addAudioTranscript(draft.wrapper, result.transcript);
     draft.actions?.remove(); pendingAudioDraft = null; $('#voiceButton').disabled = false;
     const assistantText = result.message || 'تمت مراجعة سؤالك.';
     const responseNode = addChatMessage(assistantText, 'assistant');

@@ -589,10 +589,23 @@ try {
     await merchantPage.locator('#agentWelcome').waitFor({ state: 'visible' });
     const thinkingMessage = await merchantPage.evaluate(() => {
       const message = addThinkingMessage();
-      return { initialStage: message.querySelector('.agent-thinking').dataset.stage, label: message.querySelector('.agent-thinking-label').textContent };
+      const status = message.querySelector('.agent-thinking');
+      const style = getComputedStyle(status);
+      return {
+        initialStage: status.dataset.stage,
+        label: message.querySelector('.agent-thinking-label').textContent,
+        childCount: status.children.length,
+        background: style.backgroundColor,
+        border: style.borderTopStyle,
+        shadow: style.boxShadow,
+      };
     });
     assert.equal(thinkingMessage.initialStage, '0', `${viewport.name}: agent thinking indicator starts at the understanding stage`);
     assert.ok(thinkingMessage.label.length > 0, `${viewport.name}: thinking status includes a readable stage label`);
+    assert.equal(thinkingMessage.childCount, 2, `${viewport.name}: thinking status contains only an icon and text`);
+    assert.equal(thinkingMessage.background, 'rgba(0, 0, 0, 0)', `${viewport.name}: thinking status has no card background`);
+    assert.equal(thinkingMessage.border, 'none', `${viewport.name}: thinking status has no card border`);
+    assert.equal(thinkingMessage.shadow, 'none', `${viewport.name}: thinking status has no card shadow`);
     await merchantPage.waitForTimeout(1600);
     assert.equal(await merchantPage.locator('.agent-pending .agent-thinking').getAttribute('data-stage'), '1', `${viewport.name}: agent thinking indicator advances through its review stage`);
     await merchantPage.evaluate(() => removeThinkingMessage(document.querySelector('.agent-pending')));
@@ -622,6 +635,7 @@ try {
     assert.equal(await audioApiCalls, 0, `${viewport.name}: recording is not uploaded before merchant confirmation`);
     await voiceDraft.locator('.voice-draft-send').click();
     await merchantPage.getByText('Voice message received.').waitFor();
+    assert.equal(await voiceDraft.locator('.voice-transcript').count(), 0, `${viewport.name}: recognized text is not displayed under the recorded voice message`);
     assert.equal(audioApiCalls, 1, `${viewport.name}: confirming the draft sends the recording once`);
     assert.equal(await voiceDraft.locator('.voice-draft-actions').count(), 0, `${viewport.name}: sent recording remains in the chat without draft controls`);
 
