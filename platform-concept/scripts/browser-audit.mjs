@@ -317,27 +317,15 @@ try {
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#offlineSetupBanner').count(), 0, `${viewport.name}: no separate local PIN setup is required`);
     await merchantPage.locator('#productList').getByText('Coffee', { exact: true }).waitFor({ state: 'visible' });
-    await merchantPage.waitForFunction(async () => {
+    const offlineAuthHandle = await merchantPage.waitForFunction(async () => {
       const db = await new Promise(resolve => { const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1); request.onsuccess = () => resolve(request.result); request.onerror = () => resolve(null); });
       if (!db) return false;
       const record = await new Promise(resolve => { const request = db.transaction('stores', 'readonly').objectStore('stores').get('qa-store'); request.onsuccess = () => resolve(request.result); request.onerror = () => resolve(null); });
       db.close();
-      return record?.offlineAuth?.scheme === 'cloud-password-v1';
+      return record?.offlineAuth?.scheme === 'cloud-password-v1' ? record.offlineAuth : false;
     });
-    const savedOfflineAuth = await merchantPage.evaluate(async () => {
-      const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      const record = await new Promise((resolve, reject) => {
-        const request = db.transaction('stores', 'readonly').objectStore('stores').get('qa-store');
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      db.close();
-      return record?.offlineAuth || null;
-    });
+    const savedOfflineAuth = await offlineAuthHandle.jsonValue();
+    await offlineAuthHandle.dispose();
     assert.ok(savedOfflineAuth?.salt && savedOfflineAuth?.verifier && savedOfflineAuth.scheme === 'cloud-password-v1', `${viewport.name}: cloud-password verifier is saved in IndexedDB (${JSON.stringify({ hasSalt: Boolean(savedOfflineAuth?.salt), hasVerifier: Boolean(savedOfflineAuth?.verifier), scheme: savedOfflineAuth?.scheme || null })})`);
     assert.equal(JSON.stringify(savedOfflineAuth).includes('AuditPassword123'), false, `${viewport.name}: raw account password is never stored`);
     const verifierMatchesCloudPassword = await merchantPage.evaluate(async auth => {
