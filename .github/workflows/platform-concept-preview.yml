@@ -63,11 +63,12 @@ jobs:
           PREVIEW_URL: https://platform-admin-review-0c157bc6.vitobytestudio.workers.dev
           OFFLINE_PIN_FALLBACK_AUDIT: 'true'
         run: node platform-concept/scripts/browser-audit.mjs
-      - name: Audit production landing and merchant flows in Chromium
+      - name: Audit production public and signup flows in Chromium
         env:
           PW_DIR: ${{ runner.temp }}/platform-browser
           SCREENSHOT_DIR: ${{ runner.temp }}/sayyer-production-audit
           PREVIEW_URL: https://sayyer.vitobytestudio.workers.dev
+          AUDIT_PUBLIC_ONLY: 'true'
         run: mkdir -p "$RUNNER_TEMP/sayyer-production-audit" && node platform-concept/scripts/browser-audit.mjs
       - uses: actions/upload-artifact@v4
         if: always()

@@ -118,6 +118,12 @@ try {
       const internalAsset = await page.request.get(new URL(internalPath, previewUrl).href);
       assert.equal(internalAsset.status(), 404, `${viewport.name}: internal manager route ${internalPath} is not directly exposed`);
     }
+    if (process.env.AUDIT_PUBLIC_ONLY === 'true') {
+      assert.deepEqual(badResponses, [], `${viewport.name}: public resources load successfully`);
+      assert.deepEqual(errors, [], `${viewport.name}: no browser errors`);
+      await context.close();
+      continue;
+    }
 
     let signedIn = false;
     let sessionUnavailable = false;
