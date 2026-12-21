@@ -195,10 +195,10 @@ assert.match(merchantJs, /if \(offlineMode\) \{ addChatMessage\([\s\S]*المس�
 assert.match(merchantJs, /if \(offlineMode\) return toast\('خدمة الصوت تحتاج اتصالاً بالإنترنت\./, 'voice features remain online-only');
 assert.match(merchantJs, /if \(offlineMode && action\.type === 'update_store_settings'/, 'sensitive store settings are never queued while offline');
 assert.match(merchantServiceWorker, /request\.method !== 'GET' \|\| url\.pathname\.startsWith\('\/api\/'\)/, 'service worker never caches API or mutation requests');
-assert.match(merchantServiceWorker, /sayyer-merchant-shell-v5/, 'the merchant shell cache is versioned when app-shell assets change');
+assert.match(merchantServiceWorker, /sayyer-merchant-shell-v6/, 'the merchant shell cache is versioned when app-shell assets change');
 assert.match(merchantHtml, /id="merchantPassword"[\s\S]*id="offlinePassword"[\s\S]*autocomplete="current-password"/, 'the same account password opens the cloud session and the local cached workspace');
 assert.match(merchantJs, /deriveOfflinePasswordVerifier\(cloudPassword, salt\)[\s\S]*scheme: 'cloud-password-v1'/, 'the cloud password is stored locally only as a salted verifier');
-assert.match(merchantJs, /await loadOverview\(\);[\s\S]*saveOfflineAuth\(payload\.store, pendingCloudPassword\)/, 'successful cloud sign-in caches workspace data and saves the same password verifier');
+assert.match(merchantJs, /const overviewLoaded = await loadOverview\(\);[\s\S]*saveOfflineAuth\(payload\.store, cloudPassword\)/, 'successful cloud sign-in caches workspace data and saves the same password verifier');
 assert.match(merchantJs, /await setOfflineLocked\(false\);[\s\S]*if \(navigator\.onLine\) \{ await restoreSession\(\); return; \}/, 'the account password unlocks saved data before cloud revalidation to avoid a repeated locked-session loop');
 assert.match(merchantJs, /if \(await hydrateOfflineWorkspace\(\)\) \{[\s\S]*if \(offlineMode\) toast\(/, 'a failed cloud verification visibly falls back to an available local workspace');
 assert.match(merchantServiceWorker, /\/assets\/producer-company-mark\.jpg/, 'the small merchant identity mark is included in the offline shell');

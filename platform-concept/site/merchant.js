@@ -13,7 +13,6 @@ let currentView = 'overview';
 let workspaceProducts = [];
 let offlineMode = false;
 let explicitLoginPending = false;
-let pendingCloudPassword = '';
 let workspaceServerProducts = [];
 let workspaceServerSales = [];
 let workspaceServerPurchases = [];
@@ -875,8 +874,8 @@ function scheduleAccessCheck(endsAt) {
   if (!Number.isFinite(delay)) return;
   accessTimer = setTimeout(() => { void restoreSession(); }, Math.max(0, Math.min(delay, 2_147_000_000)));
 }
-async function restoreSession() {
-  const passwordLogin = Boolean(pendingCloudPassword);
+async function restoreSession(cloudPassword = '') {
+  const passwordLogin = Boolean(cloudPassword);
   if (!pageSlug || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(pageSlug)) return showLogin('رابط مساحة النشاط غير صالح.');
   try {
     const storedAuth = (await readOfflineRecord(pageSlug).catch(() => ({ auth: null }))).auth;
@@ -905,7 +904,7 @@ async function restoreSession() {
     scheduleAccessCheck(payload.access.endsAt);
     const overviewLoaded = await loadOverview();
     if (overviewLoaded) {
-      try { await saveOfflineAuth(payload.store, pendingCloudPassword); }
+      try { await saveOfflineAuth(payload.store, cloudPassword); }
       catch { toast('تعذّر حفظ الدخول المحلي على هذا الجهاز. يمكنك المتابعة عبر الإنترنت.', true); }
     }
     await syncInvoiceOutbox();
@@ -2025,9 +2024,9 @@ $('#merchantLoginForm').addEventListener('submit', async event => {
     const response = await request('/api/merchant/login', { method: 'POST', body: { slug: pageSlug, password } });
     const result = await response.json();
     if (!response.ok) { $('#loginError').hidden = false; $('#loginError').textContent = result.error === 'too_many_attempts' ? 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.' : 'الرابط أو كلمة المرور غير صحيحة.'; }
-    else { csrfToken = result.csrfToken; explicitLoginPending = true; pendingCloudPassword = password; await restoreSession(); }
+    else { csrfToken = result.csrfToken; explicitLoginPending = true; await restoreSession(password); }
   } catch { $('#loginError').hidden = false; $('#loginError').textContent = 'تعذّر الاتصال الآن.'; }
-  finally { pendingCloudPassword = ''; $('#merchantPassword').value = ''; button.disabled = false; }
+  finally { $('#merchantPassword').value = ''; button.disabled = false; }
 });
 $('#agentForm').addEventListener('submit', async event => { event.preventDefault(); if (agentBusy) return; const message = $('#agentMessage').value.trim(); if (!message) return; $('#agentMessage').value = ''; $('#agentMessage').style.height = ''; await askAgent(message); });
 $('#agentMessage').addEventListener('keydown', event => {
