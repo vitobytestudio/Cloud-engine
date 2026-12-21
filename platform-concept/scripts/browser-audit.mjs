@@ -624,6 +624,7 @@ try {
     });
     await merchantPage.locator('#voiceButton').click();
     assert.equal(await merchantPage.locator('#voiceButton').evaluate(button => button.classList.contains('recording')), true, `${viewport.name}: voice recording starts`);
+    await merchantPage.waitForTimeout(1200);
     await merchantPage.locator('#voiceButton').click();
     const voiceDraft = merchantPage.locator('.agent-audio-message').last();
     await voiceDraft.locator('.voice-draft-actions').waitFor({ state: 'visible' });
@@ -643,10 +644,11 @@ try {
       const before = value.textContent;
       Object.defineProperty(audio, 'duration', { configurable: true, value: recordedSeconds + 17 });
       audio.dispatchEvent(new Event('durationchange'));
-      return { recordedSeconds, before, after: value.textContent, expected: formatVoiceDuration(recordedSeconds) };
+      return { recordedSeconds, source: duration.dataset.source, before, after: value.textContent, expected: formatVoiceDuration(recordedSeconds) };
     });
-    assert.ok(Number.isFinite(durationStability.recordedSeconds) && durationStability.recordedSeconds > 0, `${viewport.name}: duration comes from monotonic recording elapsed time`);
-    assert.equal(durationStability.after, durationStability.expected, `${viewport.name}: unreliable media metadata cannot replace measured recording duration`);
+    assert.ok(Number.isFinite(durationStability.recordedSeconds) && durationStability.recordedSeconds > 0, `${viewport.name}: recording duration is a finite positive value`);
+    assert.equal(durationStability.source, 'decoded', `${viewport.name}: duration is measured from decoded audio samples, not wall-clock elapsed time`);
+    assert.equal(durationStability.after, durationStability.expected, `${viewport.name}: unreliable media metadata cannot replace decoded recording duration`);
     assert.equal(durationStability.after, durationStability.before, `${viewport.name}: displayed duration remains stable after metadata updates`);
     assert.equal(await audioApiCalls, 0, `${viewport.name}: recording is not uploaded before merchant confirmation`);
     await voiceDraft.locator('.voice-draft-send').click();
@@ -654,6 +656,20 @@ try {
     assert.equal(await voiceDraft.locator('.voice-transcript').count(), 0, `${viewport.name}: recognized text is not displayed under the recorded voice message`);
     assert.equal(audioApiCalls, 1, `${viewport.name}: confirming the draft sends the recording once`);
     assert.equal(await voiceDraft.locator('.voice-draft-actions').count(), 0, `${viewport.name}: sent recording remains in the chat without draft controls`);
+    await merchantPage.locator('#voiceButton').click();
+    assert.equal(await merchantPage.locator('#voiceButton').evaluate(button => button.classList.contains('recording')), true, `${viewport.name}: a second voice recording starts with fresh timing state`);
+    await merchantPage.waitForTimeout(600);
+    await merchantPage.locator('#voiceButton').click();
+    const secondVoiceDraft = merchantPage.locator('.agent-audio-message').last();
+    await secondVoiceDraft.locator('.voice-draft-actions').waitFor({ state: 'visible' });
+    const secondDuration = await secondVoiceDraft.locator('.voice-message-duration').evaluate(node => ({
+      seconds: Number(node.dataset.seconds), source: node.dataset.source,
+    }));
+    assert.equal(secondDuration.source, 'decoded', `${viewport.name}: second recording uses its own decoded samples`);
+    assert.ok(secondDuration.seconds > 0 && secondDuration.seconds < durationStability.recordedSeconds, `${viewport.name}: second short recording does not reuse or inflate the first duration`);
+    await secondVoiceDraft.locator('.voice-draft-discard').click();
+    assert.equal(await merchantPage.locator('.agent-audio-message').count(), 1, `${viewport.name}: discarding the second draft removes only that recording`);
+    assert.equal(audioApiCalls, 1, `${viewport.name}: discarding the second draft never sends it`);
 
     if (viewport.name === 'desktop') {
       await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="overview"]').click());

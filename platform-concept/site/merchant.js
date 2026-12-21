@@ -1611,7 +1611,19 @@ function formatVoiceDuration(seconds) {
   return hours ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${secondsPart}`
     : `${String(minutes).padStart(2, '0')}:${secondsPart}`;
 }
-function addAudioMessage(blob, draft = false, recordedSeconds = null) {
+async function decodeRecordedAudioDuration(blob, elapsedSeconds) {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass || blob.size > 8 * 1024 * 1024 || elapsedSeconds > 180) return null;
+  let audioContext;
+  try {
+    audioContext = new AudioContextClass();
+    const decoded = await audioContext.decodeAudioData(await blob.arrayBuffer());
+    const seconds = decoded.length / decoded.sampleRate;
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  } catch { return null; }
+  finally { if (audioContext && audioContext.state !== 'closed') await audioContext.close().catch(() => {}); }
+}
+function addAudioMessage(blob, draft = false, recordedSeconds = null, durationSource = 'metadata') {
   const wrapper = document.createElement('div'); wrapper.className = 'agent-message agent-user agent-audio-message';
   const bubble = document.createElement('div'); bubble.className = 'voice-message-bubble';
   const title = document.createElement('span'); title.className = 'voice-message-title'; title.textContent = 'رسالتك الصوتية';
@@ -1622,7 +1634,10 @@ function addAudioMessage(blob, draft = false, recordedSeconds = null) {
   const durationValue = document.createElement('span'); durationValue.className = 'voice-duration-value';
   const fallbackDuration = Number.isFinite(recordedSeconds) && recordedSeconds >= 0 ? recordedSeconds : null;
   durationValue.textContent = fallbackDuration === null ? 'جارٍ تحميل المدة…' : formatVoiceDuration(fallbackDuration);
-  if (fallbackDuration !== null) duration.dataset.seconds = String(fallbackDuration);
+  if (fallbackDuration !== null) {
+    duration.dataset.seconds = String(fallbackDuration);
+    duration.dataset.source = durationSource;
+  }
   duration.append(durationLabel, document.createTextNode(' · '), durationValue);
   const updateMediaDuration = () => {
     if (fallbackDuration !== null || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
@@ -1659,8 +1674,8 @@ function discardAudioDraft() {
   pendingAudioDraft = null; $('#voiceButton').disabled = false;
   $('#voiceStatus').textContent = 'تم حذف التسجيل الصوتي.';
 }
-function prepareAudioDraft(blob, recordedSeconds = null) {
-  pendingAudioDraft = addAudioMessage(blob, true, recordedSeconds);
+function prepareAudioDraft(blob, recordedSeconds = null, durationSource = 'elapsed') {
+  pendingAudioDraft = addAudioMessage(blob, true, recordedSeconds, durationSource);
   $('#voiceButton').disabled = true;
   $('#voiceStatus').textContent = 'استمع إلى التسجيل، ثم أرسله أو احذفه.';
 }
@@ -2028,7 +2043,9 @@ async function startVoice() {
       recordingMonotonicStoppedAt = 0;
       const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' }); audioChunks = [];
       if (!blob.size || blob.size > 8 * 1024 * 1024) { $('#voiceStatus').textContent = 'الرسالة الصوتية فارغة أو أكبر من الحد المسموح.'; return; }
-      prepareAudioDraft(blob, recordedSeconds);
+      $('#voiceStatus').textContent = 'جارٍ تجهيز التسجيل وقياس مدته الفعلية…';
+      const decodedSeconds = await decodeRecordedAudioDuration(blob, recordedSeconds);
+      prepareAudioDraft(blob, decodedSeconds ?? recordedSeconds, decodedSeconds === null ? 'elapsed' : 'decoded');
     };
     mediaRecorder.start(); recordingMonotonicStartedAt = performance.now(); recordingMonotonicStoppedAt = 0; $('#voiceButton').classList.add('recording');
     $('#voiceButton').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg>';
