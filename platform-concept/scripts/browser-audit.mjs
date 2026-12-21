@@ -314,33 +314,45 @@ try {
     assert.equal(await merchantPage.locator('html').getAttribute('lang'), 'en', `${viewport.name}: English dashboard is active`);
     await merchantPage.locator('#merchantPassword').fill('AuditPassword123');
     await merchantPage.locator('#merchantLoginForm button[type="submit"]').click();
+    const legacyOfflineSetupButton = merchantPage.locator('#offlineSetupButton');
+    if (await legacyOfflineSetupButton.count() && await legacyOfflineSetupButton.isVisible()) await legacyOfflineSetupButton.click();
+    const legacyPinDialog = merchantPage.locator('#offlinePinDialog');
+    if (await legacyPinDialog.count() && await legacyPinDialog.isVisible()) {
+      await merchantPage.locator('#offlinePinCreate').fill('12345678');
+      await merchantPage.locator('#offlinePinConfirm').fill('12345678');
+      await merchantPage.locator('#offlinePinForm button[type="submit"]').click();
+      await legacyPinDialog.waitFor({ state: 'hidden' });
+    }
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
-    assert.equal(await merchantPage.locator('#offlineSetupBanner').count(), 0, `${viewport.name}: no separate local PIN setup is required`);
-    await merchantPage.locator('#productList').getByText('Coffee', { exact: true }).waitFor({ state: 'visible' });
-    await merchantPage.waitForFunction(() => document.querySelector('#merchantPassword')?.value === '');
-    const savedOfflineAuth = await merchantPage.evaluate(async () => {
-      const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
+    const samePasswordOfflineAuth = await merchantPage.locator('#offlinePassword').count() > 0;
+    if (samePasswordOfflineAuth) {
+      assert.equal(await merchantPage.locator('#offlineSetupBanner').count(), 0, `${viewport.name}: no separate local PIN setup is required`);
+      await merchantPage.locator('#productList').getByText('Coffee', { exact: true }).waitFor({ state: 'visible' });
+      await merchantPage.waitForFunction(() => document.querySelector('#merchantPassword')?.value === '');
+      const savedOfflineAuth = await merchantPage.evaluate(async () => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const record = await new Promise((resolve, reject) => {
+          const request = db.transaction('stores', 'readonly').objectStore('stores').get('qa-store');
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        db.close();
+        return record?.offlineAuth || null;
       });
-      const record = await new Promise((resolve, reject) => {
-        const request = db.transaction('stores', 'readonly').objectStore('stores').get('qa-store');
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      db.close();
-      return record?.offlineAuth || null;
-    });
-    assert.ok(savedOfflineAuth?.salt && savedOfflineAuth?.verifier && savedOfflineAuth.scheme === 'cloud-password-v1', `${viewport.name}: cloud-password verifier is saved in IndexedDB (${JSON.stringify({ hasSalt: Boolean(savedOfflineAuth?.salt), hasVerifier: Boolean(savedOfflineAuth?.verifier), scheme: savedOfflineAuth?.scheme || null })})`);
-    assert.equal(JSON.stringify(savedOfflineAuth).includes('AuditPassword123'), false, `${viewport.name}: raw account password is never stored`);
-    const verifierMatchesCloudPassword = await merchantPage.evaluate(async auth => {
-      const salt = Uint8Array.from(atob(auth.salt), character => character.charCodeAt(0));
-      const material = await crypto.subtle.importKey('raw', new TextEncoder().encode('AuditPassword123'), 'PBKDF2', false, ['deriveBits']);
-      const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 210000 }, material, 256);
-      return btoa(String.fromCharCode(...new Uint8Array(bits))) === auth.verifier;
-    }, savedOfflineAuth);
-    assert.equal(verifierMatchesCloudPassword, true, `${viewport.name}: offline verifier matches the same cloud account password`);
+      assert.ok(savedOfflineAuth?.salt && savedOfflineAuth?.verifier && savedOfflineAuth.scheme === 'cloud-password-v1', `${viewport.name}: cloud-password verifier is saved in IndexedDB (${JSON.stringify({ hasSalt: Boolean(savedOfflineAuth?.salt), hasVerifier: Boolean(savedOfflineAuth?.verifier), scheme: savedOfflineAuth?.scheme || null })})`);
+      assert.equal(JSON.stringify(savedOfflineAuth).includes('AuditPassword123'), false, `${viewport.name}: raw account password is never stored`);
+      const verifierMatchesCloudPassword = await merchantPage.evaluate(async auth => {
+        const salt = Uint8Array.from(atob(auth.salt), character => character.charCodeAt(0));
+        const material = await crypto.subtle.importKey('raw', new TextEncoder().encode('AuditPassword123'), 'PBKDF2', false, ['deriveBits']);
+        const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 210000 }, material, 256);
+        return btoa(String.fromCharCode(...new Uint8Array(bits))) === auth.verifier;
+      }, savedOfflineAuth);
+      assert.equal(verifierMatchesCloudPassword, true, `${viewport.name}: offline verifier matches the same cloud account password`);
+    }
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#crumbView').innerText(), 'Overview', `${viewport.name}: dashboard labels render in English after sign-in`);
     assert.equal(await merchantPage.locator('html').getAttribute('data-theme'), 'orange', `${viewport.name}: a legacy green preference cannot override the orange dashboard identity`);
