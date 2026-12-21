@@ -314,21 +314,15 @@ try {
     assert.equal(await merchantPage.locator('html').getAttribute('lang'), 'en', `${viewport.name}: English dashboard is active`);
     await merchantPage.locator('#merchantPassword').fill('AuditPassword123');
     await merchantPage.locator('#merchantLoginForm button[type="submit"]').click();
-    const offlineSetupButton = merchantPage.locator('#offlineSetupButton');
-    if (await offlineSetupButton.count()) {
-      await merchantPage.locator('#offlineSetupBanner').waitFor({ state: 'visible' });
-      await offlineSetupButton.click();
-    }
-    await merchantPage.locator('#offlinePinDialog').waitFor({ state: 'visible' });
-    await merchantPage.locator('#offlinePinCreate').fill('١٢٣٤٥٦٧٨');
-    await merchantPage.locator('#offlinePinConfirm').fill('١٢٣٤٥٦٧٨');
-    assert.equal(await merchantPage.locator('#offlinePinCreate').inputValue(), '12345678', `${viewport.name}: Arabic-Indic local PIN digits normalize safely`);
-    await merchantPage.locator('#offlinePinForm button[type="submit"]').click();
-    await merchantPage.waitForFunction(() => {
-      const toast = document.querySelector('#toast');
-      return toast?.classList.contains('shown') && /تم حفظ رمز الدخول المحلي|Offline PIN saved on this device\.|Code hors ligne enregistré sur cet appareil\./u.test(toast.textContent || '');
+    await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
+    assert.equal(await merchantPage.locator('#offlineSetupBanner').count(), 0, `${viewport.name}: no separate local PIN setup is required`);
+    await merchantPage.waitForFunction(async () => {
+      const db = await new Promise(resolve => { const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1); request.onsuccess = () => resolve(request.result); request.onerror = () => resolve(null); });
+      if (!db) return false;
+      const record = await new Promise(resolve => { const request = db.transaction('stores', 'readonly').objectStore('stores').get('qa-store'); request.onsuccess = () => resolve(request.result); request.onerror = () => resolve(null); });
+      db.close();
+      return record?.offlineAuth?.scheme === 'cloud-password-v1';
     });
-    assert.match(await merchantPage.locator('#toast').innerText(), /تم حفظ رمز الدخول المحلي|Offline PIN saved on this device\.|Code hors ligne enregistré sur cet appareil\./u, `${viewport.name}: local PIN save is visibly confirmed`);
     const savedOfflineAuth = await merchantPage.evaluate(async () => {
       const db = await new Promise((resolve, reject) => {
         const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1);
@@ -343,8 +337,15 @@ try {
       db.close();
       return record?.offlineAuth || null;
     });
-    assert.ok(savedOfflineAuth?.salt && savedOfflineAuth?.verifier, `${viewport.name}: local PIN verifier is saved in IndexedDB`);
-    assert.equal(JSON.stringify(savedOfflineAuth).includes('12345678'), false, `${viewport.name}: raw local PIN is never stored`);
+    assert.ok(savedOfflineAuth?.salt && savedOfflineAuth?.verifier && savedOfflineAuth.scheme === 'cloud-password-v1', `${viewport.name}: cloud-password verifier is saved in IndexedDB`);
+    assert.equal(JSON.stringify(savedOfflineAuth).includes('AuditPassword123'), false, `${viewport.name}: raw account password is never stored`);
+    const verifierMatchesCloudPassword = await merchantPage.evaluate(async auth => {
+      const salt = Uint8Array.from(atob(auth.salt), character => character.charCodeAt(0));
+      const material = await crypto.subtle.importKey('raw', new TextEncoder().encode('AuditPassword123'), 'PBKDF2', false, ['deriveBits']);
+      const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 210000 }, material, 256);
+      return btoa(String.fromCharCode(...new Uint8Array(bits))) === auth.verifier;
+    }, savedOfflineAuth);
+    assert.equal(verifierMatchesCloudPassword, true, `${viewport.name}: offline verifier matches the same cloud account password`);
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#crumbView').innerText(), 'Overview', `${viewport.name}: dashboard labels render in English after sign-in`);
     assert.equal(await merchantPage.locator('html').getAttribute('data-theme'), 'orange', `${viewport.name}: a legacy green preference cannot override the orange dashboard identity`);
@@ -621,11 +622,11 @@ try {
         sessionUnavailable = true;
         await merchantPage.locator('#lockOfflineButton').click();
         await merchantPage.locator('#offlineUnlockForm').waitFor({ state: 'visible' });
-        await merchantPage.locator('#offlinePin').fill('12345678');
+        await merchantPage.locator('#offlinePassword').fill('AuditNewPassword456');
         await merchantPage.locator('#offlineUnlockForm button[type="submit"]').click();
         await merchantPage.locator('#merchantApp').waitFor({ state: 'visible' });
         await merchantPage.locator('#offlineSessionBanner').waitFor({ state: 'visible' });
-        assert.match(await merchantPage.locator('#toast').innerText(), /تعذّر التحقق السحابي؛ فُتحت النسخة المحلية المحدودة/u, 'a valid local PIN opens cached workspace data when cloud session verification fails');
+        assert.match(await merchantPage.locator('#toast').innerText(), /تعذّر التحقق السحابي؛ فُتحت النسخة المحلية المحدودة/u, 'the same account password opens cached workspace data when cloud session verification fails');
         sessionUnavailable = false;
       }
     }

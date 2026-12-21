@@ -13,6 +13,7 @@ let currentView = 'overview';
 let workspaceProducts = [];
 let offlineMode = false;
 let explicitLoginPending = false;
+let pendingCloudPassword = '';
 let workspaceServerProducts = [];
 let workspaceServerSales = [];
 let workspaceServerPurchases = [];
@@ -166,18 +167,12 @@ async function readCachedWorkspaceProducts(storeSlug = storeInfo?.slug) {
     savedAt: row.cachedProductsAt || null };
 }
 const OFFLINE_ACCESS_MS = 72 * 60 * 60 * 1000;
-const PIN_PBKDF2_ITERATIONS = 210000;
+const PASSWORD_PBKDF2_ITERATIONS = 210000;
 function encodeBytes(bytes) { return btoa(String.fromCharCode(...bytes)); }
-async function deriveOfflinePinVerifier(pin, salt) {
-  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PIN_PBKDF2_ITERATIONS }, material, 256);
+async function deriveOfflinePasswordVerifier(password, salt) {
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PASSWORD_PBKDF2_ITERATIONS }, material, 256);
   return encodeBytes(new Uint8Array(bits));
-}
-function normalizeOfflinePin(value) {
-  return String(value).replace(/[٠-٩۰-۹]/gu, digit => {
-    const code = digit.codePointAt(0);
-    return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
-  }).replace(/[^0-9]/gu, '').slice(0, 12);
 }
 async function readOfflineRecord(storeSlug = pageSlug) {
   const row = await readInvoiceOutbox(storeSlug);
@@ -206,62 +201,18 @@ async function cacheWorkspaceSnapshot(data) {
     return { value: true };
   });
 }
-async function saveOfflineAuth(store, { createIfMissing = false } = {}) {
-  const existing = (await readOfflineRecord(store.slug)).auth;
-  if (existing?.salt && existing?.verifier) {
-    const verifiedAt = new Date().toISOString();
-    await updateInvoiceOutbox(row => { row.offlineAuth = { ...row.offlineAuth, storeSlug: store.slug,
-      lastVerifiedAt: verifiedAt, disabled: false, locked: Boolean(row.offlineAuth.locked) }; return { value: true }; }, store.slug);
-    return true;
-  }
-  if (!createIfMissing) return false;
+async function saveOfflineAuth(store, cloudPassword = '') {
   const cached = await readOfflineRecord(store.slug);
-  if (!cached.snapshot?.store) throw new Error('offline_workspace_not_ready');
-  $('#offlinePinError').hidden = true;
-  $('#offlinePinCreate').value = ''; $('#offlinePinConfirm').value = '';
-  if (!$('#offlinePinDialog').open) $('#offlinePinDialog').showModal();
-  const pin = await new Promise(resolve => {
-    const dialog = $('#offlinePinDialog');
-    const finish = value => { dialog.removeEventListener('cancel', onCancel); dialog.close(); resolve(value); };
-    const onCancel = event => { event.preventDefault(); finish(null); };
-    dialog.addEventListener('cancel', onCancel, { once: true });
-    for (const selector of ['#offlinePinCreate', '#offlinePinConfirm']) {
-      const input = $(selector);
-      input.dir = 'ltr';
-      input.oninput = () => { input.value = normalizeOfflinePin(input.value); };
-    }
-    $('#offlinePinSkip').onclick = () => finish(null);
-    $('#offlinePinForm').onsubmit = event => {
-      event.preventDefault();
-      const first = normalizeOfflinePin($('#offlinePinCreate').value);
-      const second = normalizeOfflinePin($('#offlinePinConfirm').value);
-      if (!/^\d{8,12}$/u.test(first) || first !== second) {
-        $('#offlinePinError').hidden = false; $('#offlinePinError').textContent = 'تأكد من تطابق رمز مكوّن من 8 إلى 12 رقماً.'; return;
-      }
-      finish(first);
-    };
-  });
-  if (!pin) return false;
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const verifier = await deriveOfflinePinVerifier(pin, salt);
+  if (!cached.snapshot?.store) return false;
+  const existing = cached.auth;
+  if (!cloudPassword && !(existing?.salt && existing?.verifier)) return false;
+  const salt = cloudPassword ? crypto.getRandomValues(new Uint8Array(16))
+    : Uint8Array.from(atob(existing.salt), character => character.charCodeAt(0));
+  const verifier = cloudPassword ? await deriveOfflinePasswordVerifier(cloudPassword, salt) : existing.verifier;
   const verifiedAt = new Date().toISOString();
   await updateInvoiceOutbox(row => { row.offlineAuth = { storeSlug: store.slug, salt: encodeBytes(salt), verifier,
-    lastVerifiedAt: verifiedAt, locked: false, disabled: false }; return { value: true }; }, store.slug);
-  toast('تم حفظ رمز الدخول المحلي على هذا الجهاز.');
+    scheme: 'cloud-password-v1', lastVerifiedAt: verifiedAt, locked: false, disabled: false }; return { value: true }; }, store.slug);
   return true;
-}
-let offlineSetupDismissed = false;
-async function updateOfflineSetupPrompt() {
-  const banner = $('#offlineSetupBanner');
-  if (!banner || $('#merchantApp').hidden || offlineMode || !navigator.onLine
-    || !window.isSecureContext || !crypto.subtle || !('indexedDB' in window) || offlineSetupDismissed) {
-    if (banner) banner.hidden = true;
-    return;
-  }
-  try {
-    const { auth, snapshot } = await readOfflineRecord();
-    banner.hidden = Boolean(auth?.salt && auth?.verifier) || !snapshot?.store;
-  } catch { banner.hidden = true; }
 }
 async function hydrateOfflineWorkspace() {
   const { auth, snapshot } = await readOfflineRecord(pageSlug);
@@ -270,20 +221,19 @@ async function hydrateOfflineWorkspace() {
   if (!Number.isFinite(expires) || expires <= Date.now()) return false;
   if (auth.locked) {
     $('#merchantLoginForm').hidden = true; $('#offlineUnlockForm').hidden = false;
-    $('#offlineLoginNotice').hidden = false; $('#authDescription').textContent = 'أدخل الرمز المحلي لفتح بيانات هذا الجهاز. يلزم الاتصال لتجديد التحقق بعد انتهاء المهلة.';
-    $('#offlinePin').dir = 'ltr';
-    $('#offlinePin').oninput = event => { event.currentTarget.value = normalizeOfflinePin(event.currentTarget.value); };
+    $('#offlineLoginNotice').hidden = false; $('#authDescription').textContent = 'أدخل كلمة مرور حسابك لفتح بيانات هذا الجهاز. يلزم الاتصال لتجديد التحقق بعد انتهاء المهلة.';
+    $('#offlinePassword').dir = 'ltr';
     $('#offlineUnlockForm').onsubmit = async event => {
       event.preventDefault(); $('#offlineUnlockError').hidden = true;
       try {
-        const pin = normalizeOfflinePin($('#offlinePin').value); const salt = Uint8Array.from(atob(auth.salt), character => character.charCodeAt(0));
-        const verifier = await deriveOfflinePinVerifier(pin, salt);
-        if (verifier !== auth.verifier) throw new Error('wrong_pin');
-        $('#offlinePin').value = '';
+        const password = $('#offlinePassword').value; const salt = Uint8Array.from(atob(auth.salt), character => character.charCodeAt(0));
+        const verifier = await deriveOfflinePasswordVerifier(password, salt);
+        if (verifier !== auth.verifier) throw new Error('wrong_password');
+        $('#offlinePassword').value = '';
         await setOfflineLocked(false);
         if (navigator.onLine) { await restoreSession(); return; }
         await enterOfflineWorkspace(snapshot);
-      } catch { $('#offlineUnlockError').hidden = false; $('#offlineUnlockError').textContent = 'الرمز غير صحيح أو تعذّر فتح التخزين المحلي.'; }
+      } catch { $('#offlineUnlockError').hidden = false; $('#offlineUnlockError').textContent = 'كلمة المرور غير صحيحة أو تعذّر فتح التخزين المحلي.'; }
     };
     return true;
   }
@@ -926,6 +876,7 @@ function scheduleAccessCheck(endsAt) {
   accessTimer = setTimeout(() => { void restoreSession(); }, Math.max(0, Math.min(delay, 2_147_000_000)));
 }
 async function restoreSession() {
+  const passwordLogin = Boolean(pendingCloudPassword);
   if (!pageSlug || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(pageSlug)) return showLogin('رابط مساحة النشاط غير صالح.');
   try {
     const storedAuth = (await readOfflineRecord(pageSlug).catch(() => ({ auth: null }))).auth;
@@ -942,18 +893,21 @@ async function restoreSession() {
     setAgentUsage(payload.aiUsage);
     if (!payload.access?.allowed) return showPaymentGate(payload);
     $('#paymentGate').hidden = true;
-    try { await saveOfflineAuth(payload.store); } catch { toast('تعذّر حفظ رمز الدخول المحلي على هذا الجهاز. يمكنك المتابعة عبر الإنترنت والمحاولة مجدداً بعد تسجيل الدخول.', true); }
     explicitLoginPending = false;
     const localAuth = (await readOfflineRecord(pageSlug).catch(() => ({ auth: null }))).auth;
-    if (localAuth?.locked) {
+    if (localAuth?.locked && !passwordLogin) {
       $('#merchantApp').hidden = true; $('#paymentGate').hidden = true; $('#authScreen').hidden = false;
       await hydrateOfflineWorkspace(); return;
     }
+    if (localAuth?.locked && passwordLogin) await setOfflineLocked(false);
     offlineMode = false; $('#offlineSessionBanner').hidden = true;
     showApp(payload.store);
     scheduleAccessCheck(payload.access.endsAt);
-    await loadOverview();
-    await updateOfflineSetupPrompt();
+    const overviewLoaded = await loadOverview();
+    if (overviewLoaded) {
+      try { await saveOfflineAuth(payload.store, pendingCloudPassword); }
+      catch { toast('تعذّر حفظ الدخول المحلي على هذا الجهاز. يمكنك المتابعة عبر الإنترنت.', true); }
+    }
     await syncInvoiceOutbox();
   } catch {
     try {
@@ -1763,6 +1717,7 @@ async function submitSettingsPassword(button) {
       return showPasswordStatus(message, true);
     }
     csrfToken = result.csrfToken;
+    try { if (storeInfo?.slug) await saveOfflineAuth(storeInfo, newPassword); } catch { /* cloud password change succeeded; local offline verifier can refresh at next sign-in */ }
     $('#settingsCurrentPassword').value = ''; $('#settingsNewPassword').value = ''; $('#settingsConfirmPassword').value = '';
     showPasswordStatus('تم تغيير كلمة المرور بأمان. أُبطلت الجلسات السحابية الأخرى.');
   } catch { showPasswordStatus('تعذّر الاتصال. لم يتأكد تغيير كلمة المرور؛ تحقق من تسجيل الدخول قبل إعادة المحاولة.', true); }
@@ -2058,21 +2013,6 @@ $('#paymentSentButton').addEventListener('click', async event => {
   finally { button.disabled = false; }
 });
 $('#refreshAccessButton').addEventListener('click', () => { void restoreSession(); });
-$('#offlineSetupButton').addEventListener('click', async event => {
-  const button = event.currentTarget;
-  if (!storeInfo?.slug) return;
-  button.disabled = true;
-  try {
-    const saved = await saveOfflineAuth(storeInfo, { createIfMissing: true });
-    if (saved) { offlineSetupDismissed = true; $('#offlineSetupBanner').hidden = true; }
-  } catch {
-    toast('تعذّر تجهيز التخزين المحلي. تأكد من أن بيانات اللوحة حُمّلت وأن المتصفح يسمح بالتخزين الآمن.', true);
-  } finally { button.disabled = false; }
-});
-$('#offlineSetupDismiss').addEventListener('click', () => {
-  offlineSetupDismissed = true;
-  $('#offlineSetupBanner').hidden = true;
-});
 $('#paymentLogoutButton').addEventListener('click', async () => {
   try { await clearOfflineAuthorization(); } catch { /* cached records are intentionally preserved */ }
   try { await request('/api/merchant/logout', { method: 'POST', body: {} }); } catch {}
@@ -2080,13 +2020,14 @@ $('#paymentLogoutButton').addEventListener('click', async () => {
 });
 $('#merchantLoginForm').addEventListener('submit', async event => {
   event.preventDefault(); const button = event.submitter; button.disabled = true; $('#loginError').hidden = true;
+  const password = $('#merchantPassword').value;
   try {
-    const response = await request('/api/merchant/login', { method: 'POST', body: { slug: pageSlug, password: $('#merchantPassword').value } });
+    const response = await request('/api/merchant/login', { method: 'POST', body: { slug: pageSlug, password } });
     const result = await response.json();
     if (!response.ok) { $('#loginError').hidden = false; $('#loginError').textContent = result.error === 'too_many_attempts' ? 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.' : 'الرابط أو كلمة المرور غير صحيحة.'; }
-    else { csrfToken = result.csrfToken; explicitLoginPending = true; await restoreSession(); }
+    else { csrfToken = result.csrfToken; explicitLoginPending = true; pendingCloudPassword = password; await restoreSession(); }
   } catch { $('#loginError').hidden = false; $('#loginError').textContent = 'تعذّر الاتصال الآن.'; }
-  finally { button.disabled = false; }
+  finally { pendingCloudPassword = ''; $('#merchantPassword').value = ''; button.disabled = false; }
 });
 $('#agentForm').addEventListener('submit', async event => { event.preventDefault(); if (agentBusy) return; const message = $('#agentMessage').value.trim(); if (!message) return; $('#agentMessage').value = ''; $('#agentMessage').style.height = ''; await askAgent(message); });
 $('#agentMessage').addEventListener('keydown', event => {
