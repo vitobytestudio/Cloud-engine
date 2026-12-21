@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sayyer-merchant-shell-v7';
+const CACHE_NAME = 'sayyer-merchant-shell-v8';
 const SHELL = [
   '/merchant.html', '/merchant.css', '/merchant-template.css', '/merchant-agent-ui.css',
   '/voice-preview.css', '/merchant-pos.css', '/operation-history.css', '/merchant-i18n.css',
@@ -39,14 +39,17 @@ self.addEventListener('fetch', event => {
   if (SHELL.includes(url.pathname) || /\.(?:woff2|svg|png|jpg|jpeg)$/u.test(url.pathname)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
+      const cacheKey = new Request(`${url.origin}${url.pathname}`);
       try {
-        const response = await fetch(request);
+        const shouldRevalidate = SHELL.includes(url.pathname) && /\.(?:html|js|css)$/u.test(url.pathname);
+        const networkRequest = shouldRevalidate ? new Request(request, { cache: 'no-store' }) : request;
+        const response = await fetch(networkRequest);
         if (response.ok && response.type === 'basic') {
-          await cache.put(request, response.clone());
+          await cache.put(cacheKey, response.clone());
           return response;
         }
-        return (await cache.match(request)) || response;
-      } catch { return (await cache.match(request)) || Response.error(); }
+        return (await cache.match(cacheKey)) || response;
+      } catch { return (await cache.match(cacheKey)) || Response.error(); }
     })());
   }
 });
