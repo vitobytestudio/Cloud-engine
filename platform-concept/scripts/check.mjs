@@ -101,6 +101,7 @@ assert.match(privacyCopy, /does not list unverified provider names[\s\S]*ne cite
 assert.match(companyJs, /localStorage\.setItem\('sayyer-public-language'/, 'company pages persist language selection');
 assert.match(workerJs, /const companyPages = \{[\s\S]*'\/about': '\/about\.html'[\s\S]*'\/terms': '\/terms\.html'[\s\S]*'\/privacy': '\/privacy\.html'/, 'Worker routes clean company page URLs to static assets');
 assert.match(signupHtml, /id="signupForm"[\s\S]*name="password"/, 'signup page captures credentials without embedding them in the public landing');
+assert.match(signupHtml, /بعد إنشاء الحساب، يظهر لك زر اختياري لإعداد رمز محلي/u, 'signup explains the one-click local access setup shown after account creation');
 assert.match(signupHtml, /id="loginLink" href="\/login"/, 'existing merchants go to the dedicated workspace login selector, not the public homepage');
 assert.match(signupJs, /\/api\/merchant\/register/, 'signup posts only to the merchant registration API');
 assert.match(signupJs, /location\.assign[\s\S]*result\.store\.slug/, 'successful signup opens the trader-specific workspace');
@@ -195,6 +196,9 @@ assert.match(merchantJs, /if \(offlineMode\) return toast\('خدمة الصوت 
 assert.match(merchantJs, /if \(offlineMode && action\.type === 'update_store_settings'/, 'sensitive store settings are never queued while offline');
 assert.match(merchantServiceWorker, /request\.method !== 'GET' \|\| url\.pathname\.startsWith\('\/api\/'\)/, 'service worker never caches API or mutation requests');
 assert.match(merchantServiceWorker, /sayyer-merchant-shell-v5/, 'the merchant shell cache is versioned when app-shell assets change');
+assert.match(merchantHtml, /id="offlineSetupBanner"[\s\S]*id="offlineSetupButton"[\s\S]*id="offlinePinDialog"/, 'the merchant workspace offers a clear offline PIN setup button and dialog');
+assert.match(merchantJs, /async function updateOfflineSetupPrompt[\s\S]*await updateOfflineSetupPrompt\(\);/, 'newly authenticated merchants are prompted to prepare local access after the workspace loads');
+assert.match(merchantJs, /saveOfflineAuth\(storeInfo, \{ createIfMissing: true \}\)/, 'the explicit setup button creates the local PIN verifier only after click');
 assert.match(merchantJs, /await setOfflineLocked\(false\);[\s\S]*if \(navigator\.onLine\) \{ await restoreSession\(\); return; \}/, 'a valid local PIN unlocks saved data before cloud revalidation to avoid a repeated locked-PIN loop');
 assert.match(merchantJs, /if \(await hydrateOfflineWorkspace\(\)\) \{[\s\S]*if \(offlineMode\) toast\(/, 'a failed cloud verification visibly falls back to an available local workspace');
 assert.match(merchantServiceWorker, /\/assets\/producer-company-mark\.jpg/, 'the small merchant identity mark is included in the offline shell');

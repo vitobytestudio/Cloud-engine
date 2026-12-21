@@ -206,14 +206,17 @@ async function cacheWorkspaceSnapshot(data) {
     return { value: true };
   });
 }
-async function saveOfflineAuth(store) {
+async function saveOfflineAuth(store, { createIfMissing = false } = {}) {
   const existing = (await readOfflineRecord(store.slug)).auth;
-  const verifiedAt = new Date().toISOString();
   if (existing?.salt && existing?.verifier) {
+    const verifiedAt = new Date().toISOString();
     await updateInvoiceOutbox(row => { row.offlineAuth = { ...row.offlineAuth, storeSlug: store.slug,
       lastVerifiedAt: verifiedAt, disabled: false, locked: Boolean(row.offlineAuth.locked) }; return { value: true }; }, store.slug);
-    return false;
+    return true;
   }
+  if (!createIfMissing) return false;
+  const cached = await readOfflineRecord(store.slug);
+  if (!cached.snapshot?.store) throw new Error('offline_workspace_not_ready');
   $('#offlinePinError').hidden = true;
   $('#offlinePinCreate').value = ''; $('#offlinePinConfirm').value = '';
   if (!$('#offlinePinDialog').open) $('#offlinePinDialog').showModal();
@@ -241,10 +244,24 @@ async function saveOfflineAuth(store) {
   if (!pin) return false;
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const verifier = await deriveOfflinePinVerifier(pin, salt);
+  const verifiedAt = new Date().toISOString();
   await updateInvoiceOutbox(row => { row.offlineAuth = { storeSlug: store.slug, salt: encodeBytes(salt), verifier,
-    lastVerifiedAt: verifiedAt, locked: false }; return { value: true }; }, store.slug);
+    lastVerifiedAt: verifiedAt, locked: false, disabled: false }; return { value: true }; }, store.slug);
   toast('تم حفظ رمز الدخول المحلي على هذا الجهاز.');
   return true;
+}
+let offlineSetupDismissed = false;
+async function updateOfflineSetupPrompt() {
+  const banner = $('#offlineSetupBanner');
+  if (!banner || $('#merchantApp').hidden || offlineMode || !navigator.onLine
+    || !window.isSecureContext || !crypto.subtle || !('indexedDB' in window) || offlineSetupDismissed) {
+    if (banner) banner.hidden = true;
+    return;
+  }
+  try {
+    const { auth, snapshot } = await readOfflineRecord();
+    banner.hidden = Boolean(auth?.salt && auth?.verifier) || !snapshot?.store;
+  } catch { banner.hidden = true; }
 }
 async function hydrateOfflineWorkspace() {
   const { auth, snapshot } = await readOfflineRecord(pageSlug);
@@ -937,6 +954,7 @@ async function restoreSession() {
     scheduleAccessCheck(payload.access.endsAt);
     await loadOverview();
     await syncInvoiceOutbox();
+    await updateOfflineSetupPrompt();
   } catch {
     try {
       if (await hydrateOfflineWorkspace()) {
@@ -2040,6 +2058,21 @@ $('#paymentSentButton').addEventListener('click', async event => {
   finally { button.disabled = false; }
 });
 $('#refreshAccessButton').addEventListener('click', () => { void restoreSession(); });
+$('#offlineSetupButton').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  if (!storeInfo?.slug) return;
+  button.disabled = true;
+  try {
+    const saved = await saveOfflineAuth(storeInfo, { createIfMissing: true });
+    if (saved) { offlineSetupDismissed = true; $('#offlineSetupBanner').hidden = true; }
+  } catch {
+    toast('تعذّر تجهيز التخزين المحلي. تأكد من أن بيانات اللوحة حُمّلت وأن المتصفح يسمح بالتخزين الآمن.', true);
+  } finally { button.disabled = false; }
+});
+$('#offlineSetupDismiss').addEventListener('click', () => {
+  offlineSetupDismissed = true;
+  $('#offlineSetupBanner').hidden = true;
+});
 $('#paymentLogoutButton').addEventListener('click', async () => {
   try { await clearOfflineAuthorization(); } catch { /* cached records are intentionally preserved */ }
   try { await request('/api/merchant/logout', { method: 'POST', body: {} }); } catch {}

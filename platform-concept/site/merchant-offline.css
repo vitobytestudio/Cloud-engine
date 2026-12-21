@@ -1,1 +1,11 @@
 .offline-session-banner{margin:12px 0;padding:12px 16px;border:1px solid #e7b76c;background:#fff7e8;color:#68430a;border-radius:12px}.offline-session-banner p{margin:0;line-height:1.7}.offline-pin-dialog{max-width:min(440px,calc(100vw - 28px));padding:24px;border:0;border-radius:18px;box-shadow:0 20px 70px #18161440}.offline-pin-dialog::backdrop{background:#18161488}.offline-pin-dialog h2{margin:0 0 8px}.offline-pin-dialog p{line-height:1.7;color:#625b54}.offline-pin-dialog label{display:block;margin:12px 0 5px}.offline-pin-dialog input{width:100%;padding:11px;border:1px solid #d8d0c7;border-radius:9px}.offline-pin-dialog button{margin-top:14px}.auth-card form[hidden]{display:none!important}#offlineUnlockForm .auth-foot{margin-bottom:12px}#lockOfflineButton{margin-block:4px}
+#offlineSetupBanner:not([hidden]){margin:12px 0;padding:16px;display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:center;gap:13px;border:1px solid #f2b58e;border-radius:14px;background:linear-gradient(110deg,#fff5ed,#fffdfb);box-shadow:0 8px 24px #a8481710}
+.offline-setup-icon{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:#ffe3d1;color:#c14b12;font-size:23px}
+.offline-setup-copy>b{display:block;color:#402315;font-size:13px}
+.offline-setup-copy>p{margin:3px 0;color:#67554a;font-size:11px;line-height:1.7}
+.offline-setup-copy>small{display:block;color:#8b7465;font-size:9px;line-height:1.65}
+.offline-setup-actions{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.offline-setup-actions .secondary-btn{min-height:39px;padding-inline:13px}
+.text-button{padding:7px;border:0;background:transparent;color:#776b63;font:inherit;font-size:10px;cursor:pointer}
+.text-button:hover{color:#b6430c;text-decoration:underline}
+@media(max-width:760px){#offlineSetupBanner:not([hidden]){grid-template-columns:34px minmax(0,1fr);align-items:start;padding:13px;gap:10px}.offline-setup-icon{width:32px;height:32px}.offline-setup-actions{grid-column:2;flex-wrap:wrap}.offline-setup-actions .secondary-btn{min-height:36px}}

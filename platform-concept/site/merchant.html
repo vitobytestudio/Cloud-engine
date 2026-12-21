@@ -30,6 +30,11 @@
     </aside>
     <main class="merchant-main main-area"><header class="merchant-topbar topbar"><button class="mobile-menu" id="menuButton" type="button" aria-label="فتح القائمة">☰</button><div class="breadcrumbs breadcrumb"><span id="crumbStore">نشاطك</span><i>/</i><b id="crumbView">نظرة عامة</b></div><div class="topbar-actions top-actions"><label class="language-sr-only" for="dashboardLanguage">لغة لوحة التاجر</label><select id="dashboardLanguage" class="merchant-language-select" data-merchant-language aria-label="لغة لوحة التاجر"><option value="ar">العربية</option><option value="en">English</option><option value="fr">Français</option></select><span class="trial-badge" id="trialBadge">تجربة سير</span><span class="topbar-avatar" id="topAvatar">س</span></div></header>
       <section class="panel offline-session-banner" id="offlineSessionBanner" role="status" hidden><p id="offlineSessionMessage">وضع محلي محدود: قد تكون حالة الاشتراك أو إلغاء الجلسة تغيّرت أثناء الانقطاع.</p></section>
+      <section class="panel offline-setup-banner" id="offlineSetupBanner" aria-labelledby="offlineSetupTitle" hidden>
+        <span class="offline-setup-icon" aria-hidden="true">⌁</span>
+        <div class="offline-setup-copy"><b id="offlineSetupTitle">جهّز الدخول المحلي على هذا الجهاز</b><p>أنشئ رمزاً من 8 إلى 12 رقماً لفتح نسخة محلية محدودة عند انقطاع الإنترنت. يجب تحميل بيانات نشاطك أولاً.</p><small>صلاحية الفتح المحلي 72 ساعة من آخر تحقق سحابي. البيانات المحفوظة في المتصفح ليست مشفّرة على مستوى الجهاز؛ تجنّب الأجهزة المشتركة.</small></div>
+        <div class="offline-setup-actions"><button class="subtle-button secondary-btn" id="offlineSetupButton" type="button">إنشاء الرمز المحلي</button><button class="text-button" id="offlineSetupDismiss" type="button">ليس الآن</button></div>
+      </section>
       <section class="panel invoice-sync-panel" id="invoiceSyncPanel" aria-live="polite" aria-label="مزامنة الفواتير">
         <p id="invoiceSyncStatus" data-state="synced">كل الفواتير متزامنة</p>
         <p id="invoiceSyncEstimate" class="invoice-sync-estimate" hidden></p>

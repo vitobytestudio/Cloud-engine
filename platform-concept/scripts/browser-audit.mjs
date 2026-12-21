@@ -314,6 +314,11 @@ try {
     assert.equal(await merchantPage.locator('html').getAttribute('lang'), 'en', `${viewport.name}: English dashboard is active`);
     await merchantPage.locator('#merchantPassword').fill('AuditPassword123');
     await merchantPage.locator('#merchantLoginForm button[type="submit"]').click();
+    const offlineSetupButton = merchantPage.locator('#offlineSetupButton');
+    if (await offlineSetupButton.count()) {
+      await merchantPage.locator('#offlineSetupBanner').waitFor({ state: 'visible' });
+      await offlineSetupButton.click();
+    }
     await merchantPage.locator('#offlinePinDialog').waitFor({ state: 'visible' });
     await merchantPage.locator('#offlinePinCreate').fill('١٢٣٤٥٦٧٨');
     await merchantPage.locator('#offlinePinConfirm').fill('١٢٣٤٥٦٧٨');
