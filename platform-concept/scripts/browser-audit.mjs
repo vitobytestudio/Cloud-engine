@@ -679,6 +679,23 @@ try {
     assert.equal(await merchantPage.locator('.agent-audio-message').count(), 1, `${viewport.name}: discarding the second draft removes only that recording`);
     assert.equal(audioApiCalls, 1, `${viewport.name}: discarding the second draft never sends it`);
 
+    await merchantPage.locator('#voiceButton').click();
+    assert.equal(await merchantPage.locator('#voiceButton').evaluate(button => button.classList.contains('recording')), true, `${viewport.name}: a third voice recording starts with isolated session state`);
+    await merchantPage.waitForTimeout(450);
+    await merchantPage.locator('#voiceButton').click();
+    const thirdVoiceDraft = merchantPage.locator('.agent-audio-message').last();
+    await thirdVoiceDraft.locator('.voice-draft-actions').waitFor({ state: 'visible' });
+    const thirdDuration = await thirdVoiceDraft.locator('.voice-message-duration').evaluate(node => ({
+      seconds: Number(node.dataset.seconds), source: node.dataset.source,
+      fixtureSeconds: window.__auditRecordedAudioDurations[2],
+    }));
+    assert.equal(thirdDuration.source, 'decoded', `${viewport.name}: third recording duration comes from its own decoded audio samples`);
+    assert.ok(Number.isFinite(thirdDuration.seconds) && thirdDuration.seconds > 0, `${viewport.name}: third recording has a positive duration`);
+    assert.ok(Math.abs(thirdDuration.seconds - thirdDuration.fixtureSeconds) < 0.01, `${viewport.name}: third recording duration matches its own audio samples`);
+    await thirdVoiceDraft.locator('.voice-draft-discard').click();
+    assert.equal(await merchantPage.locator('.agent-audio-message').count(), 1, `${viewport.name}: discarding the third draft preserves only the sent recording`);
+    assert.equal(audioApiCalls, 1, `${viewport.name}: discarding the third draft never sends it`);
+
     if (viewport.name === 'desktop') {
       await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="overview"]').click());
       await merchantPage.locator('#newProductButton').waitFor({ state: 'visible' });

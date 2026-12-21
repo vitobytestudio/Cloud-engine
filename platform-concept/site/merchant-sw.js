@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sayyer-merchant-shell-v10';
+const CACHE_NAME = 'sayyer-merchant-shell-v11';
 const SHELL = [
   '/merchant.html', '/merchant.css', '/merchant-template.css', '/merchant-agent-ui.css',
   '/voice-preview.css', '/merchant-pos.css', '/operation-history.css', '/merchant-i18n.css',
