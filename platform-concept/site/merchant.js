@@ -953,8 +953,8 @@ async function restoreSession() {
     showApp(payload.store);
     scheduleAccessCheck(payload.access.endsAt);
     await loadOverview();
-    await syncInvoiceOutbox();
     await updateOfflineSetupPrompt();
+    await syncInvoiceOutbox();
   } catch {
     try {
       if (await hydrateOfflineWorkspace()) {
