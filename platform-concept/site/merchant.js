@@ -1608,6 +1608,30 @@ function formatVoiceDuration(seconds) {
   return hours ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${secondsPart}`
     : `${String(minutes).padStart(2, '0')}:${secondsPart}`;
 }
+function encodeVoicePreviewWav(audioBuffer) {
+  const sampleRate = 16000;
+  const frameCount = Math.max(1, Math.ceil(audioBuffer.length * sampleRate / audioBuffer.sampleRate));
+  const dataBytes = frameCount * 2;
+  const output = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(output);
+  const write = (offset, value) => [...value].forEach((character, index) => view.setUint8(offset + index, character.charCodeAt(0)));
+  write(0, 'RIFF'); view.setUint32(4, 36 + dataBytes, true); write(8, 'WAVE'); write(12, 'fmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true); write(36, 'data'); view.setUint32(40, dataBytes, true);
+  const channels = Array.from({ length: audioBuffer.numberOfChannels }, (_, channel) => audioBuffer.getChannelData(channel));
+  for (let frame = 0; frame < frameCount; frame += 1) {
+    const sourcePosition = frame * audioBuffer.sampleRate / sampleRate;
+    const left = Math.min(Math.floor(sourcePosition), audioBuffer.length - 1);
+    const right = Math.min(left + 1, audioBuffer.length - 1);
+    const mix = sourcePosition - left;
+    let mono = 0;
+    for (const channel of channels) mono += channel[left] * (1 - mix) + channel[right] * mix;
+    mono = Math.max(-1, Math.min(1, mono / channels.length));
+    view.setInt16(44 + frame * 2, mono < 0 ? mono * 0x8000 : mono * 0x7fff, true);
+  }
+  return new Blob([output], { type: 'audio/wav' });
+}
 async function decodeRecordedAudioDuration(blob, elapsedSeconds) {
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
   if (!AudioContextClass || blob.size > 8 * 1024 * 1024 || elapsedSeconds > 180) return null;
@@ -1615,12 +1639,13 @@ async function decodeRecordedAudioDuration(blob, elapsedSeconds) {
   try {
     audioContext = new AudioContextClass();
     const decoded = await audioContext.decodeAudioData(await blob.arrayBuffer());
-    const seconds = decoded.length / decoded.sampleRate;
-    return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+    const previewBlob = encodeVoicePreviewWav(decoded);
+    const seconds = previewBlob.size > 44 ? (previewBlob.size - 44) / (16000 * 2) : 0;
+    return Number.isFinite(seconds) && seconds > 0 ? { seconds, previewBlob } : null;
   } catch { return null; }
   finally { if (audioContext && audioContext.state !== 'closed') await audioContext.close().catch(() => {}); }
 }
-function addAudioMessage(blob, draft = false, recordedSeconds = null, durationSource = 'metadata') {
+function addAudioMessage(blob, draft = false, recordedSeconds = null, durationSource = 'metadata', previewBlob = null) {
   const wrapper = document.createElement('div'); wrapper.className = 'agent-message agent-user agent-audio-message';
   const bubble = document.createElement('div'); bubble.className = 'voice-message-bubble';
   const title = document.createElement('span'); title.className = 'voice-message-title'; title.textContent = 'رسالتك الصوتية';
@@ -1647,7 +1672,7 @@ function addAudioMessage(blob, draft = false, recordedSeconds = null, durationSo
     if (fallbackDuration === null) durationValue.textContent = '—';
     toast('تعذّر تشغيل التسجيل الصوتي في هذا المتصفح.', true);
   }, { once: true });
-  const url = URL.createObjectURL(blob); voiceObjectUrls.add(url); audio.src = url;
+  const url = URL.createObjectURL(previewBlob || blob); voiceObjectUrls.add(url); audio.src = url;
   bubble.append(title, audio, duration);
   let actions = null;
   if (draft) {
@@ -1671,8 +1696,8 @@ function discardAudioDraft() {
   pendingAudioDraft = null; $('#voiceButton').disabled = false;
   $('#voiceStatus').textContent = 'تم حذف التسجيل الصوتي.';
 }
-function prepareAudioDraft(blob, recordedSeconds = null, durationSource = 'elapsed') {
-  pendingAudioDraft = addAudioMessage(blob, true, recordedSeconds, durationSource);
+function prepareAudioDraft(blob, recordedSeconds = null, durationSource = 'elapsed', previewBlob = null) {
+  pendingAudioDraft = addAudioMessage(blob, true, recordedSeconds, durationSource, previewBlob);
   $('#voiceButton').disabled = true;
   $('#voiceStatus').textContent = 'استمع إلى التسجيل، ثم أرسله أو احذفه.';
 }
@@ -2055,8 +2080,8 @@ async function startVoice() {
         return;
       }
       $('#voiceStatus').textContent = 'جارٍ تجهيز التسجيل وقياس مدته الفعلية…';
-      const decodedSeconds = await decodeRecordedAudioDuration(blob, recordedSeconds);
-      prepareAudioDraft(blob, decodedSeconds ?? recordedSeconds, decodedSeconds === null ? 'elapsed' : 'decoded');
+      const decodedAudio = await decodeRecordedAudioDuration(blob, recordedSeconds);
+      prepareAudioDraft(blob, decodedAudio?.seconds ?? recordedSeconds, decodedAudio === null ? 'elapsed' : 'decoded', decodedAudio?.previewBlob ?? null);
     };
     recorder.start();
     session.startedAt = performance.now();

@@ -653,6 +653,7 @@ try {
     });
     assert.ok(Number.isFinite(durationStability.recordedSeconds) && durationStability.recordedSeconds > 0, `${viewport.name}: recording duration is a finite positive value`);
     assert.ok(Math.abs(durationStability.recordedSeconds - durationStability.fixtureSeconds) < 0.01, `${viewport.name}: first recording duration matches its own audio samples`);
+    assert.ok(Math.abs(previewDuration - durationStability.recordedSeconds) < 0.01, `${viewport.name}: native player duration matches the measured first recording duration`);
     assert.equal(durationStability.source, 'decoded', `${viewport.name}: duration is measured from decoded audio samples, not wall-clock elapsed time`);
     assert.equal(durationStability.after, durationStability.expected, `${viewport.name}: unreliable media metadata cannot replace decoded recording duration`);
     assert.equal(durationStability.after, durationStability.before, `${viewport.name}: displayed duration remains stable after metadata updates`);
@@ -675,6 +676,12 @@ try {
     assert.equal(secondDuration.source, 'decoded', `${viewport.name}: second recording duration comes from its own decoded audio samples`);
     assert.ok(Number.isFinite(secondDuration.seconds) && secondDuration.seconds > 0, `${viewport.name}: second recording has a positive duration`);
     assert.ok(Math.abs(secondDuration.seconds - secondDuration.fixtureSeconds) < 0.01, `${viewport.name}: second recording duration matches its own audio samples`);
+    const secondPreviewDuration = await secondVoiceDraft.locator('audio').evaluate(audio => new Promise(resolve => {
+      if (audio.readyState >= 1) return resolve(audio.duration);
+      audio.addEventListener('loadedmetadata', () => resolve(audio.duration), { once: true });
+      setTimeout(() => resolve(audio.duration), 5000);
+    }));
+    assert.ok(Math.abs(secondPreviewDuration - secondDuration.seconds) < 0.01, `${viewport.name}: native player duration matches the measured second recording duration`);
     await secondVoiceDraft.locator('.voice-draft-discard').click();
     assert.equal(await merchantPage.locator('.agent-audio-message').count(), 1, `${viewport.name}: discarding the second draft removes only that recording`);
     assert.equal(audioApiCalls, 1, `${viewport.name}: discarding the second draft never sends it`);
@@ -692,6 +699,12 @@ try {
     assert.equal(thirdDuration.source, 'decoded', `${viewport.name}: third recording duration comes from its own decoded audio samples`);
     assert.ok(Number.isFinite(thirdDuration.seconds) && thirdDuration.seconds > 0, `${viewport.name}: third recording has a positive duration`);
     assert.ok(Math.abs(thirdDuration.seconds - thirdDuration.fixtureSeconds) < 0.01, `${viewport.name}: third recording duration matches its own audio samples`);
+    const thirdPreviewDuration = await thirdVoiceDraft.locator('audio').evaluate(audio => new Promise(resolve => {
+      if (audio.readyState >= 1) return resolve(audio.duration);
+      audio.addEventListener('loadedmetadata', () => resolve(audio.duration), { once: true });
+      setTimeout(() => resolve(audio.duration), 5000);
+    }));
+    assert.ok(Math.abs(thirdPreviewDuration - thirdDuration.seconds) < 0.01, `${viewport.name}: native player duration matches the measured third recording duration`);
     await thirdVoiceDraft.locator('.voice-draft-discard').click();
     assert.equal(await merchantPage.locator('.agent-audio-message').count(), 1, `${viewport.name}: discarding the third draft preserves only the sent recording`);
     assert.equal(audioApiCalls, 1, `${viewport.name}: discarding the third draft never sends it`);
