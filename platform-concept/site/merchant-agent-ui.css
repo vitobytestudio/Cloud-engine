@@ -131,7 +131,7 @@
 .agent-thinking[data-stage="1"] .agent-thinking-icon{animation:agent-icon-turn 1.7s linear infinite}
 .agent-thinking[data-stage="2"] .agent-thinking-icon{animation:agent-icon-spark 1s ease-in-out infinite}
 .voice-message-duration{margin-top:5px;display:flex;align-items:center;gap:4px;color:#d7b9a5;font-size:9px;font-variant-numeric:tabular-nums;direction:rtl}
-.voice-duration-label{color:#f2d8c6}
+.voice-duration-label{color:#f2d8c6}.voice-duration-value{direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums}
 @keyframes agent-icon-breathe{0%,100%{transform:scale(.94);box-shadow:0 0 0 0 #f29b6a00}50%{transform:scale(1.06);box-shadow:0 0 0 5px #f29b6a18}}
 @keyframes agent-icon-turn{to{transform:rotate(360deg)}}
 @keyframes agent-icon-spark{0%,100%{transform:scale(.9);filter:brightness(.95)}50%{transform:scale(1.14);filter:brightness(1.25)}}

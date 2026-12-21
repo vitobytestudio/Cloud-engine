@@ -609,6 +609,10 @@ try {
     await merchantPage.waitForTimeout(1600);
     assert.equal(await merchantPage.locator('.agent-pending .agent-thinking').getAttribute('data-stage'), '1', `${viewport.name}: agent thinking indicator advances through its review stage`);
     await merchantPage.evaluate(() => removeThinkingMessage(document.querySelector('.agent-pending')));
+    const formattedVoiceDurations = await merchantPage.evaluate(() => [
+      formatVoiceDuration(4.66), formatVoiceDuration(61.26), formatVoiceDuration(3661.26),
+    ]);
+    assert.deepEqual(formattedVoiceDurations, ['00:04.7', '01:01.3', '01:01:01.3'], `${viewport.name}: voice duration preserves tenths across minute and hour boundaries`);
     let audioApiCalls = 0;
     await merchantPage.route('**/api/merchant/agent/audio', async route => {
       audioApiCalls += 1;
@@ -631,7 +635,7 @@ try {
     }));
     assert.ok(previewDuration > 0, `${viewport.name}: in-memory audio preview decodes successfully`);
     await voiceDraft.locator('.voice-duration-value').waitFor({ state: 'visible' });
-    await merchantPage.waitForFunction(element => /^\d{2}:\d{2}(?::\d{2})?$/.test(element.textContent.trim()), await voiceDraft.locator('.voice-duration-value').elementHandle());
+    await merchantPage.waitForFunction(element => /^(?:\d{2}:)?\d{2}:\d{2}\.\d$/.test(element.textContent.trim()), await voiceDraft.locator('.voice-duration-value').elementHandle());
     assert.equal(await audioApiCalls, 0, `${viewport.name}: recording is not uploaded before merchant confirmation`);
     await voiceDraft.locator('.voice-draft-send').click();
     await merchantPage.getByText('Voice message received.').waitFor();

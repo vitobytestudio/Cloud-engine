@@ -35,6 +35,7 @@ let posPendingReceipt = null;
 const posCart = new Map();
 let recordingStartedAt = 0;
 let recordingMonotonicStartedAt = 0;
+let recordingMonotonicStoppedAt = 0;
 let recordingClock = 0;
 const voiceObjectUrls = new Set();
 let agentHistory = [];
@@ -1602,12 +1603,14 @@ function removeThinkingMessage(message) {
 }
 function formatVoiceDuration(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return '—';
-  const total = Math.round(seconds);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const remainder = total % 60;
-  return hours ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`
-    : `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
+  const tenths = Math.round(seconds * 10);
+  const totalSeconds = Math.floor(tenths / 10);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const remainder = totalSeconds % 60;
+  const secondsPart = `${String(remainder).padStart(2, '0')}.${tenths % 10}`;
+  return hours ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${secondsPart}`
+    : `${String(minutes).padStart(2, '0')}:${secondsPart}`;
 }
 function addAudioMessage(blob, draft = false, recordedSeconds = null) {
   const wrapper = document.createElement('div'); wrapper.className = 'agent-message agent-user agent-audio-message';
@@ -1993,7 +1996,7 @@ async function applyAction(event) {
 }
 async function startVoice() {
   if (offlineMode) return toast('خدمة الصوت تحتاج اتصالاً بالإنترنت.', true);
-  if (mediaRecorder?.state === 'recording') { mediaRecorder.stop(); return; }
+  if (mediaRecorder?.state === 'recording') { recordingMonotonicStoppedAt = performance.now(); mediaRecorder.stop(); return; }
   if (pendingAudioDraft) return;
   if (!window.isSecureContext) return toast('يلزم اتصال HTTPS لتفعيل طلب إذن الميكروفون من المتصفح.', true);
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('التسجيل الصوتي غير مدعوم في هذا المتصفح.', true);
@@ -2010,12 +2013,14 @@ async function startVoice() {
       clearInterval(recordingClock); $('#voiceButton').classList.remove('recording');
       $('#voiceButton').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"></path></svg>';
       $('#voiceButton').setAttribute('aria-label', 'تسجيل رسالة صوتية');
-      const recordedSeconds = Math.max(0, (performance.now() - recordingMonotonicStartedAt) / 1000);
+      const recordingEndedAt = recordingMonotonicStoppedAt || performance.now();
+      const recordedSeconds = Math.max(0, (recordingEndedAt - recordingMonotonicStartedAt) / 1000);
+      recordingMonotonicStoppedAt = 0;
       const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' }); audioChunks = [];
       if (!blob.size || blob.size > 8 * 1024 * 1024) { $('#voiceStatus').textContent = 'الرسالة الصوتية فارغة أو أكبر من الحد المسموح.'; return; }
       prepareAudioDraft(blob, recordedSeconds);
     };
-    mediaRecorder.start(); recordingStartedAt = Date.now(); recordingMonotonicStartedAt = performance.now(); $('#voiceButton').classList.add('recording');
+    mediaRecorder.start(); recordingStartedAt = Date.now(); recordingMonotonicStartedAt = performance.now(); recordingMonotonicStoppedAt = 0; $('#voiceButton').classList.add('recording');
     $('#voiceButton').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg>';
     $('#voiceButton').setAttribute('aria-label', 'إيقاف التسجيل');
     $('#voiceStatus').textContent = 'يسجل الآن · ٠:٠٠ — اضغط للإيقاف والاستماع قبل الإرسال.';
