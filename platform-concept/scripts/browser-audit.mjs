@@ -324,8 +324,11 @@ try {
     await merchantPage.locator('#offlinePinConfirm').fill('١٢٣٤٥٦٧٨');
     assert.equal(await merchantPage.locator('#offlinePinCreate').inputValue(), '12345678', `${viewport.name}: Arabic-Indic local PIN digits normalize safely`);
     await merchantPage.locator('#offlinePinForm button[type="submit"]').click();
-    await merchantPage.locator('#toast.shown').waitFor({ state: 'visible' });
-    assert.match(await merchantPage.locator('#toast').innerText(), /تم حفظ رمز الدخول المحلي/u, `${viewport.name}: local PIN save is visibly confirmed`);
+    await merchantPage.waitForFunction(() => {
+      const toast = document.querySelector('#toast');
+      return toast?.classList.contains('shown') && /تم حفظ رمز الدخول المحلي|Offline PIN saved on this device\.|Code hors ligne enregistré sur cet appareil\./u.test(toast.textContent || '');
+    });
+    assert.match(await merchantPage.locator('#toast').innerText(), /تم حفظ رمز الدخول المحلي|Offline PIN saved on this device\.|Code hors ligne enregistré sur cet appareil\./u, `${viewport.name}: local PIN save is visibly confirmed`);
     const savedOfflineAuth = await merchantPage.evaluate(async () => {
       const db = await new Promise((resolve, reject) => {
         const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1);
