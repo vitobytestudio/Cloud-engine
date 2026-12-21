@@ -83,12 +83,18 @@ test('returns structured, confirmable purchase proposals while keeping ambiguity
     '{"type":"action","message":"سجّلت اقتراح شراء 500 قطعة بقيمة 150000 دج، راجع التفاصيل قبل التأكيد.","action":{"type":"record_purchase","supplierName":"مورد غير محدد","occurredAt":"2026-11-29T15:00:00+01:00","items":[{"productId":"product-1","quantity":500,"unitPriceMinor":30000}]}}',
     '{"type":"text","message":"هل تقصد شراء المخزون أم تسجيل إيراد بيع؟ أحتاج توضيح نوع العملية."}',
   ];
-  const env = { AI: { run: async () => ({ response: responses.shift() }) } };
+  let currentAlgiersDateTime = '';
+  const env = { AI: { run: async (_model, input) => {
+    currentAlgiersDateTime = input.messages.find(message => message.role === 'system').content.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+01:00/u)?.[0] || '';
+    return { response: responses.shift() };
+  } } };
   const context = { store: { display_name: 'متجر تجريبي' }, summary: {}, stats: {},
     products: [{ product_id: 'product-1', name: 'قميص', sku: 'SHIRT-1', stock_on_hand: 0, retail_price_minor: 50000 }] };
-  assert.deepEqual(await merchantAgentReply(env, context, 'اشترينا 500 قميص بمبلغ 150000 دج الساعة 3'), {
+  const purchaseProposal = await merchantAgentReply(env, context, 'اشترينا 500 قميص بمبلغ 150000 دج الساعة 3');
+  assert.match(currentAlgiersDateTime, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+01:00$/u);
+  assert.deepEqual(purchaseProposal, {
     message: 'سجّلت اقتراح شراء 500 قطعة بقيمة 150000 دج، راجع التفاصيل قبل التأكيد.',
-    proposedAction: { type: 'record_purchase', supplierName: 'مورد غير محدد', occurredAt: '2026-11-29T15:00:00+01:00',
+    proposedAction: { type: 'record_purchase', supplierName: 'مورد غير محدد', occurredAt: `${currentAlgiersDateTime.slice(0, 10)}T15:00:00+01:00`,
       items: [{ productId: 'product-1', quantity: 500, unitPriceMinor: 30000 }] },
   });
   assert.deepEqual(await merchantAgentReply(env, context, 'وصلني 150000 دج واشتريت بضاعة'), {
@@ -101,7 +107,7 @@ test('proposes one atomic create-and-purchase action for an explicitly priced pr
   const action = {
     type: 'create_product_and_purchase', name: 'جينز', description: '', sku: '', unitCode: 'قطعة',
     quantity: 500, unitCostMinor: 200000, wholesalePriceMinor: 200000, retailPriceMinor: 300000,
-    supplierName: 'مورد غير محدد', occurredAt: '2026-11-29T12:00:00+01:00',
+    supplierName: 'مورد غير محدد', occurredAt: '2025-04-16T12:00:00+01:00',
   };
   const result = await merchantAgentReply({ AI: { run: async (_model, input) => {
     systemPrompt = input.messages.find(message => message.role === 'system').content;
@@ -110,13 +116,38 @@ test('proposes one atomic create-and-purchase action for an explicitly priced pr
     }) };
   } } }, { store: { display_name: 'متجر' }, summary: {}, stats: {}, products: [] },
   'سجل 500 مشتريات دجينز بسعر الجملة 2000 دج وبسعر التجزئة 3000');
+  const currentAlgiersDateTime = systemPrompt.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+01:00/u)?.[0] || '';
+  assert.match(currentAlgiersDateTime, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+01:00$/u);
   assert.deepEqual(result, {
     message: 'المنتج غير موجود؛ أقترح إضافته وتسجيل شراء 500 قطعة، راجع الأسعار ثم وافق.',
-    proposedAction: action,
+    proposedAction: { ...action, occurredAt: `${currentAlgiersDateTime.slice(0, 16)}:00+01:00` },
   });
   assert.match(systemPrompt, /create_product_and_purchase/u);
   assert.match(systemPrompt, /catalog creation and the purchase are applied atomically/u);
   assert.match(systemPrompt, /1–3 complete, concise sentences/u);
+});
+
+test('uses the current Algiers time when the user supplies only a historical calendar date', async () => {
+  let systemPrompt = '';
+  const result = await merchantAgentReply({ AI: { run: async (_model, input) => {
+    systemPrompt = input.messages.find(message => message.role === 'system').content;
+    return { response: JSON.stringify({ type: 'action', message: 'أقترح تسجيل العملية بالتاريخ المحدد.', action: {
+      type: 'record_sale', occurredAt: '2025-04-16T00:00:00+01:00',
+      items: [{ productId: 'product-1', quantity: 1, unitPriceMinor: 50000 }],
+    } }) };
+  } } }, { store: { display_name: 'متجر' }, summary: {}, stats: {}, products: [] }, 'سجل بيع بتاريخ 2025-04-16');
+  const now = systemPrompt.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+01:00/u)?.[0] || '';
+  assert.equal(result.proposedAction.occurredAt, `2025-04-16T${now.slice(11, 16)}:00+01:00`);
+});
+
+test('preserves an explicitly requested historical date and time', async () => {
+  const action = { type: 'record_sale', occurredAt: '2025-04-16T14:35:00+01:00',
+    items: [{ productId: 'product-1', quantity: 1, unitPriceMinor: 50000 }] };
+  const result = await merchantAgentReply({ AI: { run: async () => ({ response: JSON.stringify({
+    type: 'action', message: 'أقترح تسجيل البيع بالتاريخ الذي حددته.', action,
+  }) }) } }, { store: { display_name: 'متجر' }, summary: {}, stats: {}, products: [] },
+  'سجل بيع بتاريخ 2025-04-16 الساعة 14:35');
+  assert.equal(result.proposedAction.occurredAt, '2025-04-16T14:35:00+01:00');
 });
 
 test('falls back instead of returning provider output explicitly truncated at the token limit', async () => {

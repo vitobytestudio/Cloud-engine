@@ -339,12 +339,70 @@ export function hasConfiguredAiProvider(env) {
   return PROVIDER_ORDER.some(provider => fleet[provider].length) || Boolean(env.AI?.run);
 }
 
+function algiersDateTimeParts(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date);
+  return Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
+}
+
+function currentAlgiersDateTime(date = new Date()) {
+  const parts = algiersDateTimeParts(date);
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}+01:00`;
+}
+
+function arabicIndicDigitsToLatin(value) {
+  return value.replace(/[٠-٩۰-۹]/gu, digit => String('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(digit) % 10));
+}
+
+function transactionDateReference(question) {
+  const text = arabicIndicDigitsToLatin(String(question || '').normalize('NFKC').toLowerCase());
+  const englishAndFrenchMonths = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre)';
+  const arabicMonths = '(?:جانفي|يناير|فيفري|فبراير|مارس|أفريل|ابريل|ماي|يونيو|جوان|يوليو|جويلية|أغسطس|اوت|سبتمبر|أكتوبر|اكتوبر|نوفمبر|ديسمبر)';
+  const namedMonthDate = new RegExp(`(?:\\d{1,2}(?:st|nd|rd|th)?\\s+${englishAndFrenchMonths}(?:\\s+(?:19|20)\\d{2})?|${englishAndFrenchMonths}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+(?:19|20)\\d{2})?|${englishAndFrenchMonths}\\s+(?:19|20)\\d{2})`, 'u').test(text)
+    || new RegExp(`(?:\\d{1,2}\\s*${arabicMonths}|${arabicMonths}\\s*\\d{1,2})`, 'u').test(text);
+  const absoluteDate = /(?:^|[^\d])(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})(?:$|[^\d])/u.test(text)
+    || /(?:\b(?:in|during|year)\s*|في سنة\s*|سنة\s*|عام\s*)(?:19|20)\d{2}\b/u.test(text)
+    || namedMonthDate;
+  const relativeOffset = /(?:بعد غد|بعد غداً|بعد غدا|بعد يومين|the day after tomorrow|après-demain|apres-demain)/u.test(text) ? 2
+    : /(?:أمس|امس|البارحة|البارح|yesterday|hier)/u.test(text) ? -1
+      : /(?:غداً|غدا|بكرة|غدوة|tomorrow|demain)/u.test(text) ? 1
+        : 0;
+  const relativeDate = relativeOffset !== 0 || /(?:اليوم|نهار اليوم|today|aujourd'hui|aujourd’hui)/u.test(text);
+  const vagueDateReference = /(?:الأسبوع الماضي|الاسبوع الماضي|الأسبوع القادم|الاسبوع القادم|الشهر الماضي|الشهر القادم|last week|next week|last month|next month|la semaine dernière|la semaine derniere|la semaine prochaine|le mois dernier|le mois prochain)/u.test(text);
+  const hasTime = /(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm|h)|(?:at|around|by|à)\s*\d{1,2}|(?:الساعة|ساعة|على الساعة|حوالي)\s*\d{1,2}|\d{1,2}\s*(?:صباحاً|صباحا|مساءً|مساء)|\d{1,2}\s*(?:o'clock|oclock))/u.test(text);
+  return { absoluteDate, relativeDate, relativeOffset, vagueDateReference, hasTime };
+}
+
+function defaultTransactionTimestamp(action, question) {
+  const reference = transactionDateReference(question);
+  const now = new Date();
+  const today = algiersDateTimeParts(now);
+  const proposedDate = new Date(action.occurredAt || '');
+  if (reference.absoluteDate && !reference.relativeDate && !reference.vagueDateReference && reference.hasTime) return action;
+  let targetDate = today;
+  if (reference.absoluteDate || reference.vagueDateReference) {
+    if (Number.isFinite(proposedDate.getTime())) targetDate = algiersDateTimeParts(proposedDate);
+  } else if (reference.relativeDate && reference.relativeOffset) {
+    const shifted = new Date(Date.UTC(Number(today.year), Number(today.month) - 1, Number(today.day) + reference.relativeOffset, 12));
+    targetDate = { year: String(shifted.getUTCFullYear()), month: String(shifted.getUTCMonth() + 1).padStart(2, '0'), day: String(shifted.getUTCDate()).padStart(2, '0') };
+  }
+  let clock = today;
+  if (reference.hasTime) {
+    const proposedDate = new Date(action.occurredAt || '');
+    if (Number.isFinite(proposedDate.getTime())) clock = algiersDateTimeParts(proposedDate);
+  }
+  return { ...action, occurredAt: `${targetDate.year}-${targetDate.month}-${targetDate.day}T${clock.hour}:${clock.minute}:00+01:00` };
+}
+
 function agentSystemPrompt(context) {
+  const now = currentAlgiersDateTime();
   const products = context.products.map(product => ({
     id: product.product_id, name: product.name, sku: product.sku || '', stock: product.stock_on_hand,
     price: product.retail_price_minor, wholesalePrice: product.wholesale_price_minor,
   }));
-  const system = `You are Sayyer's operations agent for the merchant ${context.store.display_name}. Understand Arabic (including Algerian Darija), English and French. Answer in the user's language in 1–3 complete, concise sentences; never leave a sentence unfinished. You may help with inventory, products, wholesale orders, purchases, sales, and dashboard analysis. You may update only the merchant-visible basic store profile (display name only; the dashboard identity is fixed to black, orange, and white) through update_store_settings; never request, inspect, infer, reveal, or change passwords/PINs, credentials, API keys, advanced security configuration, or account/security settings. Use only the supplied business facts; do not invent prices, stock, sales, or records. When the user asks for a supported write, propose an action but do not claim it has happened. The dashboard requires the merchant to approve every proposed change. Supported actions only: create_product with {name,description,sku,unitCode,stock,retailPriceMinor,wholesalePriceMinor,costPriceMinor}; create_product_and_purchase with {name,description,sku,unitCode,quantity,unitCostMinor,occurredAt,supplierName,retailPriceMinor,wholesalePriceMinor}; adjust_stock with {productId,delta,note}; update_product with {productId,name,description,sku,unitCode,retailPriceMinor,wholesalePriceMinor,costPriceMinor}; archive_product with {productId}; record_sale with {items:[{productId,quantity,unitPriceMinor}],occurredAt,note}; record_purchase with those fields plus supplierName; void_sale and void_purchase with {recordId} to cancel an existing record by its exact ID; update_store_settings with {displayName} for the business name only; the agent cannot alter dashboard identity or account security settings. Treat deleting a product as archiving it so historical transaction records remain intact. Treat deleting a sale or purchase as voiding it; explain that it stays in the audit history and that stock is reversed where safe. Only propose voiding when the user clearly identifies the exact record; ask if ambiguous. For correcting a sale or purchase, explain that the auditable workflow is to void the exact old record and then create a corrected replacement; perform each stage as a separate proposal and wait for the merchant's confirmation at both stages. For sales and purchases, use only products matched unambiguously from supplied product facts and include every quantity and price that the merchant explicitly provided; never infer values or operation type. If a requested purchase product is absent from the supplied catalog, and the merchant explicitly gives its name, quantity, purchase unit price, and retail price, propose create_product_and_purchase so catalog creation and the purchase are applied atomically after approval. In a clear purchase request, an explicitly stated wholesale price is the purchase unit price; use it for unitCostMinor and also wholesalePriceMinor. If the merchant provides separate purchase and wholesale prices, preserve each separately. If any required value or its meaning is ambiguous, ask one concise clarifying question and propose no action. Never say the purchase is recorded before approval. Currency is DZD and all prices in action JSON are integer minor units (centimes), converting an explicitly stated whole-DZD amount to centimes. If a total is stated but item unit prices are omitted, only derive unit prices when the total divides exactly by total quantity; otherwise ask for clarification. For times, interpret clock times in Africa/Algiers; when no calendar date is stated use today's date only if context clearly implies today, otherwise ask. Put ISO-8601 timestamps with an explicit +01:00 offset. If no action is requested, return {"type":"text","message":"..."}. If a supported change is requested, return exactly one JSON object: {"type":"action","message":"...","action":{"type":"create_product"|"create_product_and_purchase"|"adjust_stock"|"update_product"|"archive_product"|"record_sale"|"record_purchase"|"void_sale"|"void_purchase"|"update_store_settings",...}}. Never emit actions for advanced security or account settings.\nBusiness facts: ${JSON.stringify(context.summary)}\nProducts: ${JSON.stringify(products)}`;
+  const system = `You are Sayyer's operations agent for the merchant ${context.store.display_name}. Understand Arabic (including Algerian Darija), English and French. Answer in the user's language in 1–3 complete, concise sentences; never leave a sentence unfinished. You may help with inventory, products, wholesale orders, purchases, sales, and dashboard analysis. You may update only the merchant-visible basic store profile (display name only; the dashboard identity is fixed to black, orange, and white) through update_store_settings; never request, inspect, infer, reveal, or change passwords/PINs, credentials, API keys, advanced security configuration, or account/security settings. Use only the supplied business facts; do not invent prices, stock, sales, or records. When the user asks for a supported write, propose an action but do not claim it has happened. The dashboard requires the merchant to approve every proposed change. Supported actions only: create_product with {name,description,sku,unitCode,stock,retailPriceMinor,wholesalePriceMinor,costPriceMinor}; create_product_and_purchase with {name,description,sku,unitCode,quantity,unitCostMinor,occurredAt,supplierName,retailPriceMinor,wholesalePriceMinor}; adjust_stock with {productId,delta,note}; update_product with {productId,name,description,sku,unitCode,retailPriceMinor,wholesalePriceMinor,costPriceMinor}; archive_product with {productId}; record_sale with {items:[{productId,quantity,unitPriceMinor}],occurredAt,note}; record_purchase with those fields plus supplierName; void_sale and void_purchase with {recordId} to cancel an existing record by its exact ID; update_store_settings with {displayName} for the business name only; the agent cannot alter dashboard identity or account security settings. Treat deleting a product as archiving it so historical transaction records remain intact. Treat deleting a sale or purchase as voiding it; explain that it stays in the audit history and that stock is reversed where safe. Only propose voiding when the user clearly identifies the exact record; ask if ambiguous. For correcting a sale or purchase, explain that the auditable workflow is to void the exact old record and then create a corrected replacement; perform each stage as a separate proposal and wait for the merchant's confirmation at both stages. For sales and purchases, use only products matched unambiguously from supplied product facts and include every quantity and price that the merchant explicitly provided; never infer values or operation type. If a requested purchase product is absent from the supplied catalog, and the merchant explicitly gives its name, quantity, purchase unit price, and retail price, propose create_product_and_purchase so catalog creation and the purchase are applied atomically after approval. In a clear purchase request, an explicitly stated wholesale price is the purchase unit price; use it for unitCostMinor and also wholesalePriceMinor. If the merchant provides separate purchase and wholesale prices, preserve each separately. If any required value or its meaning is ambiguous, ask one concise clarifying question and propose no action. Never say the purchase is recorded before approval. Currency is DZD and all prices in action JSON are integer minor units (centimes), converting an explicitly stated whole-DZD amount to centimes. If a total is stated but item unit prices are omitted, only derive unit prices when the total divides exactly by total quantity; otherwise ask for clarification. Current date and time in Africa/Algiers is ${now}. For a new sale or purchase when the user gives no date or time, default to this current date and time; never guess a year from memory or use a stale year such as 2025. If the user gives a clock time but no date, use today's date in Africa/Algiers. If the user gives an explicit date or relative day, honor it. Interpret clock times in Africa/Algiers and put ISO-8601 timestamps with an explicit +01:00 offset. If no action is requested, return {"type":"text","message":"..."}. If a supported change is requested, return exactly one JSON object: {"type":"action","message":"...","action":{"type":"create_product"|"create_product_and_purchase"|"adjust_stock"|"update_product"|"archive_product"|"record_sale"|"record_purchase"|"void_sale"|"void_purchase"|"update_store_settings",...}}. Never emit actions for advanced security or account settings.\nBusiness facts: ${JSON.stringify(context.summary)}\nProducts: ${JSON.stringify(products)}`;
   return system;
 }
 
@@ -354,7 +412,12 @@ export async function merchantAgentReply(env, context, question, history = []) {
   const system = agentSystemPrompt(context);
   const messages = [{ role: 'system', content: system }, ...history, { role: 'user', content: question }];
   const completion = await requestCompletion(env, fleet, messages);
-  return completion ? parseActionEnvelope(completion) : { error: 'agent_temporarily_unavailable' };
+  if (!completion) return { error: 'agent_temporarily_unavailable' };
+  const result = parseActionEnvelope(completion);
+  if (result.proposedAction && ['create_product_and_purchase', 'record_purchase', 'record_sale'].includes(result.proposedAction.type)) {
+    return { ...result, proposedAction: defaultTransactionTimestamp(result.proposedAction, question) };
+  }
+  return result;
 }
 
 export async function merchantAgentAudioReply(env, context, bytes, mimeType, history = []) {
