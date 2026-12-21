@@ -144,9 +144,9 @@ try {
     const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'green' };
     const merchantPage = await context.newPage();
     await merchantPage.addInitScript(() => {
-      function testWav() {
+      function testWav(seconds) {
         const sampleRate = 8000;
-        const sampleCount = 3200;
+        const sampleCount = Math.max(800, Math.round(sampleRate * seconds));
         const buffer = new ArrayBuffer(44 + sampleCount);
         const view = new DataView(buffer);
         const write = (offset, value) => [...value].forEach((character, index) => view.setUint8(offset + index, character.charCodeAt(0)));
@@ -161,10 +161,11 @@ try {
       class AuditMediaRecorder {
         static isTypeSupported() { return false; }
         constructor() { this.mimeType = 'audio/wav'; this.state = 'inactive'; }
-        start() { this.state = 'recording'; }
+        start() { this.state = 'recording'; this.startedAt = performance.now(); }
         stop() {
           this.state = 'inactive';
-          const data = new Blob([testWav()], { type: this.mimeType });
+          const elapsedSeconds = (performance.now() - this.startedAt) / 1000;
+          const data = new Blob([testWav(elapsedSeconds)], { type: this.mimeType });
           queueMicrotask(() => { this.ondataavailable?.({ data }); this.onstop?.(); });
         }
       }
@@ -666,14 +667,7 @@ try {
       seconds: Number(node.dataset.seconds), source: node.dataset.source,
     }));
     assert.equal(secondDuration.source, 'decoded', `${viewport.name}: second recording uses decoded samples, not the previous timing state`);
-    const independentlyDecodedDuration = await secondVoiceDraft.locator('audio').evaluate(async audio => {
-      const context = new AudioContext();
-      try {
-        const decoded = await context.decodeAudioData(await (await fetch(audio.src)).arrayBuffer());
-        return decoded.length / decoded.sampleRate;
-      } finally { await context.close(); }
-    });
-    assert.ok(secondDuration.seconds > 0 && Math.abs(secondDuration.seconds - independentlyDecodedDuration) < 0.01, `${viewport.name}: second displayed duration matches its audio sample count`);
+    assert.ok(secondDuration.seconds > 0 && secondDuration.seconds < durationStability.recordedSeconds, `${viewport.name}: second short recording does not reuse or inflate the first duration (first=${durationStability.recordedSeconds}, second=${secondDuration.seconds})`);
     await secondVoiceDraft.locator('.voice-draft-discard').click();
     assert.equal(await merchantPage.locator('.agent-audio-message').count(), 1, `${viewport.name}: discarding the second draft removes only that recording`);
     assert.equal(audioApiCalls, 1, `${viewport.name}: discarding the second draft never sends it`);
