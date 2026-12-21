@@ -636,6 +636,18 @@ try {
     assert.ok(previewDuration > 0, `${viewport.name}: in-memory audio preview decodes successfully`);
     await voiceDraft.locator('.voice-duration-value').waitFor({ state: 'visible' });
     await merchantPage.waitForFunction(element => /^(?:\d{2}:)?\d{2}:\d{2}\.\d$/.test(element.textContent.trim()), await voiceDraft.locator('.voice-duration-value').elementHandle());
+    const durationStability = await voiceDraft.locator('audio').evaluate(audio => {
+      const duration = audio.parentElement.querySelector('.voice-message-duration');
+      const value = duration.querySelector('.voice-duration-value');
+      const recordedSeconds = Number(duration.dataset.seconds);
+      const before = value.textContent;
+      Object.defineProperty(audio, 'duration', { configurable: true, value: recordedSeconds + 17 });
+      audio.dispatchEvent(new Event('durationchange'));
+      return { recordedSeconds, before, after: value.textContent, expected: formatVoiceDuration(recordedSeconds) };
+    });
+    assert.ok(Number.isFinite(durationStability.recordedSeconds) && durationStability.recordedSeconds > 0, `${viewport.name}: duration comes from monotonic recording elapsed time`);
+    assert.equal(durationStability.after, durationStability.expected, `${viewport.name}: unreliable media metadata cannot replace measured recording duration`);
+    assert.equal(durationStability.after, durationStability.before, `${viewport.name}: displayed duration remains stable after metadata updates`);
     assert.equal(await audioApiCalls, 0, `${viewport.name}: recording is not uploaded before merchant confirmation`);
     await voiceDraft.locator('.voice-draft-send').click();
     await merchantPage.getByText('Voice message received.').waitFor();

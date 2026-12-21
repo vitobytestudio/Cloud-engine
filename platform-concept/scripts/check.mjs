@@ -197,7 +197,7 @@ assert.match(merchantJs, /if \(offlineMode && action\.type === 'update_store_set
 assert.match(merchantServiceWorker, /request\.method !== 'GET' \|\| url\.pathname\.startsWith\('\/api\/'\)/, 'service worker never caches API or mutation requests');
 assert.match(merchantServiceWorker, /sayyer-merchant-shell-v8/, 'the merchant shell cache is versioned when app-shell assets change');
 assert.match(merchantServiceWorker, /new Request\(request, \{ cache: 'no-store' \}\)[\s\S]*?await cache\.put\(cacheKey, response\.clone\(\)\);[\s\S]*?cache\.match\(cacheKey\)/, 'online shell requests bypass stale HTTP cache and refresh the offline cache');
-assert.match(merchantHtml, /merchant\.js\?v=voice-duration-tenths-1/, 'voice duration update uses a fresh merchant script URL');
+assert.match(merchantHtml, /merchant\.js\?v=voice-duration-actual-2/, 'voice duration update uses a fresh merchant script URL');
 assert.match(merchantHtml, /id="merchantPassword"[\s\S]*id="offlinePassword"[\s\S]*autocomplete="current-password"/, 'the same account password opens the cloud session and the local cached workspace');
 assert.match(merchantJs, /deriveOfflinePasswordVerifier\(cloudPassword, salt\)[\s\S]*scheme: 'cloud-password-v1'/, 'the cloud password is stored locally only as a salted verifier');
 assert.match(merchantJs, /const overviewLoaded = await loadOverview\(\);[\s\S]*saveOfflineAuth\(payload\.store, cloudPassword\)/, 'successful cloud sign-in caches workspace data and saves the same password verifier');

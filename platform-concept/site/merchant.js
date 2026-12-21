@@ -33,7 +33,6 @@ const tableRecords = { inventory: [], sales: [], purchases: [], stock: [] };
 let posSaleMode = 'retail';
 let posPendingReceipt = null;
 const posCart = new Map();
-let recordingStartedAt = 0;
 let recordingMonotonicStartedAt = 0;
 let recordingMonotonicStoppedAt = 0;
 let recordingClock = 0;
@@ -1626,7 +1625,7 @@ function addAudioMessage(blob, draft = false, recordedSeconds = null) {
   if (fallbackDuration !== null) duration.dataset.seconds = String(fallbackDuration);
   duration.append(durationLabel, document.createTextNode(' · '), durationValue);
   const updateMediaDuration = () => {
-    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    if (fallbackDuration !== null || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
     durationValue.textContent = formatVoiceDuration(audio.duration);
     duration.dataset.seconds = String(audio.duration);
   };
@@ -2008,23 +2007,34 @@ async function startVoice() {
     mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     audioChunks = [];
     mediaRecorder.ondataavailable = event => { if (event.data.size) audioChunks.push(event.data); };
+    mediaRecorder.onstart = () => {
+      if (recordingMonotonicStoppedAt) return;
+      recordingMonotonicStartedAt = performance.now();
+      clearInterval(recordingClock);
+      recordingClock = setInterval(() => {
+        const seconds = Math.floor((performance.now() - recordingMonotonicStartedAt) / 1000);
+        $('#voiceStatus').textContent = `يسجل الآن · ${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')} — اضغط للإيقاف والاستماع قبل الإرسال.`;
+      }, 250);
+    };
     mediaRecorder.onstop = async () => {
       stream.getTracks().forEach(track => track.stop());
       clearInterval(recordingClock); $('#voiceButton').classList.remove('recording');
       $('#voiceButton').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"></path></svg>';
       $('#voiceButton').setAttribute('aria-label', 'تسجيل رسالة صوتية');
       const recordingEndedAt = recordingMonotonicStoppedAt || performance.now();
-      const recordedSeconds = Math.max(0, (recordingEndedAt - recordingMonotonicStartedAt) / 1000);
+      const recordingStartedAt = recordingMonotonicStartedAt || recordingEndedAt;
+      const recordedSeconds = Math.max(0, (recordingEndedAt - recordingStartedAt) / 1000);
+      recordingMonotonicStartedAt = 0;
       recordingMonotonicStoppedAt = 0;
       const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' }); audioChunks = [];
       if (!blob.size || blob.size > 8 * 1024 * 1024) { $('#voiceStatus').textContent = 'الرسالة الصوتية فارغة أو أكبر من الحد المسموح.'; return; }
       prepareAudioDraft(blob, recordedSeconds);
     };
-    mediaRecorder.start(); recordingStartedAt = Date.now(); recordingMonotonicStartedAt = performance.now(); recordingMonotonicStoppedAt = 0; $('#voiceButton').classList.add('recording');
+    mediaRecorder.start(); recordingMonotonicStartedAt = performance.now(); recordingMonotonicStoppedAt = 0; $('#voiceButton').classList.add('recording');
     $('#voiceButton').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg>';
     $('#voiceButton').setAttribute('aria-label', 'إيقاف التسجيل');
     $('#voiceStatus').textContent = 'يسجل الآن · ٠:٠٠ — اضغط للإيقاف والاستماع قبل الإرسال.';
-    recordingClock = setInterval(() => { const seconds = Math.floor((Date.now() - recordingStartedAt) / 1000); $('#voiceStatus').textContent = `يسجل الآن · ${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')} — اضغط للإيقاف والاستماع قبل الإرسال.`; }, 1000);
+    recordingClock = 0;
   } catch (error) {
     const name = error?.name;
     const message = name === 'NotAllowedError' || name === 'SecurityError'
