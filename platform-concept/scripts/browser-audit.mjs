@@ -445,9 +445,9 @@ try {
     await quantityInput.fill('4');
     await quantityInput.dispatchEvent('change');
     assert.equal(await quantityInput.inputValue(), '4', `${viewport.name}: sale quantity can be entered directly`);
-    await quantityInput.fill('3');
+    await quantityInput.fill('2');
     await quantityInput.dispatchEvent('change');
-    assert.equal(await merchantPage.locator('#posCartItems .pos-qty-input').inputValue(), '3', `${viewport.name}: directly entered quantity updates the invoice line`);
+    assert.equal(await merchantPage.locator('#posCartItems .pos-qty-input').inputValue(), '2', `${viewport.name}: directly entered quantity updates the invoice line`);
     assert.equal(await merchantPage.locator('#posProductGrid .pos-card-qty-controls button').count(), 2, `${viewport.name}: each selected product exposes plus and minus controls`);
     await merchantPage.locator('#posWholesaleMode').click();
     await merchantPage.locator('#posCartItems .pos-qty-controls button:last-of-type').click();
