@@ -189,9 +189,9 @@ test('transcribes voice with fast Whisper first, then passes text and history to
     assert.equal(calls.length, 2, 'one ASR request and one text response request');
     assert.match(calls[0].url, /api\.groq\.com\/openai\/v1\/audio\/transcriptions/u);
     assert.equal(calls[0].init.body.get('model'), 'whisper-large-v3-turbo');
-    assert.equal(calls[0].init.body.get('temperature'), '0', 'transcription keeps deterministic decoding');
     assert.equal(calls[0].init.body.has('language'), false, 'Whisper still detects French, English, or Arabic instead of forcing one language');
     const transcriptionHint = calls[0].init.body.get('prompt');
+    assert.ok(transcriptionHint.length < 700, 'context hints stay small to preserve the fast transcription path');
     assert.match(transcriptionHint, /Algerian Darija\/Arabic, French, English/u, 'transcription preserves language auto-detection and dialect context');
     assert.match(transcriptionHint, /قهوة السهرة الكولومبية/u, 'the fast transcription request receives a product-name glossary');
     assert.equal(transcriptionHint.match(/قهوة السهرة الكولومبية/gu)?.length, 1, 'duplicate catalog names do not inflate the prompt');

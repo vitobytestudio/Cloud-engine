@@ -34,6 +34,7 @@ let posSaleMode = 'retail';
 let posPendingReceipt = null;
 const posCart = new Map();
 let recordingStartedAt = 0;
+let recordingMonotonicStartedAt = 0;
 let recordingClock = 0;
 const voiceObjectUrls = new Set();
 let agentHistory = [];
@@ -1611,7 +1612,7 @@ function formatVoiceDuration(seconds) {
   return hours ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`
     : `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
 }
-function addAudioMessage(blob, draft = false) {
+function addAudioMessage(blob, draft = false, recordedSeconds = null) {
   const wrapper = document.createElement('div'); wrapper.className = 'agent-message agent-user agent-audio-message';
   const bubble = document.createElement('div'); bubble.className = 'voice-message-bubble';
   const title = document.createElement('span'); title.className = 'voice-message-title'; title.textContent = 'رسالتك الصوتية';
@@ -1619,14 +1620,20 @@ function addAudioMessage(blob, draft = false) {
   audio.setAttribute('aria-label', 'استمع إلى رسالتك الصوتية');
   const duration = document.createElement('small'); duration.className = 'voice-message-duration';
   const durationLabel = document.createElement('span'); durationLabel.className = 'voice-duration-label'; durationLabel.textContent = 'المدة';
-  const durationValue = document.createElement('span'); durationValue.className = 'voice-duration-value'; durationValue.textContent = 'جارٍ تحميل المدة…';
+  const durationValue = document.createElement('span'); durationValue.className = 'voice-duration-value';
+  const fallbackDuration = Number.isFinite(recordedSeconds) && recordedSeconds >= 0 ? recordedSeconds : null;
+  durationValue.textContent = fallbackDuration === null ? 'جارٍ تحميل المدة…' : formatVoiceDuration(fallbackDuration);
+  if (fallbackDuration !== null) duration.dataset.seconds = String(fallbackDuration);
   duration.append(durationLabel, document.createTextNode(' · '), durationValue);
-  audio.addEventListener('loadedmetadata', () => {
+  const updateMediaDuration = () => {
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
     durationValue.textContent = formatVoiceDuration(audio.duration);
     duration.dataset.seconds = String(audio.duration);
-  }, { once: true });
+  };
+  audio.addEventListener('loadedmetadata', updateMediaDuration);
+  audio.addEventListener('durationchange', updateMediaDuration);
   audio.addEventListener('error', () => {
-    durationValue.textContent = '—';
+    if (fallbackDuration === null) durationValue.textContent = '—';
     toast('تعذّر تشغيل التسجيل الصوتي في هذا المتصفح.', true);
   }, { once: true });
   const url = URL.createObjectURL(blob); voiceObjectUrls.add(url); audio.src = url;
@@ -1653,8 +1660,8 @@ function discardAudioDraft() {
   pendingAudioDraft = null; $('#voiceButton').disabled = false;
   $('#voiceStatus').textContent = 'تم حذف التسجيل الصوتي.';
 }
-function prepareAudioDraft(blob) {
-  pendingAudioDraft = addAudioMessage(blob, true);
+function prepareAudioDraft(blob, recordedSeconds = null) {
+  pendingAudioDraft = addAudioMessage(blob, true, recordedSeconds);
   $('#voiceButton').disabled = true;
   $('#voiceStatus').textContent = 'استمع إلى التسجيل، ثم أرسله أو احذفه.';
 }
@@ -2013,11 +2020,12 @@ async function startVoice() {
       clearInterval(recordingClock); $('#voiceButton').classList.remove('recording');
       $('#voiceButton').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"></path></svg>';
       $('#voiceButton').setAttribute('aria-label', 'تسجيل رسالة صوتية');
+      const recordedSeconds = Math.max(0, (performance.now() - recordingMonotonicStartedAt) / 1000);
       const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' }); audioChunks = [];
       if (!blob.size || blob.size > 8 * 1024 * 1024) { $('#voiceStatus').textContent = 'الرسالة الصوتية فارغة أو أكبر من الحد المسموح.'; return; }
-      prepareAudioDraft(blob);
+      prepareAudioDraft(blob, recordedSeconds);
     };
-    mediaRecorder.start(); recordingStartedAt = Date.now(); $('#voiceButton').classList.add('recording');
+    mediaRecorder.start(); recordingStartedAt = Date.now(); recordingMonotonicStartedAt = performance.now(); $('#voiceButton').classList.add('recording');
     $('#voiceButton').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg>';
     $('#voiceButton').setAttribute('aria-label', 'إيقاف التسجيل');
     $('#voiceStatus').textContent = 'يسجل الآن · ٠:٠٠ — اضغط للإيقاف والاستماع قبل الإرسال.';

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sayyer-merchant-shell-v6';
+const CACHE_NAME = 'sayyer-merchant-shell-v7';
 const SHELL = [
   '/merchant.html', '/merchant.css', '/merchant-template.css', '/merchant-agent-ui.css',
   '/voice-preview.css', '/merchant-pos.css', '/operation-history.css', '/merchant-i18n.css',
@@ -39,13 +39,14 @@ self.addEventListener('fetch', event => {
   if (SHELL.includes(url.pathname) || /\.(?:woff2|svg|png|jpg|jpeg)$/u.test(url.pathname)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
-      const cached = await cache.match(request);
-      if (cached) return cached;
       try {
         const response = await fetch(request);
-        if (response.ok && response.type === 'basic') await cache.put(request, response.clone());
-        return response;
-      } catch { return Response.error(); }
+        if (response.ok && response.type === 'basic') {
+          await cache.put(request, response.clone());
+          return response;
+        }
+        return (await cache.match(request)) || response;
+      } catch { return (await cache.match(request)) || Response.error(); }
     })());
   }
 });

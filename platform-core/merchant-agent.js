@@ -234,8 +234,8 @@ async function requestCompletion(env, fleet, messages) {
 
 function transcriptionPrompt(context = {}) {
   const names = [...new Set((Array.isArray(context.products) ? context.products : [])
-    .map(product => typeof product?.name === 'string' ? product.name.replace(/[\u0000-\u001f\u007f]/gu, '').trim().slice(0, 36) : '')
-    .filter(name => name.length >= 2))].slice(0, 12);
+    .map(product => typeof product?.name === 'string' ? product.name.replace(/[\u0000-\u001f\u007f]/gu, '').trim().slice(0, 30) : '')
+    .filter(name => name.length >= 2))].slice(0, 8);
   const glossary = names.length ? ` Catalog names for spelling only (include only when clearly spoken): ${names.join('، ')}.` : '';
   return `Transcribe verbatim in the language or languages spoken. The speaker may use Algerian Darija/Arabic, French, English, or switch between them. Do not translate, summarize, correct, or answer. Preserve names, quantities, dates, currency, and units exactly.${glossary}`;
 }
@@ -261,7 +261,6 @@ async function transcribeGroq(credential, bytes, mimeType, prompt) {
   const form = new FormData();
   form.set('model', 'whisper-large-v3-turbo');
   form.set('response_format', 'json');
-  form.set('temperature', '0');
   form.set('prompt', prompt);
   form.set('file', new Blob([bytes], { type: mimeType }), `voice.${mimeType.split('/')[1]?.replace(/[^a-z0-9]/giu, '') || 'webm'}`);
   const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
