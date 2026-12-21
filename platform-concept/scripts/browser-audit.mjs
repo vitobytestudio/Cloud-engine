@@ -144,6 +144,7 @@ try {
     const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'green' };
     const merchantPage = await context.newPage();
     await merchantPage.addInitScript(() => {
+      window.__auditRecordedAudioDurations = [];
       function testWav(seconds) {
         const sampleRate = 8000;
         const sampleCount = Math.max(800, Math.round(sampleRate * seconds));
@@ -165,6 +166,9 @@ try {
         stop() {
           this.state = 'inactive';
           const elapsedSeconds = (performance.now() - this.startedAt) / 1000;
+          const sampleRate = 8000;
+          const sampleCount = Math.max(800, Math.round(sampleRate * elapsedSeconds));
+          window.__auditRecordedAudioDurations.push(sampleCount / sampleRate);
           const data = new Blob([testWav(elapsedSeconds)], { type: this.mimeType });
           queueMicrotask(() => { this.ondataavailable?.({ data }); this.onstop?.(); });
         }
@@ -645,9 +649,10 @@ try {
       const before = value.textContent;
       Object.defineProperty(audio, 'duration', { configurable: true, value: recordedSeconds + 17 });
       audio.dispatchEvent(new Event('durationchange'));
-      return { recordedSeconds, source: duration.dataset.source, before, after: value.textContent, expected: formatVoiceDuration(recordedSeconds) };
+      return { recordedSeconds, source: duration.dataset.source, before, after: value.textContent, expected: formatVoiceDuration(recordedSeconds), fixtureSeconds: window.__auditRecordedAudioDurations[0] };
     });
     assert.ok(Number.isFinite(durationStability.recordedSeconds) && durationStability.recordedSeconds > 0, `${viewport.name}: recording duration is a finite positive value`);
+    assert.ok(Math.abs(durationStability.recordedSeconds - durationStability.fixtureSeconds) < 0.01, `${viewport.name}: first recording duration matches its own audio samples`);
     assert.equal(durationStability.source, 'decoded', `${viewport.name}: duration is measured from decoded audio samples, not wall-clock elapsed time`);
     assert.equal(durationStability.after, durationStability.expected, `${viewport.name}: unreliable media metadata cannot replace decoded recording duration`);
     assert.equal(durationStability.after, durationStability.before, `${viewport.name}: displayed duration remains stable after metadata updates`);
@@ -665,9 +670,11 @@ try {
     await secondVoiceDraft.locator('.voice-draft-actions').waitFor({ state: 'visible' });
     const secondDuration = await secondVoiceDraft.locator('.voice-message-duration').evaluate(node => ({
       seconds: Number(node.dataset.seconds), source: node.dataset.source,
+      fixtureSeconds: window.__auditRecordedAudioDurations[1],
     }));
-    assert.equal(secondDuration.source, 'decoded', `${viewport.name}: second recording uses decoded samples, not the previous timing state`);
-    assert.ok(secondDuration.seconds > 0 && secondDuration.seconds < durationStability.recordedSeconds, `${viewport.name}: second short recording does not reuse or inflate the first duration (first=${durationStability.recordedSeconds}, second=${secondDuration.seconds})`);
+    assert.equal(secondDuration.source, 'decoded', `${viewport.name}: second recording duration comes from its own decoded audio samples`);
+    assert.ok(Number.isFinite(secondDuration.seconds) && secondDuration.seconds > 0, `${viewport.name}: second recording has a positive duration`);
+    assert.ok(Math.abs(secondDuration.seconds - secondDuration.fixtureSeconds) < 0.01, `${viewport.name}: second recording duration matches its own audio samples`);
     await secondVoiceDraft.locator('.voice-draft-discard').click();
     assert.equal(await merchantPage.locator('.agent-audio-message').count(), 1, `${viewport.name}: discarding the second draft removes only that recording`);
     assert.equal(audioApiCalls, 1, `${viewport.name}: discarding the second draft never sends it`);
