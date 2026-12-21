@@ -440,7 +440,14 @@ try {
     assert.equal(catalogInvoiceOrder, true, `${viewport.name}: sale invoice is arranged below the product catalog`);
     await merchantPage.locator('#posProductGrid .pos-add-product').first().click();
     await merchantPage.locator('#posProductGrid .pos-card-qty-controls button:last-of-type').click();
-    assert.equal(await merchantPage.locator('#posCartItems .pos-qty-value').innerText(), '2', `${viewport.name}: tapping a product and its plus control updates the invoice quantity`);
+    assert.equal(await merchantPage.locator('#posCartItems .pos-qty-input').inputValue(), '2', `${viewport.name}: tapping a product and its plus control updates the invoice quantity`);
+    const quantityInput = merchantPage.locator('#posCartItems .pos-qty-input');
+    await quantityInput.fill('4');
+    await quantityInput.dispatchEvent('change');
+    assert.equal(await quantityInput.inputValue(), '4', `${viewport.name}: sale quantity can be entered directly`);
+    await quantityInput.fill('3');
+    await quantityInput.dispatchEvent('change');
+    assert.equal(await merchantPage.locator('#posCartItems .pos-qty-input').inputValue(), '3', `${viewport.name}: directly entered quantity updates the invoice line`);
     assert.equal(await merchantPage.locator('#posProductGrid .pos-card-qty-controls button').count(), 2, `${viewport.name}: each selected product exposes plus and minus controls`);
     await merchantPage.locator('#posWholesaleMode').click();
     await merchantPage.locator('#posCartItems .pos-qty-controls button:last-of-type').click();
@@ -449,6 +456,19 @@ try {
     await merchantPage.locator('#posCompleteSale').click();
     assert.equal(await merchantPage.locator('#productDialog').isVisible(), true, `${viewport.name}: sale asks for final confirmation`);
     assert.equal(await merchantPage.locator('#productDialog input[name="quantity_0"]').evaluate(input => input.readOnly), true, `${viewport.name}: checkout needs no manual quantity re-entry`);
+    const saleDateInput = merchantPage.locator('#productDialog input[name="occurredAt"]');
+    assert.equal(await saleDateInput.getAttribute('type'), 'datetime-local', `${viewport.name}: sale confirmation exposes an editable date and time`);
+    assert.equal(await saleDateInput.isEditable(), true, `${viewport.name}: default sale date and time remain editable`);
+    const defaultSaleDate = await saleDateInput.inputValue();
+    const currentLocalMinute = await merchantPage.evaluate(() => {
+      const now = new Date();
+      const part = value => String(value).padStart(2, '0');
+      return `${now.getFullYear()}-${part(now.getMonth() + 1)}-${part(now.getDate())}T${part(now.getHours())}:${part(now.getMinutes())}`;
+    });
+    assert.equal(defaultSaleDate, currentLocalMinute, `${viewport.name}: sale date and time default to the current local time`);
+    const editedSaleDate = '2026-02-01T12:34';
+    await saleDateInput.fill(editedSaleDate);
+    const expectedEditedSaleIso = await merchantPage.evaluate(value => new Date(`${value}:00`).toISOString(), editedSaleDate);
     await merchantPage.locator('#productForm button[type="submit"]').click();
     await merchantPage.locator('#posReceiptSaved').waitFor({ state: 'visible' });
     assert.match(await merchantPage.locator('#posReceiptId').innerText(), /^[a-f0-9]{8}$/iu, `${viewport.name}: saved invoice reference is shown`);
@@ -457,6 +477,8 @@ try {
     assert.equal(invoiceBatchRequests.length, 2, `${viewport.name}: a 409 revision conflict is retried once against the latest revision`);
     assert.equal(invoiceBatchRequests[0].invoices[0].invoiceId, invoiceBatchRequests[1].invoices[0].invoiceId, `${viewport.name}: invoice idempotency key remains stable across conflict retry`);
     assert.equal(invoiceBatchRequests[0].invoices[0].customerType, 'wholesale', `${viewport.name}: POS sale type is preserved in the queued invoice payload`);
+    assert.equal(invoiceBatchRequests[0].invoices[0].occurredAt, expectedEditedSaleIso, `${viewport.name}: edited sale date and time are saved in the invoice payload`);
+    assert.equal(invoiceBatchRequests[0].invoices[0].items[0].quantity, 3, `${viewport.name}: directly entered quantity is preserved in the saved sale`);
     assert.equal(invoiceBatchRequests[0].baseRevision, 100, `${viewport.name}: first invoice attempt uses its captured base revision`);
     assert.equal(invoiceBatchRequests[1].baseRevision, 101, `${viewport.name}: retry rebases onto the conflicting server revision`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="history"]').click());
@@ -565,6 +587,15 @@ try {
     }
     await merchantPage.locator('#agentNewConversation').click();
     await merchantPage.locator('#agentWelcome').waitFor({ state: 'visible' });
+    const thinkingMessage = await merchantPage.evaluate(() => {
+      const message = addThinkingMessage();
+      return { initialStage: message.querySelector('.agent-thinking').dataset.stage, label: message.querySelector('.agent-thinking-label').textContent };
+    });
+    assert.equal(thinkingMessage.initialStage, '0', `${viewport.name}: agent thinking indicator starts at the understanding stage`);
+    assert.ok(thinkingMessage.label.length > 0, `${viewport.name}: thinking status includes a readable stage label`);
+    await merchantPage.waitForTimeout(1600);
+    assert.equal(await merchantPage.locator('.agent-pending .agent-thinking').getAttribute('data-stage'), '1', `${viewport.name}: agent thinking indicator advances through its review stage`);
+    await merchantPage.evaluate(() => removeThinkingMessage(document.querySelector('.agent-pending')));
     let audioApiCalls = 0;
     await merchantPage.route('**/api/merchant/agent/audio', async route => {
       audioApiCalls += 1;
@@ -586,6 +617,8 @@ try {
       setTimeout(() => resolve(audio.duration), 5000);
     }));
     assert.ok(previewDuration > 0, `${viewport.name}: in-memory audio preview decodes successfully`);
+    await voiceDraft.locator('.voice-duration-value').waitFor({ state: 'visible' });
+    await merchantPage.waitForFunction(element => /^\d{2}:\d{2}(?::\d{2})?$/.test(element.textContent.trim()), await voiceDraft.locator('.voice-duration-value').elementHandle());
     assert.equal(await audioApiCalls, 0, `${viewport.name}: recording is not uploaded before merchant confirmation`);
     await voiceDraft.locator('.voice-draft-send').click();
     await merchantPage.getByText('Voice message received.').waitFor();

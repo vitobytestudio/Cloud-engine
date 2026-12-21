@@ -1320,6 +1320,22 @@ function changePosQuantity(productId, delta) {
   posCart.set(productId, { quantity: next });
   renderPosCart();
 }
+function setPosQuantity(productId, value, input) {
+  const product = workspaceProducts.find(item => item.product_id === productId);
+  const previous = posCart.get(productId)?.quantity || 1;
+  const quantity = Number(value);
+  const available = Number(product?.stock_on_hand || 0);
+  if (!product || !Number.isSafeInteger(quantity) || quantity < 1) {
+    input.value = String(previous);
+    return toast('أدخل كمية صحيحة تبدأ من 1.', true);
+  }
+  if (quantity > available) {
+    input.value = String(previous);
+    return toast(`المتوفر من «${product.name}» هو ${formatQuantity(available)} فقط.`, true);
+  }
+  posCart.set(productId, { quantity });
+  renderPosCart();
+}
 function renderPosCart() {
   const lines = $('#posCartItems');
   if (!lines) return;
@@ -1346,7 +1362,11 @@ function renderPosCart() {
     const controls = document.createElement('div'); controls.className = 'pos-qty-controls';
     const decrement = document.createElement('button'); decrement.type = 'button'; decrement.className = 'pos-qty-button'; decrement.textContent = '−'; decrement.setAttribute('aria-label', `إنقاص كمية ${product.name}`);
     decrement.addEventListener('click', () => changePosQuantity(productId, -1));
-    const quantity = document.createElement('b'); quantity.className = 'pos-qty-value'; quantity.textContent = String(qty);
+    const quantity = document.createElement('input'); quantity.className = 'pos-qty-input'; quantity.type = 'number';
+    quantity.inputMode = 'numeric'; quantity.min = '1'; quantity.max = String(Number(product.stock_on_hand || 0)); quantity.step = '1'; quantity.value = String(qty);
+    quantity.setAttribute('aria-label', `الكمية المطلوبة من ${product.name}`);
+    quantity.addEventListener('change', () => setPosQuantity(productId, quantity.value, quantity));
+    quantity.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); quantity.blur(); } });
     const increment = document.createElement('button'); increment.type = 'button'; increment.className = 'pos-qty-button'; increment.textContent = '+'; increment.setAttribute('aria-label', `زيادة كمية ${product.name}`);
     increment.disabled = qty >= Number(product.stock_on_hand || 0);
     increment.addEventListener('click', () => changePosQuantity(productId, 1));
@@ -1549,11 +1569,47 @@ function addChatMessage(text, who = 'assistant') {
 function addThinkingMessage() {
   const wrapper = document.createElement('div'); wrapper.className = 'agent-message agent-assistant agent-pending';
   const avatar = document.createElement('span'); avatar.className = 'agent-avatar'; avatar.textContent = '✳';
-  const bubble = document.createElement('p'); bubble.className = 'agent-thinking'; bubble.setAttribute('aria-label', 'وكيل سير يُعِدّ الرد');
-  bubble.innerHTML = '<span class="thinking-dot"></span><span class="thinking-dot"></span><span class="thinking-dot"></span><span class="visually-hidden">وكيل سير يُعِدّ الرد</span>';
+  const bubble = document.createElement('p'); bubble.className = 'agent-thinking';
+  bubble.setAttribute('role', 'status'); bubble.setAttribute('aria-live', 'polite');
+  const icon = document.createElement('span'); icon.className = 'agent-thinking-icon'; icon.setAttribute('aria-hidden', 'true');
+  const label = document.createElement('span'); label.className = 'agent-thinking-label';
+  const dots = document.createElement('span'); dots.className = 'agent-thinking-dots'; dots.setAttribute('aria-hidden', 'true');
+  dots.innerHTML = '<i></i><i></i><i></i>';
+  const stages = [
+    { icon: '⌕', text: 'أفهم طلبك…' },
+    { icon: '◌', text: 'أراجع سياق المحادثة…' },
+    { icon: '✦', text: 'أجهّز الرد…' },
+  ];
+  let stageIndex = 0;
+  const renderStage = () => {
+    const stage = stages[stageIndex];
+    icon.textContent = stage.icon;
+    label.textContent = window.MerchantI18n?.t(stage.text) || stage.text;
+    bubble.dataset.stage = String(stageIndex);
+  };
+  renderStage();
+  bubble.append(icon, label, dots);
   wrapper.append(avatar, bubble); $('#agentConversation').append(wrapper);
+  wrapper.thinkingTimer = setInterval(() => { stageIndex = (stageIndex + 1) % stages.length; renderStage(); }, 1500);
+  wrapper.thinkingLocaleListener = () => renderStage();
+  window.addEventListener('merchant:languagechange', wrapper.thinkingLocaleListener);
   scrollAgentConversationToLatest();
   return wrapper;
+}
+function removeThinkingMessage(message) {
+  if (!message) return;
+  clearInterval(message.thinkingTimer);
+  if (message.thinkingLocaleListener) window.removeEventListener('merchant:languagechange', message.thinkingLocaleListener);
+  message.remove();
+}
+function formatVoiceDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  const total = Math.round(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remainder = total % 60;
+  return hours ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`
+    : `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
 }
 function addAudioMessage(blob, draft = false) {
   const wrapper = document.createElement('div'); wrapper.className = 'agent-message agent-user agent-audio-message';
@@ -1561,9 +1617,20 @@ function addAudioMessage(blob, draft = false) {
   const title = document.createElement('span'); title.className = 'voice-message-title'; title.textContent = 'رسالتك الصوتية';
   const audio = document.createElement('audio'); audio.controls = true; audio.preload = 'metadata'; audio.playsInline = true;
   audio.setAttribute('aria-label', 'استمع إلى رسالتك الصوتية');
-  audio.addEventListener('error', () => toast('تعذّر تشغيل التسجيل الصوتي في هذا المتصفح.', true));
+  const duration = document.createElement('small'); duration.className = 'voice-message-duration';
+  const durationLabel = document.createElement('span'); durationLabel.className = 'voice-duration-label'; durationLabel.textContent = 'المدة';
+  const durationValue = document.createElement('span'); durationValue.className = 'voice-duration-value'; durationValue.textContent = 'جارٍ تحميل المدة…';
+  duration.append(durationLabel, document.createTextNode(' · '), durationValue);
+  audio.addEventListener('loadedmetadata', () => {
+    durationValue.textContent = formatVoiceDuration(audio.duration);
+    duration.dataset.seconds = String(audio.duration);
+  }, { once: true });
+  audio.addEventListener('error', () => {
+    durationValue.textContent = '—';
+    toast('تعذّر تشغيل التسجيل الصوتي في هذا المتصفح.', true);
+  }, { once: true });
   const url = URL.createObjectURL(blob); voiceObjectUrls.add(url); audio.src = url;
-  bubble.append(title, audio);
+  bubble.append(title, audio, duration);
   let actions = null;
   if (draft) {
     actions = document.createElement('div'); actions.className = 'voice-draft-actions';
@@ -1635,7 +1702,7 @@ async function askAgent(message) {
   try {
     const response = await request('/api/merchant/agent', { method: 'POST', body: { message, history: conversationSnapshot() } });
     const result = await response.json();
-    pending.remove();
+    removeThinkingMessage(pending);
     setAgentUsage(result.aiUsage);
     if (response.status === 429 && result.error === 'daily_message_limit_reached') return addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant');
     if (!response.ok) return addChatMessage(result.error === 'agent_unavailable' ? 'الوكيل غير مهيأ حالياً. لم تُرسل رسالتك إلى أي مزوّد.' : 'لم يكتمل الرد هذه المرة. لم ينفّذ الوكيل أي تغيير؛ أعد المحاولة بعد لحظات.', 'assistant');
@@ -1644,7 +1711,7 @@ async function askAgent(message) {
     rememberTurn(message, result.proposedAction ? `${assistantText} ${actionLabel(result.proposedAction)} ${actionDetails(result.proposedAction)}` : assistantText);
     if (result.proposedAction) showActionCard(messageNode, result.proposedAction);
   } catch {
-    pending.remove();
+    removeThinkingMessage(pending);
     addChatMessage('تعذّر الاتصال بالوكيل. لم يصل تأكيد تنفيذ أي تغيير؛ يمكنك إعادة المحاولة.', 'assistant');
   } finally {
     agentBusy = false;
@@ -1732,7 +1799,7 @@ function openActionDialog(action, actionCard = null) {
   const addField = (key, label, value, type = 'text', required = false) => {
     const wrapper = document.createElement('label'); wrapper.className = 'dialog-field'; wrapper.textContent = label;
     const input = document.createElement('input'); input.name = key; input.type = type; input.value = value ?? ''; input.required = required;
-    if (action.source === 'pos_sale') input.readOnly = true;
+    if (action.source === 'pos_sale' && key !== 'occurredAt') input.readOnly = true;
     if (type === 'number') { input.step = key.startsWith('quantity_') || key === 'stock' || key === 'delta' ? '1' : '0.01'; input.min = key === 'delta' ? '-100000' : '0'; }
     wrapper.append(input); fields.append(wrapper);
   };
@@ -1979,7 +2046,7 @@ async function sendAudio(draft) {
       'Content-Type': draft.blob.type.split(';')[0] || 'audio/webm',
       'X-Agent-History': encodeConversationHeader(),
     } });
-    const result = await response.json(); pending.remove();
+    const result = await response.json(); removeThinkingMessage(pending);
     setAgentUsage(result.aiUsage);
     if (response.status === 429 && result.error === 'daily_message_limit_reached') { addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant'); return; }
     if (!response.ok) { addChatMessage(result.error === 'transcription_unavailable' ? 'تعذّر تفريغ الصوت حالياً. جرّب الكتابة أو أعد المحاولة لاحقاً.' : 'تعذّر معالجة الرسالة الصوتية.', 'assistant'); return; }
@@ -1992,7 +2059,7 @@ async function sendAudio(draft) {
     if (result.proposedAction) showActionCard(responseNode, result.proposedAction);
     $('#voiceStatus').textContent = 'انتهت معالجة الرسالة.';
   } catch {
-    pending.remove(); addChatMessage('تعذّر الاتصال بخدمة الصوت.', 'assistant');
+    removeThinkingMessage(pending); addChatMessage('تعذّر الاتصال بخدمة الصوت.', 'assistant');
   } finally {
     if (pendingAudioDraft === draft) {
       if (sendButton) sendButton.disabled = false;
@@ -2072,7 +2139,7 @@ $('#purchaseFormToggle').addEventListener('click', () => {
   $('#operationType').value = 'record_purchase';
   setOperationType();
   if (!$('#operationLines').children.length) addOperationLine();
-  if (!$('#operationDate').value) $('#operationDate').value = localDateInputValue();
+  $('#operationDate').value = localDateInputValue();
   formPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 $('#posCompleteSale').addEventListener('click', () => {
