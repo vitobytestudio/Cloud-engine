@@ -338,7 +338,7 @@ try {
       db.close();
       return record?.offlineAuth || null;
     });
-    assert.ok(savedOfflineAuth?.salt && savedOfflineAuth?.verifier && savedOfflineAuth.scheme === 'cloud-password-v1', `${viewport.name}: cloud-password verifier is saved in IndexedDB`);
+    assert.ok(savedOfflineAuth?.salt && savedOfflineAuth?.verifier && savedOfflineAuth.scheme === 'cloud-password-v1', `${viewport.name}: cloud-password verifier is saved in IndexedDB (${JSON.stringify({ hasSalt: Boolean(savedOfflineAuth?.salt), hasVerifier: Boolean(savedOfflineAuth?.verifier), scheme: savedOfflineAuth?.scheme || null })})`);
     assert.equal(JSON.stringify(savedOfflineAuth).includes('AuditPassword123'), false, `${viewport.name}: raw account password is never stored`);
     const verifierMatchesCloudPassword = await merchantPage.evaluate(async auth => {
       const salt = Uint8Array.from(atob(auth.salt), character => character.charCodeAt(0));
