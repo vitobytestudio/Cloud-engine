@@ -400,10 +400,10 @@ async function hydrateOfflineWorkspace() {
           await initializeOfflineEncryption(pageSlug, password);
         }
         const unlocked = await readOfflineRecord(pageSlug);
-        if (!unlocked.snapshot?.store) throw new Error('offline_snapshot_missing');
         $('#offlinePassword').value = '';
         await setOfflineLocked(false);
         if (navigator.onLine) { await restoreSession(); return; }
+        if (!unlocked.snapshot?.store) throw new Error('offline_snapshot_missing');
         await enterOfflineWorkspace(unlocked.snapshot);
       } catch { offlineDataKey = null; $('#offlineUnlockError').hidden = false; $('#offlineUnlockError').textContent = 'كلمة المرور غير صحيحة أو تعذّر فتح التخزين المحلي.'; }
     };
@@ -1067,12 +1067,10 @@ async function restoreSession(cloudPassword = '') {
     $('#paymentGate').hidden = true;
     explicitLoginPending = false;
     const localAuth = (await readOfflineRecord(pageSlug).catch(() => ({ auth: null }))).auth;
-    const localRaw = await readRawOutbox(pageSlug).catch(() => defaultOutbox(pageSlug));
-    const localDataNeedsKey = Boolean(localRaw.encryptedPayload || hasSensitiveOutboxData(localRaw));
-    if (!passwordLogin && !offlineDataKey && (localAuth?.locked || localDataNeedsKey)) {
+    if (!passwordLogin && !offlineDataKey) {
       $('#merchantApp').hidden = true; $('#paymentGate').hidden = true; $('#authScreen').hidden = false;
-      if (await hydrateOfflineWorkspace()) return;
-      return showLogin('بيانات هذا الجهاز تحتاج كلمة مرور الحساب لتجديد فتحها. سجّل الدخول بكلمة المرور للمتابعة.');
+      if (localAuth?.salt && await hydrateOfflineWorkspace()) return;
+      return showLogin('أدخل كلمة مرور حسابك لتفعيل التشفير المحلي ومزامنة العمليات على هذا الجهاز.');
     }
     if (passwordLogin) {
       try { await initializeOfflineEncryption(payload.store.slug, cloudPassword); }
@@ -2204,6 +2202,11 @@ async function applyAction(event) {
       updateOperationTotal();
     }
   } catch (error) {
+    if (['local_encryption_locked', 'local_encryption_migration_required'].includes(error?.message)) {
+      $('#productDialog').close(); pendingAction = null; pendingActionCard = null;
+      showLogin('يلزم تسجيل الدخول بكلمة مرور الحساب لتفعيل التشفير المحلي. لم يُؤكَّد هذا التغيير؛ بعد الدخول راجع قائمة العمليات قبل إعادة إدخاله.');
+      return;
+    }
     $('#actionError').hidden = false;
     $('#actionError').textContent = error?.message?.startsWith('indexeddb_') || error?.message === 'merchant_store_unavailable'
       ? outboxCopy[outboxLocale()].unavailable

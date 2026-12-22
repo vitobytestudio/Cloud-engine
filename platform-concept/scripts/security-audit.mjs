@@ -57,6 +57,8 @@ assert.match(source, /async function setOfflineLocked[\s\S]*if \(locked\) offlin
   'locking clears the in-memory encryption key after persisting lock metadata');
 assert.match(source, /JSON\.stringify\(current\) !== JSON\.stringify\(raw\)[\s\S]*outbox_write_conflict/,
   'IndexedDB writes detect cross-tab races rather than silently overwriting a newer encrypted record');
-assert.match(source, /!passwordLogin && !offlineDataKey && \(localAuth\?\.locked \|\| localDataNeedsKey\)[\s\S]*hydrateOfflineWorkspace\(\)/,
-  'a restored web session cannot expose an encrypted local outbox before password unlock');
+assert.match(source, /if \(!passwordLogin && !offlineDataKey\)[\s\S]*hydrateOfflineWorkspace\(\)[\s\S]*تفعيل التشفير المحلي/,
+  'a restored web session must establish the local password-derived key before showing the merchant app');
+assert.match(source, /local_encryption_locked', 'local_encryption_migration_required'[\s\S]*لم يُؤكَّد هذا التغيير/,
+  'an action blocked by missing local encryption prompts password sign-in and explicitly warns it was not confirmed');
 console.log('Security audit passed: encrypted-at-rest envelope, per-write IV, password derivation, wrong-key rejection, tamper detection, workspace binding, and legacy plaintext guards.');
