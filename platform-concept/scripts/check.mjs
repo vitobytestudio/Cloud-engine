@@ -77,6 +77,9 @@ assert.match(publicCss, /background:#101010/, 'the hero establishes the carbon-b
 assert.match(adminCss, /--orange:#ff681d/, 'the manager UI shares the orange and black brand palette');
 assert.match(publicHtml, /10 جانفي 2027|January 10, 2027|10 janvier 2027/u, 'public site clearly states the year-end promotion deadline');
 assert.match(publicHtml, /href="#plans"/, 'public navigation can reach the year-end offer details');
+assert.equal((publicHtml.match(/href="https:\/\/sayyer-guide\.pages\.dev\/"/g) || []).length, 2, 'the guide is linked from both primary navigation and the footer');
+assert.match(publicHtml, /href="https:\/\/sayyer-guide\.pages\.dev\/" target="_blank" rel="noopener noreferrer" data-i18n="navGuide"/, 'the external guide opens safely in a new tab and has a translated label');
+assert.match(publicJs, /navGuide:'الدليل'[\s\S]*navGuide:'Guide'[\s\S]*navGuide:'Guide'/, 'the guide link is translated in Arabic, English, and French');
 assert.match(publicHtml, /href="\/join"/, 'public calls to action lead to merchant registration');
 assert.match(publicHtml, /studio-brand[\s\S]*producer-company-mark\.jpg[\s\S]*VITO BYTE STUDIO/, 'public home page features the optimized company mark and name');
 assert.equal((publicHtml.match(/<strong>VITO BYTE STUDIO<\/strong>/g) || []).length, 1, 'the public header displays the studio name only once');
