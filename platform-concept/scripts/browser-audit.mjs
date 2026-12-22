@@ -354,15 +354,50 @@ try {
         db.close();
         return record?.offlineAuth || null;
       });
-      assert.ok(savedOfflineAuth?.salt && savedOfflineAuth?.verifier && savedOfflineAuth.scheme === 'cloud-password-v1', `${viewport.name}: cloud-password verifier is saved in IndexedDB (${JSON.stringify({ hasSalt: Boolean(savedOfflineAuth?.salt), hasVerifier: Boolean(savedOfflineAuth?.verifier), scheme: savedOfflineAuth?.scheme || null })})`);
+      assert.ok(savedOfflineAuth?.salt && savedOfflineAuth.scheme === 'pbkdf2-aes-gcm-v1', `${viewport.name}: PBKDF2/AES-GCM key metadata is saved in IndexedDB (${JSON.stringify({ hasSalt: Boolean(savedOfflineAuth?.salt), hasVerifier: Boolean(savedOfflineAuth?.verifier), scheme: savedOfflineAuth?.scheme || null })})`);
+      assert.equal(savedOfflineAuth.verifier, undefined, `${viewport.name}: no standalone password verifier is stored`);
       assert.equal(JSON.stringify(savedOfflineAuth).includes('AuditPassword123'), false, `${viewport.name}: raw account password is never stored`);
-      const verifierMatchesCloudPassword = await merchantPage.evaluate(async auth => {
-        const salt = Uint8Array.from(atob(auth.salt), character => character.charCodeAt(0));
-        const material = await crypto.subtle.importKey('raw', new TextEncoder().encode('AuditPassword123'), 'PBKDF2', false, ['deriveBits']);
-        const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 210000 }, material, 256);
-        return btoa(String.fromCharCode(...new Uint8Array(bits))) === auth.verifier;
-      }, savedOfflineAuth);
-      assert.equal(verifierMatchesCloudPassword, true, `${viewport.name}: offline verifier matches the same cloud account password`);
+      const storageProtection = await merchantPage.evaluate(async () => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const record = await new Promise((resolve, reject) => {
+          const request = db.transaction('stores', 'readonly').objectStore('stores').get('qa-store');
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        db.close();
+        const serialized = JSON.stringify(record);
+        let decryptedPayload = null; let wrongPasswordRejected = false; let tamperRejected = false;
+        if (record?.offlineAuth?.salt && record?.encryptedPayload?.ciphertext) {
+          const salt = Uint8Array.from(atob(record.offlineAuth.salt), character => character.charCodeAt(0));
+          const deriveKey = async password => {
+            const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+            return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, material,
+              { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+          };
+          const aad = new TextEncoder().encode('sayyer-merchant-outbox-v1:qa-store:1');
+          const iv = Uint8Array.from(atob(record.encryptedPayload.iv), character => character.charCodeAt(0));
+          const ciphertext = Uint8Array.from(atob(record.encryptedPayload.ciphertext), character => character.charCodeAt(0));
+          const decrypt = (key, bytes) => crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, bytes);
+          const rightKey = await deriveKey('AuditPassword123');
+          decryptedPayload = JSON.parse(new TextDecoder().decode(await decrypt(rightKey, ciphertext)));
+          try { await decrypt(await deriveKey('WrongPassword123'), ciphertext); } catch { wrongPasswordRejected = true; }
+          const tampered = ciphertext.slice(); tampered[tampered.length - 1] ^= 1;
+          try { await decrypt(rightKey, tampered); } catch { tamperRejected = true; }
+        }
+        return { encrypted: record?.encryptedPayload?.version === 1 && Boolean(record.encryptedPayload.iv && record.encryptedPayload.ciphertext),
+          plaintextVisible: serialized.includes('Coffee') || ['cachedWorkspace', 'cachedProducts', 'cachedProductStats', 'invoices', 'pendingActions', 'activeBatch'].some(key => Object.hasOwn(record || {}, key)),
+          rawFields: Object.keys(record || {}),
+          decryptedPayload, wrongPasswordRejected, tamperRejected };
+      });
+      assert.equal(storageProtection.encrypted, true, `${viewport.name}: merchant data is stored in an authenticated encrypted envelope`);
+      assert.equal(storageProtection.plaintextVisible, false, `${viewport.name}: workspace/product data is not readable from raw IndexedDB`);
+      assert.equal(storageProtection.decryptedPayload.cachedWorkspace.store.slug, 'qa-store', `${viewport.name}: correct account password decrypts the merchant workspace`);
+      assert.equal(storageProtection.wrongPasswordRejected, true, `${viewport.name}: wrong derived key cannot decrypt cached workspace`);
+      assert.equal(storageProtection.tamperRejected, true, `${viewport.name}: AES-GCM rejects modified stored ciphertext`);
     }
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#crumbView').innerText(), 'Overview', `${viewport.name}: dashboard labels render in English after sign-in`);
@@ -752,6 +787,10 @@ try {
         sessionUnavailable = true;
         await merchantPage.locator('#lockOfflineButton').click();
         await merchantPage.locator('#offlineUnlockForm').waitFor({ state: 'visible' });
+        await merchantPage.locator('#offlinePassword').fill('IncorrectAuditPassword');
+        await merchantPage.locator('#offlineUnlockForm button[type="submit"]').click();
+        await merchantPage.locator('#offlineUnlockError:not([hidden])').waitFor({ state: 'visible' });
+        assert.equal(await merchantPage.locator('#merchantApp').isVisible(), false, 'wrong password does not decrypt or reveal the cached workspace');
         await merchantPage.locator('#offlinePassword').fill('AuditNewPassword456');
         await merchantPage.locator('#offlineUnlockForm button[type="submit"]').click();
         await merchantPage.locator('#merchantApp').waitFor({ state: 'visible' });

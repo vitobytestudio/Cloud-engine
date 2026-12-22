@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "esbuild site/landing.js --bundle --minify --format=esm --splitting --outdir=site/assets/js --entry-names=landing --chunk-names=chunk-[name]-[hash]",
-    "check": "node scripts/check.mjs && npm run build"
+    "check": "node scripts/check.mjs && node scripts/security-audit.mjs && npm run build"
   },
   "dependencies": {
     "motion": "15.0.2",

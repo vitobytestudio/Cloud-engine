@@ -25,6 +25,8 @@ let workspaceRevision = null;
 let workspaceBaseRevision = null;
 let invoiceOutboxDbPromise;
 let invoiceOutboxSyncPromise;
+let invoiceOutboxWritePromise = Promise.resolve();
+let offlineDataKey = null;
 const invoiceBatchSize = 20;
 const invoiceOutboxDbName = 'sayyer-merchant-invoice-outbox-v1';
 const tablePageSize = 50;
@@ -103,37 +105,104 @@ function openInvoiceOutbox() {
   });
   return invoiceOutboxDbPromise;
 }
-function readInvoiceOutbox(storeSlug = storeInfo?.slug) {
-  if (!storeSlug) return Promise.resolve({ storeSlug: '', invoices: [], pendingActions: [], activeBatch: null, nextOperationSeq: 0 });
+const OUTBOX_CRYPTO_VERSION = 1;
+const OUTBOX_AAD = 'sayyer-merchant-outbox-v1';
+function defaultOutbox(storeSlug) { return { storeSlug, invoices: [], pendingActions: [], activeBatch: null, nextOperationSeq: 0 }; }
+function hasSensitiveOutboxData(row) {
+  return Boolean(row.cachedWorkspace || row.cachedProducts || row.cachedProductStats || row.invoices?.length
+    || row.pendingActions?.length || row.activeBatch || Number(row.nextOperationSeq) > 0);
+}
+function outboxPayload(row) {
+  const { storeSlug, offlineAuth, encryptedPayload, cryptoVersion, ...payload } = row;
+  return payload;
+}
+async function encryptOutboxPayload(storeSlug, payload, key = offlineDataKey) {
+  if (!key) throw new Error('local_encryption_locked');
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const additionalData = new TextEncoder().encode(`${OUTBOX_AAD}:${storeSlug}:${OUTBOX_CRYPTO_VERSION}`);
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, plaintext);
+  return { version: OUTBOX_CRYPTO_VERSION, iv: encodeBytes(iv), ciphertext: encodeBytes(new Uint8Array(ciphertext)) };
+}
+async function decryptOutboxPayload(storeSlug, envelope, key = offlineDataKey) {
+  if (!key || envelope?.version !== OUTBOX_CRYPTO_VERSION) throw new Error('local_encryption_locked');
+  const additionalData = new TextEncoder().encode(`${OUTBOX_AAD}:${storeSlug}:${OUTBOX_CRYPTO_VERSION}`);
+  const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: Uint8Array.from(atob(envelope.iv), c => c.charCodeAt(0)), additionalData }, key,
+    Uint8Array.from(atob(envelope.ciphertext), c => c.charCodeAt(0)));
+  return JSON.parse(new TextDecoder().decode(plaintext));
+}
+function readRawOutbox(storeSlug) {
   return openInvoiceOutbox().then(db => new Promise((resolve, reject) => {
     const transaction = db.transaction('stores', 'readonly');
     const request = transaction.objectStore('stores').get(storeSlug);
-    request.onsuccess = () => resolve(request.result || { storeSlug, invoices: [], pendingActions: [], activeBatch: null, nextOperationSeq: 0 });
+    request.onsuccess = () => resolve(request.result || defaultOutbox(storeSlug));
     request.onerror = () => reject(request.error || new Error('indexeddb_read_failed'));
     transaction.onerror = () => reject(transaction.error || new Error('indexeddb_transaction_failed'));
   }));
 }
+async function unpackOutbox(raw) {
+  if (!raw.encryptedPayload) {
+    if (!offlineDataKey && hasSensitiveOutboxData(raw)) throw new Error('local_encryption_migration_required');
+    return raw;
+  }
+  return { ...raw, ...await decryptOutboxPayload(raw.storeSlug, raw.encryptedPayload) };
+}
+function packOutbox(row) {
+  if (!offlineDataKey) {
+    if (hasSensitiveOutboxData(row) || row.offlineAuth?.scheme === 'pbkdf2-aes-gcm-v1') throw new Error('local_encryption_locked');
+    return row;
+  }
+  const metadata = { storeSlug: row.storeSlug, offlineAuth: row.offlineAuth };
+  return encryptOutboxPayload(row.storeSlug, outboxPayload(row)).then(encryptedPayload => ({
+    ...metadata, cryptoVersion: OUTBOX_CRYPTO_VERSION, encryptedPayload,
+  }));
+}
+async function readInvoiceOutbox(storeSlug = storeInfo?.slug) {
+  if (!storeSlug) return defaultOutbox('');
+  return unpackOutbox(await readRawOutbox(storeSlug));
+}
 function updateInvoiceOutbox(mutator, storeSlug = storeInfo?.slug) {
   if (!storeSlug) return Promise.reject(new Error('merchant_store_unavailable'));
-  return openInvoiceOutbox().then(db => new Promise((resolve, reject) => {
-    const transaction = db.transaction('stores', 'readwrite');
-    const objectStore = transaction.objectStore('stores');
-    const request = objectStore.get(storeSlug);
-    let value;
-    let failure;
-    request.onsuccess = () => {
-      const row = request.result || { storeSlug, invoices: [], pendingActions: [], activeBatch: null, nextOperationSeq: 0 };
+  const write = async () => {
+    const db = await openInvoiceOutbox();
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await readRawOutbox(storeSlug);
+      const row = await unpackOutbox(raw);
+      const result = mutator(row);
+      if (result?.save === false) return result?.value;
+      const stored = await packOutbox(row);
       try {
-        const result = mutator(row);
-        value = result?.value;
-        if (result?.save !== false) objectStore.put(row);
-      } catch (error) { failure = error; transaction.abort(); }
-    };
-    request.onerror = () => { failure = request.error; transaction.abort(); };
-    transaction.oncomplete = () => resolve(value);
-    transaction.onerror = () => reject(failure || transaction.error || new Error('indexeddb_transaction_failed'));
-    transaction.onabort = () => reject(failure || transaction.error || new Error('indexeddb_transaction_aborted'));
-  }));
+        await new Promise((resolve, reject) => {
+          const transaction = db.transaction('stores', 'readwrite');
+          const objectStore = transaction.objectStore('stores');
+          const currentRequest = objectStore.get(storeSlug);
+          currentRequest.onsuccess = () => {
+            const current = currentRequest.result || defaultOutbox(storeSlug);
+            if (JSON.stringify(current) !== JSON.stringify(raw)) {
+              const conflict = new Error('outbox_write_conflict');
+              conflict.code = 'outbox_write_conflict';
+              transaction.abort();
+              reject(conflict);
+              return;
+            }
+            objectStore.put(stored);
+          };
+          currentRequest.onerror = () => { transaction.abort(); reject(currentRequest.error || new Error('indexeddb_read_failed')); };
+          transaction.oncomplete = resolve;
+          transaction.onerror = () => reject(transaction.error || new Error('indexeddb_transaction_failed'));
+          transaction.onabort = () => reject(transaction.error || new Error('indexeddb_transaction_aborted'));
+        });
+        return result?.value;
+      } catch (error) {
+        if (error.code !== 'outbox_write_conflict' || attempt === 3) throw error;
+      }
+    }
+    throw new Error('outbox_write_conflict');
+  };
+  const operation = invoiceOutboxWritePromise.then(() => navigator.locks?.request
+    ? navigator.locks.request(`sayyer-outbox:${storeSlug}`, write) : write());
+  invoiceOutboxWritePromise = operation.catch(() => {});
+  return operation;
 }
 function sanitizeCachedProducts(products) {
   if (!Array.isArray(products)) return [];
@@ -164,26 +233,128 @@ async function readCachedWorkspaceProducts(storeSlug = storeInfo?.slug) {
     savedAt: row.cachedProductsAt || null };
 }
 const OFFLINE_ACCESS_MS = 72 * 60 * 60 * 1000;
-const PASSWORD_PBKDF2_ITERATIONS = 210000;
+const PASSWORD_PBKDF2_ITERATIONS = 600000;
 function encodeBytes(bytes) { return btoa(String.fromCharCode(...bytes)); }
 async function deriveOfflinePasswordVerifier(password, salt) {
   const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PASSWORD_PBKDF2_ITERATIONS }, material, 256);
   return encodeBytes(new Uint8Array(bits));
 }
+async function deriveOfflineDataKey(password, salt) {
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PASSWORD_PBKDF2_ITERATIONS }, material,
+    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
 async function readOfflineRecord(storeSlug = pageSlug) {
-  const row = await readInvoiceOutbox(storeSlug);
-  return { row, auth: row.offlineAuth || null, snapshot: row.cachedWorkspace || null };
+  const raw = await readRawOutbox(storeSlug);
+  const auth = raw.offlineAuth || null;
+  if (raw.encryptedPayload && !offlineDataKey) return { row: raw, auth, snapshot: null };
+  if (!raw.encryptedPayload && !offlineDataKey) return { row: raw, auth, snapshot: raw.cachedWorkspace || null };
+  const row = await unpackOutbox(raw);
+  return { row, auth, snapshot: row.cachedWorkspace || null };
+}
+async function createEncryptedOutbox(raw, storeSlug, password, previousPassword = '') {
+  let payload = outboxPayload(raw);
+  let salt; let key;
+  if (raw.encryptedPayload && raw.offlineAuth?.salt) {
+    let existingPayload = null;
+    if (offlineDataKey) {
+      try { existingPayload = await decryptOutboxPayload(storeSlug, raw.encryptedPayload, offlineDataKey); } catch { /* try password-derived key */ }
+    }
+    salt = Uint8Array.from(atob(raw.offlineAuth.salt), c => c.charCodeAt(0));
+    if (existingPayload) {
+      payload = existingPayload;
+      key = await deriveOfflineDataKey(password, salt);
+      try { await decryptOutboxPayload(storeSlug, raw.encryptedPayload, key); }
+      catch {
+        salt = crypto.getRandomValues(new Uint8Array(16));
+        key = await deriveOfflineDataKey(password, salt);
+      }
+    } else {
+      key = await deriveOfflineDataKey(password, salt);
+      try { payload = await decryptOutboxPayload(storeSlug, raw.encryptedPayload, key); }
+      catch (passwordError) {
+        if (!previousPassword) throw passwordError;
+        const previousKey = await deriveOfflineDataKey(previousPassword, salt);
+        payload = await decryptOutboxPayload(storeSlug, raw.encryptedPayload, previousKey);
+        salt = crypto.getRandomValues(new Uint8Array(16));
+        key = await deriveOfflineDataKey(password, salt);
+      }
+    }
+  } else {
+    salt = crypto.getRandomValues(new Uint8Array(16));
+    key = await deriveOfflineDataKey(password, salt);
+  }
+  const auth = { storeSlug, salt: encodeBytes(salt), scheme: 'pbkdf2-aes-gcm-v1',
+    lastVerifiedAt: new Date().toISOString(), locked: false, disabled: false };
+  const encryptedPayload = await encryptOutboxPayload(storeSlug, payload, key);
+  return { key, auth, record: { storeSlug, offlineAuth: auth, cryptoVersion: OUTBOX_CRYPTO_VERSION, encryptedPayload } };
+}
+async function initializeOfflineEncryption(storeSlug, password, previousPassword = '') {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const raw = await readRawOutbox(storeSlug);
+    const encrypted = await createEncryptedOutbox(raw, storeSlug, password, previousPassword);
+    try {
+      await writeRawOutbox(encrypted.record, raw);
+      offlineDataKey = encrypted.key;
+      return encrypted.auth;
+    } catch (error) {
+      if (error.code !== 'outbox_write_conflict' || attempt === 3) throw error;
+    }
+  }
+  throw new Error('outbox_write_conflict');
+}
+async function writeRawOutbox(row, expected = null) {
+  const db = await openInvoiceOutbox();
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction('stores', 'readwrite');
+    const objectStore = transaction.objectStore('stores');
+    if (expected) {
+      const request = objectStore.get(row.storeSlug);
+      request.onsuccess = () => {
+        const current = request.result || defaultOutbox(row.storeSlug);
+        if (JSON.stringify(current) !== JSON.stringify(expected)) {
+          const conflict = new Error('outbox_write_conflict');
+          conflict.code = 'outbox_write_conflict';
+          transaction.abort(); reject(conflict); return;
+        }
+        objectStore.put(row);
+      };
+      request.onerror = () => { transaction.abort(); reject(request.error || new Error('indexeddb_read_failed')); };
+    } else objectStore.put(row);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error || new Error('indexeddb_transaction_failed'));
+    transaction.onabort = () => reject(transaction.error || new Error('indexeddb_transaction_aborted'));
+  });
+}
+async function updateRawOfflineAuth(storeSlug, update) {
+  const db = await openInvoiceOutbox();
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction('stores', 'readwrite');
+    const objectStore = transaction.objectStore('stores');
+    const request = objectStore.get(storeSlug);
+    request.onsuccess = () => {
+      const row = request.result || defaultOutbox(storeSlug);
+      row.offlineAuth = update(row.offlineAuth || {});
+      objectStore.put(row);
+    };
+    request.onerror = () => { transaction.abort(); reject(request.error || new Error('indexeddb_read_failed')); };
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error || new Error('indexeddb_transaction_failed'));
+    transaction.onabort = () => reject(transaction.error || new Error('indexeddb_transaction_aborted'));
+  });
 }
 async function setOfflineLocked(locked = true) {
   await updateInvoiceOutbox(row => {
     if (row.offlineAuth) row.offlineAuth.locked = locked;
     return { value: true };
   });
+  if (locked) offlineDataKey = null;
 }
 async function clearOfflineAuthorization() {
-  await updateInvoiceOutbox(row => { row.offlineAuth = { ...(row.offlineAuth || {}), storeSlug: storeInfo?.slug || pageSlug,
-    disabled: true, loggedOutAt: new Date().toISOString() }; return { value: true }; }, storeInfo?.slug || pageSlug);
+  const slug = storeInfo?.slug || pageSlug;
+  await updateRawOfflineAuth(slug, auth => ({ ...auth, storeSlug: slug, disabled: true, loggedOutAt: new Date().toISOString() }));
+  offlineDataKey = null;
 }
 async function cacheWorkspaceSnapshot(data) {
   await updateInvoiceOutbox(row => {
@@ -198,39 +369,43 @@ async function cacheWorkspaceSnapshot(data) {
     return { value: true };
   });
 }
-async function saveOfflineAuth(store, cloudPassword = '') {
-  const cached = await readOfflineRecord(store.slug);
-  if (!cached.snapshot?.store) return false;
-  const existing = cached.auth;
-  if (!cloudPassword && !(existing?.salt && existing?.verifier)) return false;
-  const salt = cloudPassword ? crypto.getRandomValues(new Uint8Array(16))
-    : Uint8Array.from(atob(existing.salt), character => character.charCodeAt(0));
-  const verifier = cloudPassword ? await deriveOfflinePasswordVerifier(cloudPassword, salt) : existing.verifier;
-  const verifiedAt = new Date().toISOString();
-  await updateInvoiceOutbox(row => { row.offlineAuth = { storeSlug: store.slug, salt: encodeBytes(salt), verifier,
-    scheme: 'cloud-password-v1', lastVerifiedAt: verifiedAt, locked: false, disabled: false }; return { value: true }; }, store.slug);
-  return true;
+async function saveOfflineAuth(store, cloudPassword = '', previousPassword = '') {
+  if (!cloudPassword) return false;
+  const auth = await initializeOfflineEncryption(store.slug, cloudPassword, previousPassword);
+  const row = await readInvoiceOutbox(store.slug);
+  return Boolean(auth && row.cachedWorkspace?.store);
 }
 async function hydrateOfflineWorkspace() {
-  const { auth, snapshot } = await readOfflineRecord(pageSlug);
-  if (!auth || auth.storeSlug !== pageSlug || !snapshot?.store) return false;
+  const { auth } = await readOfflineRecord(pageSlug);
+  if (!auth || auth.storeSlug !== pageSlug || auth.disabled) return false;
   const expires = Date.parse(auth.lastVerifiedAt || '') + OFFLINE_ACCESS_MS;
   if (!Number.isFinite(expires) || expires <= Date.now()) return false;
-  if (auth.locked) {
+  const requiresUnlock = auth.locked || !offlineDataKey;
+  if (requiresUnlock) {
     $('#merchantLoginForm').hidden = true; $('#offlineUnlockForm').hidden = false;
     $('#offlineLoginNotice').hidden = false; $('#authDescription').textContent = 'أدخل كلمة مرور حسابك لفتح بيانات هذا الجهاز. يلزم الاتصال لتجديد التحقق بعد انتهاء المهلة.';
     $('#offlinePassword').dir = 'ltr';
     $('#offlineUnlockForm').onsubmit = async event => {
       event.preventDefault(); $('#offlineUnlockError').hidden = true;
       try {
-        const password = $('#offlinePassword').value; const salt = Uint8Array.from(atob(auth.salt), character => character.charCodeAt(0));
-        const verifier = await deriveOfflinePasswordVerifier(password, salt);
-        if (verifier !== auth.verifier) throw new Error('wrong_password');
+        const password = $('#offlinePassword').value;
+        const salt = Uint8Array.from(atob(auth.salt), character => character.charCodeAt(0));
+        if (auth.scheme === 'pbkdf2-aes-gcm-v1') {
+          offlineDataKey = await deriveOfflineDataKey(password, salt);
+          const raw = await readRawOutbox(pageSlug);
+          await decryptOutboxPayload(pageSlug, raw.encryptedPayload, offlineDataKey);
+        } else {
+          const verifier = await deriveOfflinePasswordVerifier(password, salt);
+          if (verifier !== auth.verifier) throw new Error('wrong_password');
+          await initializeOfflineEncryption(pageSlug, password);
+        }
+        const unlocked = await readOfflineRecord(pageSlug);
+        if (!unlocked.snapshot?.store) throw new Error('offline_snapshot_missing');
         $('#offlinePassword').value = '';
         await setOfflineLocked(false);
         if (navigator.onLine) { await restoreSession(); return; }
-        await enterOfflineWorkspace(snapshot);
-      } catch { $('#offlineUnlockError').hidden = false; $('#offlineUnlockError').textContent = 'كلمة المرور غير صحيحة أو تعذّر فتح التخزين المحلي.'; }
+        await enterOfflineWorkspace(unlocked.snapshot);
+      } catch { offlineDataKey = null; $('#offlineUnlockError').hidden = false; $('#offlineUnlockError').textContent = 'كلمة المرور غير صحيحة أو تعذّر فتح التخزين المحلي.'; }
     };
     return true;
   }
@@ -251,7 +426,7 @@ async function enterOfflineWorkspace(snapshot) {
   }, Math.min(remaining, 2_147_000_000));
   $('#paymentGate').hidden = true;
   $('#offlineSessionBanner').hidden = false;
-  $('#offlineSessionMessage').textContent = 'وضع محلي محدود حتى 72 ساعة من آخر تحقق سحابي. حالة الاشتراك/إلغاء الجلسة قديمة، والمساعد والدفع غير متاحين. بيانات المتصفح ليست مشفرة على مستوى الجهاز؛ تجنّب الملفات المشتركة واستخدم قفل الجلسة.';
+  $('#offlineSessionMessage').textContent = 'وضع محلي محدود حتى 72 ساعة من آخر تحقق سحابي. بيانات مساحة النشاط والعمليات المحلية مشفرة في التخزين باستخدام كلمة مرور الحساب؛ لا يحمي ذلك من برمجية خبيثة أو XSS أثناء فتح الجلسة. حالة الاشتراك قديمة، والمساعد والدفع غير متاحين.';
   showApp(snapshot.store);
   workspaceServerStats = snapshot.stats || null;
   workspaceServerProducts = sanitizeCachedProducts(snapshot.products || []);
@@ -892,19 +1067,23 @@ async function restoreSession(cloudPassword = '') {
     $('#paymentGate').hidden = true;
     explicitLoginPending = false;
     const localAuth = (await readOfflineRecord(pageSlug).catch(() => ({ auth: null }))).auth;
-    if (localAuth?.locked && !passwordLogin) {
+    const localRaw = await readRawOutbox(pageSlug).catch(() => defaultOutbox(pageSlug));
+    const localDataNeedsKey = Boolean(localRaw.encryptedPayload || hasSensitiveOutboxData(localRaw));
+    if (!passwordLogin && !offlineDataKey && (localAuth?.locked || localDataNeedsKey)) {
       $('#merchantApp').hidden = true; $('#paymentGate').hidden = true; $('#authScreen').hidden = false;
-      await hydrateOfflineWorkspace(); return;
+      if (await hydrateOfflineWorkspace()) return;
+      return showLogin('بيانات هذا الجهاز تحتاج كلمة مرور الحساب لتجديد فتحها. سجّل الدخول بكلمة المرور للمتابعة.');
     }
-    if (localAuth?.locked && passwordLogin) await setOfflineLocked(false);
+    if (passwordLogin) {
+      try { await initializeOfflineEncryption(payload.store.slug, cloudPassword); }
+      catch { offlineDataKey = null; }
+    }
+    if (localAuth?.locked && passwordLogin && offlineDataKey) await setOfflineLocked(false);
     offlineMode = false; $('#offlineSessionBanner').hidden = true;
     showApp(payload.store);
     scheduleAccessCheck(payload.access.endsAt);
     const overviewLoaded = await loadOverview();
-    if (overviewLoaded) {
-      try { await saveOfflineAuth(payload.store, cloudPassword); }
-      catch { toast('تعذّر حفظ الدخول المحلي على هذا الجهاز. يمكنك المتابعة عبر الإنترنت.', true); }
-    }
+    if (!overviewLoaded && passwordLogin && !offlineDataKey) toast('تعذّر فتح التخزين المحلي المشفر؛ يمكنك المتابعة عبر الإنترنت.', true);
     await syncInvoiceOutbox();
   } catch {
     try {
@@ -1819,7 +1998,8 @@ async function submitSettingsPassword(button) {
       return showPasswordStatus(message, true);
     }
     csrfToken = result.csrfToken;
-    try { if (storeInfo?.slug) await saveOfflineAuth(storeInfo, newPassword); } catch { /* cloud password change succeeded; local offline verifier can refresh at next sign-in */ }
+    try { if (storeInfo?.slug) await saveOfflineAuth(storeInfo, newPassword, currentPassword); }
+    catch { offlineDataKey = null; /* the cloud password changed; retain encrypted data and require a successful password unlock */ }
     $('#settingsCurrentPassword').value = ''; $('#settingsNewPassword').value = ''; $('#settingsConfirmPassword').value = '';
     showPasswordStatus('تم تغيير كلمة المرور بأمان. أُبطلت الجلسات السحابية الأخرى.');
   } catch { showPasswordStatus('تعذّر الاتصال. لم يتأكد تغيير كلمة المرور؛ تحقق من تسجيل الدخول قبل إعادة المحاولة.', true); }
