@@ -85,7 +85,19 @@ jobs:
           QATRA_STATE_FILE: ${{ runner.temp }}/qatra-state.json
           QATRA_IMPORT_DIR: ${{ runner.temp }}/qatra-import
         run: node scripts/migrate-qatra-to-tenant.mjs
-      - name: Persist the standard account destination and freeze the old Qatra Worker
+      - name: Resolve the original Qatra D1 binding for the read-only Worker deployment
+        working-directory: water-shop
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+        run: |
+          set -euo pipefail
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          RESP=$(curl --fail-with-body --silent --show-error -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database?per_page=100")
+          D1_ID=$(printf '%s' "$RESP" | jq -r '.result[] | select(.name=="qatra-water-shop-db") | .uuid' | head -1)
+          [[ "$D1_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo '::error::Original Qatra D1 was not found; refusing to deploy or alter the old Worker.'; exit 1; }
+          sed -i "s/00000000-0000-0000-0000-000000000000/$D1_ID/" wrangler.toml
+      - name: Deploy redirect and freeze the old Qatra Worker
         working-directory: water-shop
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
