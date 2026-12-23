@@ -13,6 +13,7 @@ let currentView = 'overview';
 let workspaceProducts = [];
 let offlineMode = false;
 let explicitLoginPending = false;
+let explicitOfflineUnlock = false;
 let workspaceServerProducts = [];
 let workspaceServerSales = [];
 let workspaceServerPurchases = [];
@@ -69,7 +70,29 @@ function showLogin(message = '') {
   $('#authScreen').hidden = false;
   $('#merchantApp').hidden = true;
   $('#offlineUnlockForm').hidden = true; $('#merchantLoginForm').hidden = false;
+  $('#offlineFallbackButton').hidden = true;
+  explicitOfflineUnlock = false;
   if (message) { $('#loginError').hidden = false; $('#loginError').textContent = message; }
+}
+async function showCloudUnavailable(message) {
+  showLogin(message);
+  const { auth } = await readOfflineRecord(pageSlug).catch(() => ({ auth: null }));
+  if (!auth || auth.disabled) return;
+  const button = $('#offlineFallbackButton');
+  button.hidden = false;
+  button.onclick = async () => {
+    button.disabled = true;
+    explicitOfflineUnlock = true;
+    try {
+      if (!await hydrateOfflineWorkspace()) {
+        explicitOfflineUnlock = false;
+        showLogin('لا توجد نسخة محلية صالحة أو انتهت مهلة فتحها؛ أعد محاولة تسجيل الدخول عبر الإنترنت.');
+      }
+    } catch {
+      explicitOfflineUnlock = false;
+      showLogin('تعذر فتح النسخة المحلية؛ بياناتها بقيت محفوظة. أعد محاولة تسجيل الدخول عبر الإنترنت.');
+    } finally { button.disabled = false; }
+  };
 }
 function setStore(data) {
   storeInfo = data;
@@ -403,8 +426,9 @@ async function hydrateOfflineWorkspace() {
         const unlocked = await readOfflineRecord(pageSlug);
         $('#offlinePassword').value = '';
         await setOfflineLocked(false);
-        if (navigator.onLine) { await restoreSession(); return; }
+        if (navigator.onLine && !explicitOfflineUnlock) { await restoreSession(); return; }
         if (!unlocked.snapshot?.store) throw new Error('offline_snapshot_missing');
+        explicitOfflineUnlock = false;
         await enterOfflineWorkspace(unlocked.snapshot);
       } catch { offlineDataKey = null; $('#offlineUnlockError').hidden = false; $('#offlineUnlockError').textContent = 'كلمة المرور غير صحيحة أو تعذّر فتح التخزين المحلي.'; }
     };
@@ -1085,14 +1109,21 @@ async function restoreSession(cloudPassword = '') {
     const overviewLoaded = await loadOverview();
     if (!overviewLoaded && passwordLogin && !offlineDataKey) toast('تعذّر فتح التخزين المحلي المشفر؛ يمكنك المتابعة عبر الإنترنت.', true);
     await syncInvoiceOutbox();
-  } catch {
+  } catch (error) {
+    if (navigator.onLine) {
+      const message = error?.message === 'session_service_unavailable'
+        ? 'خادم سير ردّ بخطأ أثناء تأكيد الجلسة. أعد المحاولة أو سجّل الدخول بكلمة مرور الحساب؛ لم نعتبر اتصال جهازك منقطعاً.'
+        : 'تعذّر الوصول إلى خادم سير رغم أن جهازك يظهر متصلاً. أعد المحاولة أو سجّل الدخول عبر الإنترنت؛ لم نعتبر اتصال جهازك منقطعاً.';
+      await showCloudUnavailable(message);
+      return;
+    }
     try {
       if (await hydrateOfflineWorkspace()) {
         if (offlineMode) toast('تعذّر التحقق السحابي؛ فُتحت النسخة المحلية المحدودة.');
         return;
       }
     } catch { /* show regular login state */ }
-    showLogin('تعذّر الاتصال الآن. لا توجد جلسة محلية صالحة؛ اتصل بالإنترنت لتسجيل الدخول أو تجديد التحقق.');
+    showLogin('لا يوجد اتصال بالخادم ولا توجد نسخة محلية صالحة؛ اتصل بالإنترنت لتسجيل الدخول أو تجديد التحقق.');
   }
 }
 function formatQuantity(value) {
@@ -2344,7 +2375,11 @@ $('#merchantLoginForm').addEventListener('submit', async event => {
     const result = await response.json();
     if (!response.ok) { $('#loginError').hidden = false; $('#loginError').textContent = result.error === 'too_many_attempts' ? 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.' : 'الرابط أو كلمة المرور غير صحيحة.'; }
     else { csrfToken = result.csrfToken; explicitLoginPending = true; await restoreSession(password); }
-  } catch { $('#loginError').hidden = false; $('#loginError').textContent = 'تعذّر الاتصال الآن.'; }
+  } catch {
+    await showCloudUnavailable(navigator.onLine
+      ? 'تعذّر الوصول إلى خادم تسجيل الدخول رغم أن جهازك يظهر متصلاً. تحقق من اتصال الموقع بالخادم وأعد المحاولة.'
+      : 'لا يوجد اتصال بالخادم حالياً. أعد الاتصال بالإنترنت لتسجيل الدخول، أو افتح النسخة المحلية إن كانت متاحة.');
+  }
   finally { $('#merchantPassword').value = ''; button.disabled = false; }
 });
 $('#agentForm').addEventListener('submit', async event => { event.preventDefault(); if (agentBusy) return; const message = $('#agentMessage').value.trim(); if (!message) return; $('#agentMessage').value = ''; $('#agentMessage').style.height = ''; await askAgent(message); });
