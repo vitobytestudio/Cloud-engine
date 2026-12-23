@@ -888,9 +888,13 @@ try {
         assert.equal(await merchantPage.locator('#merchantApp').isVisible(), false, 'wrong password does not decrypt or reveal the cached workspace');
         await merchantPage.locator('#offlinePassword').fill('AuditNewPassword456');
         await merchantPage.locator('#offlineUnlockForm button[type="submit"]').click();
+        await merchantPage.locator('#merchantLoginForm').waitFor({ state: 'visible' });
+        await merchantPage.locator('#offlineFallbackButton').waitFor({ state: 'visible' });
+        assert.equal(await merchantPage.locator('#merchantApp').isVisible(), false, 'a cloud 503 does not silently relabel an online browser as offline');
+        assert.match(await merchantPage.locator('#loginError').innerText(), /خادم سير ردّ بخطأ/u, 'session service failures are explained as a server error');
+        await merchantPage.locator('#offlineFallbackButton').click();
         await merchantPage.locator('#merchantApp').waitFor({ state: 'visible' });
         await merchantPage.locator('#offlineSessionBanner').waitFor({ state: 'visible' });
-        assert.match(await merchantPage.locator('#toast').innerText(), /تعذّر التحقق السحابي؛ فُتحت النسخة المحلية المحدودة/u, 'the same account password opens cached workspace data when cloud session verification fails');
         sessionUnavailable = false;
       }
     }
