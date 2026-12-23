@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="orange">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer">
+  <meta name="description" content="مساحة تشغيل خاصة بالتاجر على منصة سير.">
+  <title>مساحة التاجر — سير</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/merchant.css"><link rel="stylesheet" href="/merchant-template.css"><link rel="stylesheet" href="/merchant-agent-ui.css"><link rel="stylesheet" href="/voice-preview.css"><link rel="stylesheet" href="/merchant-pos.css"><link rel="stylesheet" href="/operation-history.css"><link rel="stylesheet" href="/merchant-i18n.css"><link rel="stylesheet" href="/merchant-typography.css"><link rel="stylesheet" href="/merchant-analytics.css"><link rel="stylesheet" href="/merchant-offline.css">
+  <script src="/merchant-i18n.js" defer></script><script src="/merchant.js?v=merchant-local-storage-aes-gcm-3" defer></script>
+</head>
+<body class="merchant-body">
+  <main class="merchant-auth" id="authScreen">
+    <section class="auth-card"><div class="merchant-auth-tools"><label class="language-sr-only" for="authLanguage">لغة لوحة التاجر</label><select id="authLanguage" data-merchant-language aria-label="لغة لوحة التاجر"><option value="ar">العربية</option><option value="en">English</option><option value="fr">Français</option></select></div><a class="merchant-brand brand" href="/" aria-label="Sayyer"><span>س</span><b>سير</b></a>
+      <div class="auth-heading"><span class="eyebrow">مساحة خاصة ومشفّرة</span><h1>مرحباً بعودتك</h1><p id="authDescription">سجّل الدخول لإدارة نشاطك التجاري.</p></div>
+      <form id="merchantLoginForm"><label for="merchantPassword">كلمة المرور</label><input id="merchantPassword" name="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" required><p class="auth-error" id="loginError" role="alert" hidden></p><button class="primary-button primary-btn" type="submit">دخول آمن <span>←</span></button></form>
+      <form id="offlineUnlockForm" hidden><p class="auth-foot">لا يوجد اتصال. افتح النسخة المحلية بكلمة مرور حسابك نفسها.</p><label for="offlinePassword">كلمة المرور</label><input id="offlinePassword" name="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" required><p class="auth-error" id="offlineUnlockError" role="alert" hidden></p><button class="primary-button primary-btn" type="submit">فتح اللوحة محلياً</button></form>
+      <p id="offlineLoginNotice" class="auth-foot" hidden>الوصول المحلي محدود بـ 72 ساعة من آخر تحقق سحابي ناجح. قد تكون صلاحية الحساب أو الاشتراك تغيّرت أثناء الانقطاع.</p>
+      <p class="auth-foot">هذه المساحة خاصة بالتاجر. رابط المتجر وحده لا يمنح الدخول.</p><a href="/signup" class="signup-link">إنشاء مساحة تجارية وتجربة مجانية <span>←</span></a>
+    </section>
+    <div class="auth-art" aria-hidden="true"><div class="auth-globe"></div><div class="auth-art-copy"><span>OPERATION SPACE</span><h2>كل تجارتك.<br>في مكان واحد.</h2><p>مخزون أوضح. قرارات أهدأ. والوكيل قريب منك.</p></div><b class="auth-art-mark">سير · SAYYER</b></div>
+  </main>
+  <main class="payment-gate" id="paymentGate" hidden>
+    <section class="payment-card"><div class="merchant-auth-tools"><label class="language-sr-only" for="paymentLanguage">لغة لوحة التاجر</label><select id="paymentLanguage" data-merchant-language aria-label="لغة لوحة التاجر"><option value="ar">العربية</option><option value="en">English</option><option value="fr">Français</option></select></div><a class="merchant-brand brand" href="/" aria-label="Sayyer"><span>س</span><b>سير</b></a><span class="eyebrow">مساحة التاجر · وصول موقوف</span><h1>انتهت فترة الوصول</h1><p id="paymentGateCopy">لوحتك وبيانات نشاطك محمية وموقوفة حتى تأكيد الدفع وتفعيل الاشتراك من إدارة سير.</p><div class="payment-term"><b>اشتراك شهري</b><strong>30 يوماً</strong><small id="accessEndedAt"></small></div><a class="primary-button primary-btn whatsapp-payment" id="whatsappPaymentLink" href="https://wa.me/213777845635" target="_blank" rel="noopener noreferrer">الدفع والتواصل عبر واتساب <span>↗</span></a><p class="payment-help">بعد إرسال الدفع عبر واتساب، اضغط الزر أدناه لإشعار الإدارة. لن تُفتح اللوحة حتى نتحقق من الدفع ونفعّل الاشتراك يدوياً.</p><button class="subtle-button secondary-btn payment-sent" id="paymentSentButton" type="button">أرسلت الدفع · أشعر الإدارة</button><p id="paymentPendingStatus" class="payment-pending-status" hidden>تم إشعار الإدارة. ستبقى اللوحة مقفلة إلى أن يتم التفعيل.</p><button class="payment-refresh" id="refreshAccessButton" type="button">تحقق من تفعيل الاشتراك</button><button class="payment-logout" id="paymentLogoutButton" type="button">تسجيل الخروج</button></section>
+  </main>
+  <div class="merchant-app" id="merchantApp" hidden>
+    <aside class="merchant-sidebar sidebar" id="merchantSidebar"><a class="merchant-brand brand" href="/s/" id="brandLink"><span>س</span><b>سير</b></a>
+      <div class="workspace-badge shop-card"><span class="workspace-avatar shop-avatar" id="storeAvatar">س</span><span><small>مساحة النشاط</small><b id="storeName">نشاطك التجاري</b></span><button class="icon-button edit-shop" id="merchantSettingsButton" type="button" aria-label="تعديل بيانات النشاط" title="تعديل بيانات النشاط">✎</button></div>
+      <nav class="merchant-nav main-nav" aria-label="أقسام لوحة التاجر"><span class="nav-caption">القائمة الرئيسية</span><button class="nav-item nav-link active" data-view="overview"><i>▦</i>نظرة عامة</button><button class="nav-item nav-link" data-view="sale"><i>+</i>تسجيل عملية</button><button class="nav-item nav-link" data-view="history"><i>◷</i>سجل المبيعات</button><button class="nav-item nav-link" data-view="analytics"><i>▥</i>التقارير والتحليلات</button><button class="nav-item nav-link" data-view="products"><i>◇</i>المنتجات والأسعار</button><button class="nav-item nav-link" data-view="purchases"><i>▤</i>المشتريات والمخزون</button><button class="nav-item nav-link" data-view="agent"><i>✳</i>وكيل سير <span class="agent-live-dot"></span></button></nav>
+      <div class="sidebar-bottom"><span class="secure-status"><i></i><span><b>جلسة محمية</b><small>بيانات نشاطك معزولة</small></span></span><button class="logout-button" id="lockOfflineButton" type="button">قفل الجلسة</button><button class="logout-button" id="logoutButton" type="button">تسجيل الخروج <span>↗</span></button></div>
+    </aside>
+    <main class="merchant-main main-area"><header class="merchant-topbar topbar"><button class="mobile-menu" id="menuButton" type="button" aria-label="فتح القائمة">☰</button><div class="breadcrumbs breadcrumb"><span id="crumbStore">نشاطك</span><i>/</i><b id="crumbView">نظرة عامة</b></div><div class="topbar-actions top-actions"><label class="language-sr-only" for="dashboardLanguage">لغة لوحة التاجر</label><select id="dashboardLanguage" class="merchant-language-select" data-merchant-language aria-label="لغة لوحة التاجر"><option value="ar">العربية</option><option value="en">English</option><option value="fr">Français</option></select><span class="trial-badge" id="trialBadge">تجربة سير</span><span class="topbar-avatar" id="topAvatar">س</span></div></header>
+      <section class="panel offline-session-banner" id="offlineSessionBanner" role="status" hidden><p id="offlineSessionMessage">وضع محلي محدود: قد تكون حالة الاشتراك أو إلغاء الجلسة تغيّرت أثناء الانقطاع.</p></section>
+      <section class="panel invoice-sync-panel" id="invoiceSyncPanel" aria-live="polite" aria-label="مزامنة الفواتير">
+        <p id="invoiceSyncStatus" data-state="synced">كل الفواتير متزامنة</p>
+        <p id="invoiceSyncEstimate" class="invoice-sync-estimate" hidden></p>
+        <p id="offlineReadNotice" class="offline-read-notice" hidden></p>
+        <div class="invoice-sync-actions"><button class="subtle-button secondary-btn" id="invoiceSyncNow" type="button" hidden>مزامنة الفواتير</button><button class="subtle-button secondary-btn" id="invoiceSyncDiscard" type="button" hidden>إزالة الفواتير المتعارضة</button><button class="subtle-button secondary-btn" id="actionOutboxDiscard" type="button" hidden>إزالة الإجراءات المتعارضة</button><button class="subtle-button secondary-btn" id="invoiceExportJson" type="button" hidden>تصدير JSON</button><button class="subtle-button secondary-btn" id="invoiceExportCsv" type="button" hidden>تصدير CSV</button></div>
+      </section>
+      <section class="view-section content" id="overviewView"><div class="view-heading page-heading"><div><span class="eyebrow">مساحة تجارتك</span><h1>صباح الخير، <em id="welcomeName">أهلاً بك</em></h1><p>إليك نظرة سريعة على نشاطك ومخزونك.</p></div><button class="primary-button primary-btn compact" id="newProductButton" type="button">+ إضافة منتج</button></div>
+        <div class="metric-grid stats-grid"><article class="metric-card stat-card"><span>المنتجات النشطة</span><b id="metricProducts">—</b><small>في مساحة نشاطك</small></article><article class="metric-card stat-card"><span>الوحدات بالمخزون</span><b id="metricStock">—</b><small>إجمالي الكميات المتاحة</small></article><article class="metric-card stat-card"><span>تنبيهات المخزون</span><b id="metricLowStock">—</b><small>منتجات تحتاج مراجعة</small></article><article class="metric-card metric-dark"><span>عمليات البيع</span><b id="metricSales">—</b><small>سجل عملياتك</small></article></div>
+        <div class="dashboard-grid overview-grid"><section class="panel product-panel"><div class="panel-heading panel-header"><div><span class="eyebrow">المخزون</span><h2>منتجاتك الأخيرة</h2></div><button class="subtle-button secondary-btn" data-view="products">عرض الكل <span>←</span></button></div><div class="product-list" id="productList"><div class="empty-dashboard">جارٍ تحميل بيانات نشاطك…</div></div></section>
+          <section class="panel agent-teaser"><div class="agent-teaser-top"><span class="agent-spark">✳</span><span class="agent-state"><i></i>متاح الآن</span></div><span class="eyebrow">وكيل سير</span><h2>اسأل وكيلك.<br><em>وتابع تجارتك.</em></h2><p>اكتب سؤالك أو أرسل رسالة صوتية بالدارجة أو العربية أو الفرنسية.</p><button class="primary-button primary-btn" data-view="agent" type="button">افتح الوكيل <span>←</span></button></section>
+        </div>
+      </section>
+      <section class="view-section content" id="saleView" hidden>
+        <div class="view-heading page-heading pos-page-heading">
+          <div><span class="eyebrow">نقطة بيع سريعة</span><h1>سجّل البيع <em>بلمسة</em></h1><p>اختر نوع السعر، اضغط المنتج، ثم زِد أو أنقص الكمية. لا حاجة لكتابة تفاصيل البيع.</p></div>
+        </div>
+        <div id="operationEmpty" class="operation-empty pos-empty-state" hidden><span class="operation-empty-icon">+</span><h2>أضف منتجك الأول</h2><p>أضف المنتجات وأسعارها مرة واحدة، ثم سجّل مبيعاتك بالضغط فقط.</p><button class="primary-button primary-btn" type="button" data-view="products">إضافة منتج</button></div>
+        <div id="posSaleMode">
+          <div class="pos-modebar" id="posModebar" role="group" aria-label="نوع البيع">
+            <button class="pos-mode-button active" id="posRetailMode" type="button" aria-pressed="true"><span class="pos-mode-icon">◉</span><span><b>بيع بالتجزئة</b><small>السعر العادي للقطعة</small></span><i>✓</i></button>
+            <button class="pos-mode-button" id="posWholesaleMode" type="button" aria-pressed="false"><span class="pos-mode-icon">▦</span><span><b>بيع بالجملة</b><small>سعر الجملة المحدد للمنتج</small></span><i>✓</i></button>
+          </div>
+          <div class="pos-workspace">
+            <section class="pos-catalog panel" aria-label="اختيار المنتجات">
+              <header class="pos-section-head"><div><span class="eyebrow">كتالوج المنتجات</span><h2>اضغط لإضافة المنتج</h2></div><span class="pos-catalog-count" id="posCatalogCount">0 منتج</span></header>
+              <div class="pos-product-grid" id="posProductGrid" aria-live="polite"></div>
+            </section>
+            <aside class="pos-invoice panel" aria-label="الفاتورة الحالية">
+              <div id="posInvoiceDraft">
+                <header class="pos-invoice-head"><div><span class="eyebrow">فاتورة البيع</span><h2>السلة الحالية</h2></div><span class="pos-invoice-mark">س</span></header>
+                <div class="pos-invoice-meta"><span>النوع</span><b id="posInvoiceMode">بيع بالتجزئة</b><span>التاريخ</span><b id="posInvoiceDate">—</b></div>
+                <div class="pos-cart-heading"><span>الصنف</span><span>الكمية</span></div>
+                <div class="pos-cart-items" id="posCartItems"><div class="pos-cart-empty"><span>＋</span><b>الفاتورة فارغة</b><small>اضغط على منتج لإضافته</small></div></div>
+                <div class="pos-invoice-bottom"><div class="pos-invoice-line"><span>عدد الأصناف</span><b id="posCartCount">0</b></div><div class="pos-invoice-total"><span>الإجمالي</span><b id="posCartTotal">0 دج</b></div><button class="primary-button primary-btn pos-checkout" id="posCompleteSale" type="button" disabled>مراجعة الفاتورة وتسجيلها <span>←</span></button><small class="pos-checkout-note">سيُحدّث المخزون بعد التسجيل.</small></div>
+              </div>
+              <section class="pos-receipt-saved" id="posReceiptSaved" hidden aria-live="polite">
+                <span class="pos-receipt-check">✓</span><span class="eyebrow" id="posReceiptState">تمت المزامنة</span><h2 id="posReceiptHeadline">الفاتورة سُجّلت</h2><p class="pos-receipt-id">رقم الفاتورة <b id="posReceiptId">—</b> · <span id="posReceiptDate">—</span></p><p class="pos-receipt-id">نوع البيع <b id="posReceiptMode">بيع بالتجزئة</b></p><div class="pos-receipt-lines" id="posReceiptLines"></div><div class="pos-invoice-total"><span>الإجمالي المحفوظ</span><b id="posReceiptTotal">—</b></div><p class="pos-receipt-stock" id="posReceiptStock">تم تحديث أرصدة المخزون بعد تأكيد التسجيل.</p><button class="primary-button primary-btn pos-new-sale" id="posNewSale" type="button">بدء بيع جديد <span>↻</span></button>
+              </section>
+            </aside>
+          </div>
+        </div>
+      </section>
+      <section class="view-section content" id="inventoryView" hidden><div class="view-heading page-heading"><div><span class="eyebrow">إدارة المخزون</span><h1>المنتجات <em>والأسعار</em></h1><p>أضف المنتجات وعدّل أسعارها أو أرشفها مع الاحتفاظ بسجلها التاريخي.</p></div><button class="primary-button primary-btn compact" id="inventoryAddButton" type="button">+ إضافة منتج</button></div><section class="panel inventory-panel"><div class="table-scroll"><table class="data-table"><thead><tr><th>المنتج</th><th>الوصف</th><th>المعرّف</th><th>الوحدة</th><th>الكمية بالمخزون</th><th>سعر البيع</th><th>سعر الجملة</th><th>تكلفة الشراء</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody id="inventoryRows"></tbody></table></div><div class="record-pager" id="inventoryPager" data-table="inventory" hidden><button class="secondary-btn" type="button" data-page-direction="previous"></button><span class="record-page-status" aria-live="polite"></span><button class="secondary-btn" type="button" data-page-direction="next"></button></div><div class="empty-dashboard" id="inventoryEmpty" hidden>لا توجد منتجات بعد. اطلب من وكيل سير إضافة أول منتج.</div></section></section>
+      <section class="view-section content" id="historyView" hidden><div class="view-heading page-heading"><div><span class="eyebrow">سجل المبيعات</span><h1><em>المبيعات</em></h1><p>تُخصم الكمية المباعة تلقائياً من المخزون. راجع مبيعاتك المسجلة هنا.</p></div><button class="primary-button primary-btn compact" data-view="sale" type="button">+ تسجيل عملية بيع</button></div><section class="panel inventory-panel"><div class="table-scroll"><table class="data-table"><thead><tr><th>رقم البيع</th><th>المنتج والكمية</th><th>الحالة</th><th>الإجمالي</th><th>التاريخ والوقت</th><th>الإجراء</th></tr></thead><tbody id="salesRows"></tbody></table></div><div class="record-pager" id="salesPager" data-table="sales" hidden><button class="secondary-btn" type="button" data-page-direction="previous"></button><span class="record-page-status" aria-live="polite"></span><button class="secondary-btn" type="button" data-page-direction="next"></button></div><div class="empty-dashboard" id="salesEmpty" hidden>ستظهر عمليات البيع هنا عند تسجيلها.</div></section></section>
+      <section class="view-section content" id="analyticsView" hidden><div class="view-heading page-heading"><div><span class="eyebrow">تقارير وتحليلات</span><h1>أداء <em>النشاط</em></h1><p>قارن أداء المبيعات الحالي بالفترة السابقة؛ تتحدث التقارير من السجلات المكتملة.</p></div></div><div class="metric-grid stats-grid"><article class="metric-card stat-card"><span>إجمالي المبيعات</span><b id="analyticsRevenue">—</b><small>العمليات المكتملة</small></article><article class="metric-card stat-card"><span>إجمالي المشتريات</span><b id="analyticsPurchases">—</b><small>الفواتير المستلمة</small></article><article class="metric-card stat-card"><span>متوسط البيع</span><b id="analyticsAverage">—</b><small>لكل عملية بيع</small></article><article class="metric-card stat-card"><span>المنتجات النشطة</span><b id="analyticsProducts">—</b><small>في مساحة نشاطك</small></article></div><section class="panel analytics-panel"><div class="analytics-heading"><div><span class="eyebrow">منحنى المبيعات</span><h2>مقارنة الفترات</h2><p>القيم بالدينار الجزائري · التوقيت المحلي</p></div><div class="analytics-legend"><span><i class="analytics-legend-current"></i>الفترة الحالية</span><span><i class="analytics-legend-previous"></i>الفترة السابقة</span></div></div><div class="analytics-range-controls" role="group" aria-label="فترة التقرير"><button type="button" data-analytics-range="day" aria-pressed="false">يومي</button><button type="button" data-analytics-range="week" aria-pressed="true" class="active">أسبوعي</button><button type="button" data-analytics-range="month" aria-pressed="false">شهري</button><button type="button" data-analytics-range="year" aria-pressed="false">سنوي</button></div><div class="analytics-comparison"><div><span>إجمالي الفترة الحالية</span><strong id="analyticsCurrentTotal">—</strong></div><div><span>إجمالي الفترة السابقة</span><strong id="analyticsPreviousTotal">—</strong></div><div><span>التغير</span><strong id="analyticsDelta">—</strong></div></div><div class="analytics-chart-wrap"><canvas id="merchantSalesChart" aria-label="منحنى مقارنة المبيعات" hidden></canvas><p class="chart-empty" id="analyticsChartEmpty" hidden>لا توجد مبيعات ضمن هذه الفترة.</p><p class="chart-empty" id="analyticsChartLoading" hidden>جارٍ تحميل التقرير…</p></div></section></section>
+      <section class="view-section content" id="purchasesView" hidden>
+        <div class="view-heading page-heading"><div><span class="eyebrow">المشتريات والمخزون</span><h1>المشتريات <em>والمخزون</em></h1><p>أضف فاتورة شراء؛ ستُضاف كمياتها إلى المخزون تلقائياً بعد تأكيدها.</p></div><button class="primary-button primary-btn compact" id="purchaseFormToggle" type="button" aria-expanded="false" aria-controls="posPurchaseMode">+ إضافة مشتريات</button></div>
+        <section id="posPurchaseMode" class="pos-purchase-mode" hidden aria-label="إضافة مشتريات">
+          <div class="pos-purchase-heading"><div><span class="eyebrow">تحديث المخزون</span><h2>فاتورة شراء جديدة</h2><p>أدخل الأصناف والكميات وتكلفة الشراء.</p></div></div>
+          <section class="panel operation-panel"><form id="operationForm"><div id="operationEditor"><input id="operationType" name="type" type="hidden" value="record_purchase"><div class="operation-fields" id="operationFields"><label class="dialog-field" id="supplierField">اسم المورّد<input name="supplierName" maxlength="160" placeholder="اختياري"></label><label class="dialog-field">تاريخ ووقت العملية<input id="operationDate" name="occurredAt" type="datetime-local" required></label></div><div class="panel-heading operation-section-heading"><div><span class="eyebrow">تفاصيل التوريد</span><h2>المنتجات والكميات</h2></div><button class="subtle-button secondary-btn" id="addOperationLine" type="button">+ إضافة صنف</button></div><div id="operationLines"></div><div class="operation-total"><span>إجمالي الشراء</span><b id="operationTotal">0 دج</b></div><p class="operation-note">تُضاف الكمية إلى رصيد المخزون فور تسجيل الشراء.</p><div class="dialog-actions"><button class="primary-button primary-btn" type="submit">مراجعة وتسجيل الشراء</button></div></div></form></section>
+        </section>
+        <section class="panel inventory-panel"><div class="panel-heading panel-header"><div><span class="eyebrow">الفواتير</span><h2>سجل المشتريات</h2></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>رقم الفاتورة</th><th>المورّد</th><th>المنتج والكمية</th><th>الحالة</th><th>الإجمالي</th><th>التاريخ والوقت</th><th>الإجراء</th></tr></thead><tbody id="purchaseRows"></tbody></table></div><div class="record-pager" id="purchasesPager" data-table="purchases" hidden><button class="secondary-btn" type="button" data-page-direction="previous"></button><span class="record-page-status" aria-live="polite"></span><button class="secondary-btn" type="button" data-page-direction="next"></button></div><div class="empty-dashboard" id="purchaseEmpty" hidden>لا توجد فواتير شراء مسجلة.</div></section>
+        <section class="panel inventory-panel purchase-current-stock"><div class="panel-heading panel-header"><div><span class="eyebrow">الرصيد الحالي</span><h2>المخزون المتاح الآن</h2></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>المنتج</th><th>الكمية المتاحة</th><th>تكلفة الوحدة</th><th>الحالة</th></tr></thead><tbody id="purchaseStockRows"></tbody></table></div><div class="record-pager" id="stockPager" data-table="stock" hidden><button class="secondary-btn" type="button" data-page-direction="previous"></button><span class="record-page-status" aria-live="polite"></span><button class="secondary-btn" type="button" data-page-direction="next"></button></div><div class="empty-dashboard" id="purchaseStockEmpty" hidden>أضف منتجات لعرض أرصدة المخزون هنا.</div></section>
+      </section>
+      <section class="view-section content agent-view" id="agentView" hidden>
+        <header class="agent-page-head">
+          <div class="agent-page-heading">
+            <img class="agent-company-mark" src="/assets/producer-company-mark.jpg" alt="شعار الشركة" width="48" height="48" loading="lazy" decoding="async">
+            <div class="agent-page-copy">
+              <span class="eyebrow">مركز الذكاء التجاري</span>
+              <h1>وكيل سير <em>ينجز معك</em></h1>
+              <p>اطلب ما تريد بلغتك. راجع كل تغيير قبل اعتماده، ثم شاهد أثره مباشرة في سجلات نشاطك.</p>
+            </div>
+          </div>
+          <div class="agent-page-actions">
+            <span class="agent-state agent-connected"><i></i>متصل وجاهز</span>
+            <button class="agent-new-chat" id="agentNewConversation" type="button" title="بدء محادثة جديدة">محادثة جديدة <span>↻</span></button>
+          </div>
+        </header>
+        <div class="agent-workbench">
+          <section class="agent-panel" aria-label="محادثة وكيل سير">
+            <header class="agent-session-head">
+              <div class="agent-session-identity">
+                <span class="agent-brand-mark" aria-hidden="true">✳</span>
+                <span><b>مساعد النشاط</b><small><i></i>جاهز لمساعدتك</small></span>
+              </div>
+              <span class="agent-secure-note"><span aria-hidden="true">✓</span> لا تغيير دون موافقتك</span>
+            </header>
+            <div class="agent-quota-wrap">
+              <div class="agent-quota-copy"><span id="agentQuota">الحد اليومي 250 رسالة</span><b id="agentQuotaCount">متاح اليوم</b></div>
+              <div class="agent-quota-track" role="progressbar" aria-label="استهلاك رسائل الوكيل" aria-valuemin="0" aria-valuemax="250" aria-valuenow="0"><span id="agentQuotaBar"></span></div>
+            </div>
+            <div class="agent-conversation" id="agentConversation" aria-live="polite" aria-relevant="additions text">
+              <div class="agent-welcome" id="agentWelcome">
+                <span class="agent-welcome-icon" aria-hidden="true">✳</span>
+                <span class="agent-welcome-kicker">ابدأ من هنا</span>
+                <h2>ماذا تريد أن تنجز اليوم؟</h2>
+                <p>أفهم طلبك، أجهز التفاصيل للمراجعة، ثم أنفّذ التغيير بعد موافقتك فقط.</p>
+                <div class="agent-suggestions" aria-label="اقتراحات للبدء">
+                  <button type="button" data-agent-prompt="سجل شراء منتج جديد وأضفه إلى المخزون">سجّل شراء منتج جديد <span>↖</span></button>
+                  <button type="button" data-agent-prompt="اعرض لي المنتجات التي مخزونها منخفض">ما المنتجات منخفضة المخزون؟ <span>↖</span></button>
+                  <button type="button" data-agent-prompt="لخص مبيعات ومشتريات اليوم">لخّص نشاط اليوم <span>↖</span></button>
+                  <button type="button" data-agent-prompt="ساعدني في تعديل سعر منتج">عدّل سعر منتج <span>↖</span></button>
+                </div>
+              </div>
+            </div>
+            <form class="agent-composer" id="agentForm">
+              <div class="agent-composer-box">
+                <textarea id="agentMessage" rows="1" maxlength="1600" placeholder="اكتب طلبك هنا… مثال: سجّل شراء 500 جينز بسعر الوحدة 2000 دج" aria-label="رسالة إلى وكيل سير"></textarea>
+                <div class="agent-composer-tools">
+                  <span class="agent-input-hint">Enter للإرسال · Shift + Enter لسطر جديد</span>
+                  <div class="agent-compose-buttons">
+                    <button class="voice-button" id="voiceButton" type="button" aria-label="تسجيل رسالة صوتية" title="تسجيل صوتي">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"></path></svg>
+                    </button>
+                    <button class="send-button" id="agentSendButton" type="submit" aria-label="إرسال الطلب"><span>إرسال</span><b aria-hidden="true">↑</b></button>
+                  </div>
+                </div>
+              </div>
+            </form>
+            <p class="agent-privacy-note" id="voiceStatus" aria-live="polite"><span aria-hidden="true">⌑</span> صوتك يُفرّغ لمعالجته ولا يُحفظ كتسجيل.</p>
+          </section>
+          <aside class="agent-guide" aria-label="طريقة عمل الوكيل">
+            <section class="agent-guide-card agent-flow-card">
+              <span class="agent-guide-eyebrow">طريقة العمل</span>
+              <h2>واضح وآمن، من الطلب إلى التنفيذ</h2>
+              <ol class="agent-flow-list">
+                <li><span>01</span><div><b>اكتب بلغتك</b><small>العربية، الدارجة أو الفرنسية.</small></div></li>
+                <li><span>02</span><div><b>راجع التفاصيل</b><small>الكمية والأسعار والأثر على المخزون.</small></div></li>
+                <li><span>03</span><div><b>وافق لتسجيلها</b><small>يظهر التأكيد والسجل بعد نجاح الحفظ.</small></div></li>
+              </ol>
+            </section>
+            <section class="agent-guide-card agent-scope-card">
+              <span class="agent-guide-eyebrow">ماذا يمكنه إنجاز؟</span>
+              <div class="agent-capability"><span>↗</span><div><b>المخزون والمنتجات</b><small>إضافة، تعديل، شراء ومراجعة الأرصدة.</small></div></div>
+              <div class="agent-capability"><span>▤</span><div><b>المبيعات والتقارير</b><small>تسجيل العمليات وتحليل نشاط المتجر.</small></div></div>
+              <div class="agent-safety-note"><span>✓</span><p>لا يغيّر كلمة المرور أو إعدادات الأمان، ولا يسجّل عملية من دون موافقتك.</p></div>
+            </section>
+          </aside>
+        </div>
+      </section>
+      <footer class="merchant-footer"><span>© <span id="footerYear"></span> سير · Sayyer</span><span>إعدادات الأمان المتقدمة خارج صلاحية الوكيل.</span></footer>
+    </main>
+  </div>
+  <dialog class="product-dialog" id="productDialog"><form id="productForm"><div class="dialog-title"><div><span class="eyebrow" id="actionSourceLabel">مراجعة النشاط</span><h2>مراجعة الإجراء</h2></div><button class="dialog-close" id="dialogClose" type="button" aria-label="إغلاق">×</button></div><p class="action-summary" id="actionSummary"></p><div id="actionFields"></div><p class="dialog-warning">لن يُنفّذ أي تغيير تشغيلي قبل موافقتك. تغيير كلمة المرور متاح حصراً في إعدادات النشاط، ولا يمكن للوكيل الوصول إليه.</p><p class="auth-error" id="actionError" role="alert" hidden></p><div class="dialog-actions"><button class="subtle-button secondary-btn" id="actionCancel" type="button">إلغاء</button><button class="primary-button primary-btn" type="submit">موافقة وتنفيذ <span>←</span></button></div></form></dialog>
+  <div class="mobile-backdrop" id="mobileBackdrop" hidden></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body></html>

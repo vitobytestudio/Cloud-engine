@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /s/
+Disallow: /admin
+
+Sitemap: https://sayyer.vitobytestudio.workers.dev/sitemap.xml

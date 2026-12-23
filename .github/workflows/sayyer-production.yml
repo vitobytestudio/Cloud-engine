@@ -1,0 +1,644 @@
+name: Deploy Sayyer platform
+
+on:
+  push:
+    branches: [arena/0c157bc6-cloud-engine]
+    paths:
+      - 'platform-core/**'
+      - 'platform-concept/site/**'
+      - 'platform-concept/package.json'
+      - 'platform-concept/package-lock.json'
+      - 'platform-concept/scripts/check.mjs'
+      - '.github/workflows/sayyer-production.yml'
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Deploy D1-only production, inspect read-only D1 usage, run isolated D1 probes or AI checks, or explicitly retire sayyer-platform
+        type: choice
+        required: true
+        default: deploy
+        options:
+          - deploy
+          - ai-smoke
+          - free-model-scan
+          - capacity-probe
+          - database-health
+          - backup-restore-drill
+          - d1-inventory-audit
+          - d1-drill-cleanup
+          - d1-capacity-probe
+          - d1-write-pressure-probe
+          - retire-legacy-worker
+          - admin-route-check
+      confirm_invoice_batch_migrations:
+        description: Explicitly approve production D1 schema migrations plus Worker deploy after validation and backup review
+        type: boolean
+        required: false
+        default: false
+      manager_path:
+        description: Hidden admin route to check (only used by admin-route-check)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sayyer-production
+  cancel-in-progress: false
+
+jobs:
+  ai-smoke:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'ai-smoke' || inputs.mode == 'free-model-scan' || inputs.mode == 'capacity-probe') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AI_KEYS: ${{ secrets.AI_KEYS }}
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check configured AI provider credentials
+        if: ${{ inputs.mode == 'ai-smoke' }}
+        working-directory: platform-core
+        run: node scripts/smoke-ai-providers.mjs
+      - name: Discover and test free model candidates
+        if: ${{ inputs.mode == 'free-model-scan' }}
+        working-directory: platform-core
+        run: node scripts/scan-free-ai-models.mjs
+      - name: Probe one free model per provider for rate-limit headers
+        if: ${{ inputs.mode == 'capacity-probe' }}
+        working-directory: platform-core
+        run: node scripts/probe-ai-capacity.mjs
+
+  database-health:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'database-health' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve production D1 bindings for diagnostics
+        id: prepare
+        env:
+          SAYYER_WORKER_NAME: sayyer
+          SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
+        run: node platform-core/scripts/prepare-cloudflare-production.mjs --resolve-only
+      - name: Check production control-plane schema and initial shard
+        working-directory: platform-core
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('control-plane-0001','control-plane-0002','control-plane-0003','control-plane-0004','control-plane-0005','control-plane-0006','control-plane-0007','control-plane-0008','control-plane-0009')) AS expected_migrations, (SELECT state FROM data_shards WHERE shard_key='sayyer-primary') AS initial_shard_state, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('stores','store_shard_assignments','data_shards','merchant_accounts','merchant_ai_daily_usage','merchant_login_attempts','platform_audit_events','admin_accounts','d1_write_budget')) AS required_tables;" --json)
+          printf '%s' "$result" | node --input-type=module -e '
+            let input = ""; for await (const chunk of process.stdin) input += chunk;
+            const row = JSON.parse(input)?.[0]?.results?.[0];
+            if (!row) throw new Error("Control-plane diagnostic returned no row.");
+            console.log(`::notice title=Production control plane::${JSON.stringify(row)}`);
+            if (row.expected_migrations !== 9 || row.initial_shard_state !== "ready" || row.required_tables !== 9) process.exit(1);
+          '
+      - name: Check production tenant-shard schema
+        working-directory: platform-core
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('tenant-shard-0001','tenant-shard-0002','tenant-shard-0003','tenant-shard-0004','tenant-shard-0005','tenant-shard-0006')) AS expected_migrations, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','sync_receipts','tenant_audit_events','tenant_invoice_batches','tenant_invoice_voids','tenant_batch_write_guards','merchant_action_receipts')) AS required_tables;" --json)
+          printf '%s' "$result" | node --input-type=module -e '
+            let input = ""; for await (const chunk of process.stdin) input += chunk;
+            const row = JSON.parse(input)?.[0]?.results?.[0];
+            if (!row) throw new Error("Tenant-shard diagnostic returned no row.");
+            console.log(`::notice title=Production tenant shard::${JSON.stringify(row)}`);
+            if (row.expected_migrations !== 6 || row.required_tables !== 13) process.exit(1);
+          '
+      - name: Check secondary production tenant-shard schema
+        working-directory: platform-core
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-02 --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('tenant-shard-0001','tenant-shard-0002','tenant-shard-0003','tenant-shard-0004','tenant-shard-0005','tenant-shard-0006')) AS expected_migrations, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','sync_receipts','tenant_audit_events','tenant_invoice_batches','tenant_invoice_voids','tenant_batch_write_guards','merchant_action_receipts')) AS required_tables;" --json)
+          printf '%s' "$result" | node --input-type=module -e '
+            let input = ""; for await (const chunk of process.stdin) input += chunk;
+            const row = JSON.parse(input)?.[0]?.results?.[0];
+            if (!row) throw new Error("Secondary tenant-shard diagnostic returned no row.");
+            console.log(`::notice title=Production secondary tenant shard::${JSON.stringify(row)}`);
+            if (row.expected_migrations !== 6 || row.required_tables !== 13) process.exit(1);
+          '
+      - name: Check production signup throttling table
+        working-directory: platform-core
+        shell: bash
+        env:
+          PROBE_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          attempt_key="db-health-registration-attempt-${PROBE_ID}"
+          now=$(date +%s)
+          cleanup_attempt() {
+            npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "DELETE FROM merchant_login_attempts WHERE attempt_key='${attempt_key}';" >/dev/null || true
+          }
+          trap cleanup_attempt EXIT
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT INTO merchant_login_attempts (attempt_key, window_started_at, attempts, blocked_until) VALUES ('${attempt_key}', ${now}, 1, NULL) ON CONFLICT(attempt_key) DO UPDATE SET attempts=CASE WHEN merchant_login_attempts.window_started_at <= ${now}-900 THEN 1 ELSE merchant_login_attempts.attempts+1 END, window_started_at=CASE WHEN merchant_login_attempts.window_started_at <= ${now}-900 THEN ${now} ELSE merchant_login_attempts.window_started_at END, blocked_until=NULL RETURNING attempts;" --json)
+          printf '%s' "$result" | node --input-type=module -e '
+            let input = ""; for await (const chunk of process.stdin) input += chunk;
+            const row = JSON.parse(input)?.[0]?.results?.[0];
+            if (!row || row.attempts !== 1) throw new Error("Registration throttling probe returned an unexpected result.");
+            console.log("::notice title=Production signup throttle::Synthetic rate-limit write succeeded.");
+          '
+          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "DELETE FROM merchant_login_attempts WHERE attempt_key='${attempt_key}';" >/dev/null
+          trap - EXIT
+      - name: Exercise synthetic signup writes and remove the probe rows
+        working-directory: platform-core
+        shell: bash
+        env:
+          PROBE_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          store_id="dbprobe-${PROBE_ID}"
+          slug="dbprobe-${PROBE_ID}"
+          merchant_id="merchant-probe-${PROBE_ID}"
+          assignment_id="assignment-probe-${PROBE_ID}"
+          event_id="event-probe-${PROBE_ID}"
+          request_id="signup-probe-${PROBE_ID}"
+          cleanup() {
+            npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "DELETE FROM platform_audit_events WHERE event_id='${event_id}'; DELETE FROM merchant_accounts WHERE merchant_id='${merchant_id}'; DELETE FROM store_shard_assignments WHERE assignment_id='${assignment_id}'; DELETE FROM stores WHERE store_id='${store_id}';" >/dev/null
+            npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "DELETE FROM tenant_state WHERE tenant_id='${store_id}';" >/dev/null
+          }
+          trap cleanup EXIT
+          npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "INSERT INTO tenant_state (tenant_id) VALUES ('${store_id}');" >/dev/null
+          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT INTO stores (store_id, slug, display_name, status, trial_started_at, trial_ends_at, created_by_admin_id) VALUES ('${store_id}', '${slug}', 'Synthetic database probe', 'trial', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now','+7 days'), 'platform-owner'); INSERT INTO store_shard_assignments (assignment_id, store_id, shard_key) VALUES ('${assignment_id}', '${store_id}', 'sayyer-primary'); INSERT INTO merchant_accounts (merchant_id, store_id, password_salt, password_hash, password_iterations) VALUES ('${merchant_id}', '${store_id}', 'synthetic-salt-012345', 'synthetic-hash-012345678901234567890123456789', 100000); INSERT INTO platform_audit_events (event_id, actor_admin_id, store_id, action, request_id, metadata_json) VALUES ('${event_id}', 'platform-owner', '${store_id}', 'store.created', '${request_id}', '{\"source\":\"db-health-probe\",\"status\":\"trial\"}');" >/dev/null
+          echo '::notice title=Production signup database::Synthetic tenant seed and control-plane signup writes succeeded.'
+          cleanup
+          trap - EXIT
+          echo '::notice title=Production signup database::Synthetic probe rows were removed from both databases.'
+      - name: Exercise the public registration endpoint with synthetic data and clean it up
+        working-directory: platform-core
+        shell: bash
+        env:
+          SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
+          PROBE_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          slug="api-probe-${PROBE_ID}"
+          cleanup() {
+            set +e
+            store_id=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT store_id FROM stores WHERE slug='${slug}';" --json | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const row=JSON.parse(input)?.[0]?.results?.[0]; if(row?.store_id) process.stdout.write(row.store_id);')
+            if [[ "$store_id" =~ ^[A-Za-z0-9-]{8,64}$ ]]; then
+              tenant_db=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT CASE binding_name WHEN 'TENANT_DATA_DB_02' THEN 'sayyer-tenant-shard-02' ELSE 'sayyer-tenant-shard-primary' END AS database_name FROM store_shard_assignments a JOIN data_shards d ON d.shard_key=a.shard_key WHERE a.store_id='${store_id}' AND a.retired_at IS NULL;" --json | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const name=JSON.parse(input)?.[0]?.results?.[0]?.database_name; if(!["sayyer-tenant-shard-primary","sayyer-tenant-shard-02"].includes(name)) process.exit(1); process.stdout.write(name)')
+              npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "DELETE FROM platform_audit_events WHERE store_id='${store_id}'; DELETE FROM merchant_accounts WHERE store_id='${store_id}'; DELETE FROM store_shard_assignments WHERE store_id='${store_id}'; DELETE FROM stores WHERE store_id='${store_id}';" >/dev/null
+              npx --yes wrangler@4.173.1 d1 execute "$tenant_db" --remote --config wrangler.production.generated.toml --command "DELETE FROM tenant_state WHERE tenant_id='${store_id}';" >/dev/null
+              echo '::notice title=Registration probe cleanup::Synthetic signup rows removed from the assigned D1 shard and control plane.'
+            else
+              echo '::notice title=Registration probe cleanup::No synthetic control-plane store row remained to remove.'
+            fi
+          }
+          trap cleanup EXIT
+          SAYYER_URL="$SAYYER_URL" PROBE_ID="$PROBE_ID" node --input-type=module <<'NODE'
+          const base = process.env.SAYYER_URL;
+          const id = process.env.PROBE_ID;
+          const origin = new URL(base).origin;
+          const response = await fetch(`${base}/api/merchant/register`, {
+            method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slug: `api-probe-${id}`, displayName: 'Synthetic registration probe', ownerName: 'Synthetic owner probe', ownerContact: `signup-probe-${id}@example.test`, password: `Probe-Only-${id}-Synthetic` }),
+          });
+          const result = await response.json().catch(() => ({}));
+          if (response.status === 201) console.log('::notice title=Public signup API::Synthetic registration succeeded.');
+          else console.log(`::error title=Public signup API::Synthetic registration returned HTTP ${response.status}; code=${String(result.error || 'unknown').replace(/[^a-z0-9_-]/giu, '').slice(0, 48)}.`);
+          if (response.status !== 201) process.exitCode = 1;
+          NODE
+          cleanup
+          trap - EXIT
+
+  backup-restore-drill:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'backup-restore-drill' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exercise D1 Time Travel recovery on isolated databases seeded with synthetic data, then delete them
+        run: bash platform-core/scripts/d1-backup-restore-drill.sh
+
+  d1-inventory-audit:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-inventory-audit' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Count D1 databases and isolated restore-drill remnants without changing resources
+        run: node platform-core/scripts/d1-safe-inventory-audit.mjs
+
+  d1-drill-cleanup:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-drill-cleanup' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Delete only exact-name isolated synthetic D1 test resources
+        run: node platform-core/scripts/d1-drill-cleanup.mjs
+
+  d1-capacity-probe:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-capacity-probe' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      compact_rows_written: ${{ steps.measure.outputs.compact_rows_written }}
+      rows_per_batch: ${{ steps.measure.outputs.rows_per_batch }}
+      rows_per_invoice: ${{ steps.measure.outputs.rows_per_invoice }}
+      rows_per_batch_revision_fence: ${{ steps.measure.outputs.rows_per_batch_revision_fence }}
+      rows_per_batch_stock: ${{ steps.measure.outputs.rows_per_batch_stock }}
+      rows_per_batch_payload: ${{ steps.measure.outputs.rows_per_batch_payload }}
+      rows_per_batch_legacy: ${{ steps.measure.outputs.rows_per_batch_legacy }}
+      projection_200: ${{ steps.measure.outputs.projection_200 }}
+      projection_240: ${{ steps.measure.outputs.projection_240 }}
+      projection_280: ${{ steps.measure.outputs.projection_280 }}
+      projection_400: ${{ steps.measure.outputs.projection_400 }}
+      rows_per_merchant_500: ${{ steps.measure.outputs.rows_per_merchant_500 }}
+      merchants_at_100k_500: ${{ steps.measure.outputs.merchants_at_100k_500 }}
+      cleanup: ${{ steps.measure.outputs.cleanup }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read production D1 usage metadata, measure compact invoice batches on disposable managed D1, and clean up
+        id: measure
+        working-directory: platform-core
+        run: npm run benchmark:invoice-batch-d1-managed
+
+  d1-write-pressure-probe:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-write-pressure-probe' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      materialized20_rows_per_invoice: ${{ steps.measure.outputs.materialized20_rows_per_invoice }}
+      materialized50_rows_per_invoice: ${{ steps.measure.outputs.materialized50_rows_per_invoice }}
+      materialized100_rows_per_invoice: ${{ steps.measure.outputs.materialized100_rows_per_invoice }}
+      snapshot20_rows_per_invoice: ${{ steps.measure.outputs.snapshot20_rows_per_invoice }}
+      materialized20_merchants: ${{ steps.measure.outputs.materialized20_merchants_at_100k_500 }}
+      materialized50_merchants: ${{ steps.measure.outputs.materialized50_merchants_at_100k_500 }}
+      materialized100_merchants: ${{ steps.measure.outputs.materialized100_merchants_at_100k_500 }}
+      snapshot20_merchants: ${{ steps.measure.outputs.snapshot20_merchants_at_100k_500 }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare 20/50/100 invoice batches and stock snapshots on disposable D1 only
+        id: measure
+        working-directory: platform-core
+        run: npm run benchmark:d1-write-pressure
+
+  d1-write-pressure-results:
+    if: ${{ always() && needs.d1-write-pressure-probe.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-write-pressure-probe' }}
+    needs: d1-write-pressure-probe
+    runs-on: ubuntu-latest
+    name: "Pressure D1: 20=${{ needs.d1-write-pressure-probe.outputs.materialized20_rows_per_invoice }}; 50=${{ needs.d1-write-pressure-probe.outputs.materialized50_rows_per_invoice }}; 100=${{ needs.d1-write-pressure-probe.outputs.materialized100_rows_per_invoice }}; snapshot=${{ needs.d1-write-pressure-probe.outputs.snapshot20_rows_per_invoice }} writes/invoice"
+    steps:
+      - name: Surface measured disposable-D1 scenarios
+        env:
+          ROWS_20: ${{ needs.d1-write-pressure-probe.outputs.materialized20_rows_per_invoice }}
+          ROWS_50: ${{ needs.d1-write-pressure-probe.outputs.materialized50_rows_per_invoice }}
+          ROWS_100: ${{ needs.d1-write-pressure-probe.outputs.materialized100_rows_per_invoice }}
+          ROWS_SNAPSHOT: ${{ needs.d1-write-pressure-probe.outputs.snapshot20_rows_per_invoice }}
+          MERCHANTS_20: ${{ needs.d1-write-pressure-probe.outputs.materialized20_merchants }}
+          MERCHANTS_50: ${{ needs.d1-write-pressure-probe.outputs.materialized50_merchants }}
+          MERCHANTS_100: ${{ needs.d1-write-pressure-probe.outputs.materialized100_merchants }}
+          MERCHANTS_SNAPSHOT: ${{ needs.d1-write-pressure-probe.outputs.snapshot20_merchants }}
+        run: |
+          {
+            echo '## Disposable D1 write-pressure comparison'
+            echo "- Rows/invoice: batch20=${ROWS_20}; batch50=${ROWS_50}; batch100=${ROWS_100}; stock-snapshot20=${ROWS_SNAPSHOT}."
+            echo "- Theoretical 500/day merchant capacity under 100k rows/day: batch20=${MERCHANTS_20}; batch50=${MERCHANTS_50}; batch100=${MERCHANTS_100}; stock-snapshot20=${MERCHANTS_SNAPSHOT}."
+            echo '- No production migration or Worker deployment was performed by this probe.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  d1-capacity-probe-results:
+    if: ${{ always() && needs.d1-capacity-probe.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-capacity-probe' }}
+    needs: d1-capacity-probe
+    runs-on: ubuntu-latest
+    name: "D1 ${{ needs.d1-capacity-probe.outputs.compact_rows_written }} rows; batch breakdown rev=${{ needs.d1-capacity-probe.outputs.rows_per_batch_revision_fence }}, stock=${{ needs.d1-capacity-probe.outputs.rows_per_batch_stock }}, payload=${{ needs.d1-capacity-probe.outputs.rows_per_batch_payload }}, legacy=${{ needs.d1-capacity-probe.outputs.rows_per_batch_legacy }}; 500/day=${{ needs.d1-capacity-probe.outputs.rows_per_merchant_500 }} rows/merchant; 100k≈${{ needs.d1-capacity-probe.outputs.merchants_at_100k_500 }} merchants"
+    steps:
+      - name: Surface verified managed-D1 results
+        env:
+          MEASURED_ROWS: ${{ needs.d1-capacity-probe.outputs.compact_rows_written }}
+          ROWS_PER_BATCH: ${{ needs.d1-capacity-probe.outputs.rows_per_batch }}
+          ROWS_PER_INVOICE: ${{ needs.d1-capacity-probe.outputs.rows_per_invoice }}
+          ROWS_PER_BATCH_REVISION_FENCE: ${{ needs.d1-capacity-probe.outputs.rows_per_batch_revision_fence }}
+          ROWS_PER_BATCH_STOCK: ${{ needs.d1-capacity-probe.outputs.rows_per_batch_stock }}
+          ROWS_PER_BATCH_PAYLOAD: ${{ needs.d1-capacity-probe.outputs.rows_per_batch_payload }}
+          ROWS_PER_BATCH_LEGACY: ${{ needs.d1-capacity-probe.outputs.rows_per_batch_legacy }}
+          PROJECTION_200: ${{ needs.d1-capacity-probe.outputs.projection_200 }}
+          PROJECTION_240: ${{ needs.d1-capacity-probe.outputs.projection_240 }}
+          PROJECTION_280: ${{ needs.d1-capacity-probe.outputs.projection_280 }}
+          PROJECTION_400: ${{ needs.d1-capacity-probe.outputs.projection_400 }}
+          ROWS_PER_MERCHANT_500: ${{ needs.d1-capacity-probe.outputs.rows_per_merchant_500 }}
+          MERCHANTS_AT_100K_500: ${{ needs.d1-capacity-probe.outputs.merchants_at_100k_500 }}
+        run: |
+          {
+            echo '## Measured D1 invoice-batch writes'
+            echo "- Synthetic workload rows_written: ${MEASURED_ROWS} across 8,000 invoices."
+            echo "- Measured per 20-invoice batch: ${ROWS_PER_BATCH} rows; per invoice: ${ROWS_PER_INVOICE}."
+            echo "- Per-batch breakdown (D1 metadata): revision/fence=${ROWS_PER_BATCH_REVISION_FENCE}; stock products=${ROWS_PER_BATCH_STOCK}; compact payload=${ROWS_PER_BATCH_PAYLOAD}; legacy writes=${ROWS_PER_BATCH_LEGACY}."
+            echo "- Invoice-only projection for 1,000 merchants (does not include other platform writes): 200/day = ${PROJECTION_200}; 240/day = ${PROJECTION_240}; 280/day = ${PROJECTION_280}; 400/day = ${PROJECTION_400} rows/day."
+            echo "- At 500 invoices/merchant/day: ${ROWS_PER_MERCHANT_500} rows per merchant; approximately ${MERCHANTS_AT_100K_500} merchants reach the 100k planning budget (invoice writes only)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  retire-legacy-worker:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'retire-legacy-worker' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Retire the explicitly named legacy Worker
+        working-directory: platform-core
+        run: node scripts/retire-legacy-sayyer-worker.mjs
+
+  admin-route-check:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'admin-route-check' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SAYYER_MANAGER_PATH: ${{ inputs.manager_path }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check the concealed admin route without printing it
+        env:
+          SAYYER_URL: https://sayyer.vitobytestudio.workers.dev
+        run: |
+          node --input-type=module <<'NODE'
+          const base = process.env.SAYYER_URL;
+          const path = process.env.SAYYER_MANAGER_PATH;
+          if (!base || !/^\/[A-Za-z0-9_-]{13}$/u.test(path || '')) throw new Error('The hidden admin route input is missing or malformed.');
+          const requested = new URL(path, base);
+          const response = await fetch(requested, { redirect: 'manual', cache: 'no-store' });
+          const html = await response.text();
+          const hasAdminTitle = html.includes('<title>سير — إدارة المنصة</title>');
+          const location = response.headers.get('location');
+          if (location) {
+            const target = new URL(location, requested);
+            const pathHash = async value => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+            console.log(`::notice title=Admin route redirect::HTTP ${response.status}; targetHost=${target.host}; targetPathLength=${target.pathname.length}; targetPathHash=${await pathHash(target.pathname)}.`);
+          }
+          if (response.status !== 200 || !hasAdminTitle) {
+            const finalHost = new URL(response.url).host;
+            const contentType = response.headers.get('content-type') || 'unknown';
+            console.log(`::error title=Admin route check::HTTP ${response.status}; redirected=${response.redirected}; finalHost=${finalHost}; hasAdminTitle=${hasAdminTitle}; contentType=${contentType}.`);
+            process.exitCode = 1;
+          } else {
+            console.log('::notice title=Admin route check::Canonical concealed admin route returned the expected management page (HTTP 200).');
+          }
+          NODE
+
+  deploy:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      PLATFORM_ADMIN_LOGIN_SECRET: ${{ secrets.PLATFORM_ADMIN_LOGIN_SECRET || secrets.OWNER_SYMBOL }}
+      PLATFORM_ADMIN_TOTP_SECRET: ${{ secrets.PLATFORM_ADMIN_TOTP_SECRET }}
+      PLATFORM_SESSION_SECRET: ${{ secrets.PLATFORM_SESSION_SECRET }}
+      PLATFORM_FIELD_ENCRYPTION_KEY_V1: ${{ secrets.PLATFORM_FIELD_ENCRYPTION_KEY_V1 }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require explicit approval before production invoice-batch migration
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.confirm_invoice_batch_migrations != true }}
+        run: |
+          echo '::error::Production deploy blocked: this branch adds tenant D1 invoice-batch and return migrations. Complete the local validation/backup review, then manually dispatch deploy with confirm_invoice_batch_migrations=true.'
+          exit 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker and public experience dependencies
+        run: npm ci --prefix platform-core --no-audit --no-fund && npm ci --prefix platform-concept --no-audit --no-fund && npm run check --prefix platform-concept
+      - name: Validate required deployment secrets without displaying values
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Cloudflare Actions token is not configured'; exit 1; }
+          node --input-type=module <<'NODE'
+          const login = process.env.PLATFORM_ADMIN_LOGIN_SECRET || '';
+          if (login) console.log('Sayyer admin login secret is configured; value is hidden.');
+          else console.log('::notice::Sayyer admin login secret is not configured; sign-in stays locked.');
+          if (login && Buffer.byteLength(login, 'utf8') < 32) throw new Error('Admin login secret must contain at least 32 UTF-8 bytes.');
+          const session = process.env.PLATFORM_SESSION_SECRET || '';
+          const totp = (process.env.PLATFORM_ADMIN_TOTP_SECRET || '').replace(/=+$/u, '');
+          const encodedKey = process.env.PLATFORM_FIELD_ENCRYPTION_KEY_V1 || '';
+          if (session && Buffer.byteLength(session, 'utf8') < 32) throw new Error('Session secret must contain at least 32 UTF-8 bytes.');
+          if (totp && !/^[A-Z2-7]{16,128}$/iu.test(totp)) throw new Error('Optional TOTP secret must be a base32 seed.');
+          if (encodedKey && Buffer.byteLength(encodedKey, 'utf8') < 32) throw new Error('Field encryption key material must contain at least 32 UTF-8 bytes.');
+          if (!encodedKey) console.log('No GitHub field key supplied; the deployment will preserve the existing Worker key or initialize one once without printing it.');
+          NODE
+      - name: Verify Cloudflare access
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            https://api.cloudflare.com/client/v4/user/tokens/verify >/dev/null
+      - name: Prepare dedicated D1 databases and production Worker bindings
+        id: prepare
+        env:
+          SAYYER_WORKER_NAME: sayyer
+          SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
+        run: node platform-core/scripts/prepare-cloudflare-production.mjs
+      - name: Preserve or initialize the Worker field-encryption key without exposing it
+        shell: bash
+        working-directory: platform-core
+        env:
+          PLATFORM_FIELD_ENCRYPTION_KEY_V1: ${{ secrets.PLATFORM_FIELD_ENCRYPTION_KEY_V1 }}
+        run: |
+          set -euo pipefail
+          secret_names=$(npx --yes wrangler@4.173.1 secret list --config wrangler.production.generated.toml --format json 2>/dev/null || printf '[]')
+          has_key=$(printf '%s' "$secret_names" | node --input-type=module -e '
+            let input=""; for await (const chunk of process.stdin) input+=chunk;
+            try { const list=JSON.parse(input); process.stdout.write(String(Array.isArray(list) && list.some(item=>item?.name === "FIELD_ENCRYPTION_KEY_V1"))); }
+            catch { process.stdout.write("false"); }
+          ')
+          if [[ "$has_key" == true ]]; then
+            echo '::notice::Existing Worker field-encryption key preserved; no key rotation was attempted.'
+          else
+            field_key="$PLATFORM_FIELD_ENCRYPTION_KEY_V1"
+            if [[ -z "$field_key" ]]; then
+              field_key=$(node --input-type=module -e 'import { randomBytes } from "node:crypto"; process.stdout.write(randomBytes(32).toString("base64url"))')
+            fi
+            printf '%s' "$field_key" | npx --yes wrangler@4.173.1 secret put FIELD_ENCRYPTION_KEY_V1 --config wrangler.production.generated.toml >/dev/null
+            unset field_key
+            echo '::notice::A missing field-encryption key was initialized as a protected Worker secret; its value was not printed.'
+          fi
+      - name: Apply control-plane and tenant-shard migrations to the new production databases
+        working-directory: platform-core
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4.173.1 d1 migrations apply sayyer-control-plane --remote --config wrangler.production.generated.toml
+          npx --yes wrangler@4.173.1 d1 migrations apply sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml
+          npx --yes wrangler@4.173.1 d1 migrations apply sayyer-tenant-shard-02 --remote --config wrangler.production.generated.toml
+          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state, backend, binding_name) VALUES ('sayyer-primary', 'ready', 'd1', 'TENANT_DATA_DB')"
+          npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "INSERT OR IGNORE INTO data_shards (shard_key, state, backend, binding_name) VALUES ('sayyer-d1-02', 'ready', 'd1', 'TENANT_DATA_DB_02')"
+          shard_check=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT SUM(CASE WHEN shard_key='sayyer-primary' AND backend='d1' AND binding_name='TENANT_DATA_DB' THEN 1 ELSE 0 END) AS primary_ok, SUM(CASE WHEN shard_key='sayyer-d1-02' AND backend='d1' AND binding_name='TENANT_DATA_DB_02' THEN 1 ELSE 0 END) AS secondary_ok FROM data_shards WHERE state='ready' AND shard_key IN ('sayyer-primary','sayyer-d1-02');" --json | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const row=JSON.parse(input)?.[0]?.results?.[0]; if(row?.primary_ok!==1 || row?.secondary_ok!==1) process.exit(1); process.stdout.write("ready")')
+          [[ "$shard_check" == ready ]]
+      - name: Verify every active tenant assignment is on D1
+        working-directory: platform-core
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-control-plane --remote --config wrangler.production.generated.toml --command "SELECT COUNT(*) AS non_d1_assignments FROM store_shard_assignments a JOIN data_shards d ON d.shard_key=a.shard_key WHERE a.retired_at IS NULL AND d.backend <> 'd1';" --json)
+          printf '%s' "$result" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const row=JSON.parse(input)?.[0]?.results?.[0]; if(!row || Number(row.non_d1_assignments)!==0) { console.error("Active non-D1 tenant assignments exist; stopping before Worker deployment to avoid stranding tenants."); process.exit(1); } console.log("All active tenant assignments resolve to D1.")'
+      - name: Publish fresh D1 usage telemetry as a non-blocking advisory
+        continue-on-error: true
+        working-directory: platform-core
+        run: node scripts/update-d1-write-budget.mjs
+      - name: Deploy the Sayyer Worker and dashboard
+        working-directory: platform-core
+        shell: bash
+        run: |
+          set -euo pipefail
+          deploy_log="$RUNNER_TEMP/sayyer-wrangler-deploy.log"
+          classify_failure() {
+            node --input-type=module -e '
+              import { readFileSync } from "node:fs";
+              const ansi = new RegExp(String.fromCharCode(27) + "\\[[0-?]*[ -/]*[@-~]", "gu");
+              const source = readFileSync(process.argv[1], "utf8").replace(ansi, "");
+              const code = source.match(/(?:error code|code).{0,12}([0-9]{3,6})/iu)?.[1];
+              const reason = /could not resolve|cannot find module|module not found|failed to resolve/iu.test(source)
+                ? "Worker bundle is missing a package dependency"
+                : /permission|unauthori[sz]ed|authentication|token/iu.test(source)
+                  ? "Cloudflare rejected deployment authorization"
+                  : /size limit|too large|exceeds.*size/iu.test(source)
+                    ? "Worker package exceeded a deployment size limit"
+                    : /asset|static content/iu.test(source)
+                      ? "Static asset upload failed"
+                    : /binding.*(missing|invalid)|missing.*binding/iu.test(source)
+                      ? "A Worker binding was rejected"
+                      : /compatibility|invalid.*config|invalid.*toml/iu.test(source)
+                        ? "Worker compatibility/configuration was rejected"
+                        : "Wrangler reported a deployment error";
+              process.stdout.write(code ? reason + " (Cloudflare code " + code + ")" : reason);
+            ' "$1"
+          }
+          if ! npx --yes wrangler@4.173.1 deploy --dry-run --config wrangler.production.generated.toml >"$deploy_log" 2>&1; then
+            safe_reason=$(classify_failure "$deploy_log")
+            echo "::error title=Production bundle preflight::$safe_reason; detailed output suppressed."
+            exit 1
+          fi
+          if ! npx --yes wrangler@4.173.1 deploy --config wrangler.production.generated.toml >"$deploy_log" 2>&1; then
+            safe_reason=$(classify_failure "$deploy_log")
+            echo "::error title=Production deploy::$safe_reason; detailed output suppressed."
+            exit 1
+          fi
+          rm -f "$deploy_log"
+          echo 'Production Worker deployment command completed successfully.'
+      - name: Install protected Worker secrets
+        shell: bash
+        working-directory: platform-core
+        env:
+          AI_KEYS: ${{ secrets.AI_KEYS }}
+          AI_KEY: ${{ secrets.AI_KEY }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$AI_KEYS" ]]; then
+            printf '%s' "$AI_KEYS" | npx --yes wrangler@4.173.1 secret put AI_KEYS --config wrangler.production.generated.toml >/dev/null
+            echo '::notice::Existing AI_KEYS installed as a Worker secret; value hidden.'
+          fi
+          if [[ -n "$AI_KEY" ]]; then
+            printf '%s' "$AI_KEY" | npx --yes wrangler@4.173.1 secret put AI_KEY --config wrangler.production.generated.toml >/dev/null
+            echo '::notice::Legacy AI_KEY installed as a Worker secret; value hidden.'
+          fi
+          if [[ -n "$CF_API_TOKEN" ]]; then
+            printf '%s' "$CF_API_TOKEN" | npx --yes wrangler@4.173.1 secret put CF_API_TOKEN --config wrangler.production.generated.toml >/dev/null
+            echo '::notice::Cloudflare Workers AI token installed as a Worker secret; value hidden.'
+          fi
+          if [[ -z "$AI_KEYS$AI_KEY$CF_API_TOKEN" ]]; then
+            echo '::notice::Using the native Workers AI binding; no provider credentials were supplied.'
+          fi
+          if [[ -n "$PLATFORM_SESSION_SECRET" ]]; then
+            printf '%s' "$PLATFORM_SESSION_SECRET" | npx --yes wrangler@4.173.1 secret put SESSION_SECRET --config wrangler.production.generated.toml >/dev/null
+          elif [[ -n "$PLATFORM_ADMIN_LOGIN_SECRET" ]]; then
+            node --input-type=module -e "import { createHash } from 'node:crypto'; process.stdout.write(createHash('sha256').update('cloud-engine:session-signing:v1:').update(process.env.PLATFORM_ADMIN_LOGIN_SECRET).digest('base64url'))" | npx --yes wrangler@4.173.1 secret put SESSION_SECRET --config wrangler.production.generated.toml >/dev/null
+            echo '::notice::Derived a stable, domain-separated session-signing secret from the configured high-entropy owner secret.'
+          fi
+          if [[ -n "$PLATFORM_ADMIN_TOTP_SECRET" ]]; then
+            printf '%s' "$PLATFORM_ADMIN_TOTP_SECRET" | npx --yes wrangler@4.173.1 secret put ADMIN_TOTP_SECRET --config wrangler.production.generated.toml >/dev/null
+          fi
+          if [[ -n "$PLATFORM_ADMIN_LOGIN_SECRET" ]]; then
+            printf '%s' "$PLATFORM_ADMIN_LOGIN_SECRET" | npx --yes wrangler@4.173.1 secret put ADMIN_LOGIN_SECRET --config wrangler.production.generated.toml >/dev/null
+            echo '::notice::Sayyer admin login secret installed.'
+          else
+            echo '::notice::Worker deployed safely; admin sign-in remains locked until the owner adds PLATFORM_ADMIN_LOGIN_SECRET.'
+          fi
+      - name: Verify public signup and private dashboard routes
+        shell: bash
+        env:
+          SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
+        run: |
+          set -euo pipefail
+          signup_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-signup.html" -w '%{http_code}' "$SAYYER_URL/join")
+          [[ "$signup_status" == 200 ]] || { echo "::error::Signup route returned HTTP $signup_status"; exit 1; }
+          grep -q 'id="signupForm"' "$RUNNER_TEMP/sayyer-signup.html"
+          login_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-login.html" -w '%{http_code}' "$SAYYER_URL/login")
+          [[ "$login_status" == 200 ]] || { echo "::error::Merchant login route returned HTTP $login_status"; exit 1; }
+          grep -q 'id="workspaceLoginForm"' "$RUNNER_TEMP/sayyer-login.html"
+          grep -q 'id="workspacePassword"' "$RUNNER_TEMP/sayyer-login.html"
+          grep -q 'id="loginLink" href="/login"' "$RUNNER_TEMP/sayyer-signup.html"
+          login_script_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-login.js" -w '%{http_code}' "$SAYYER_URL/merchant-login.js")
+          [[ "$login_script_status" == 200 ]] || { echo "::error::Merchant login script returned HTTP $login_script_status"; exit 1; }
+          grep -q "fetch('/api/merchant/login'" "$RUNNER_TEMP/sayyer-login.js"
+          direct_asset_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/merchant-signup.html")
+          [[ "$direct_asset_status" == 404 ]] || { echo "::error::Direct signup asset returned HTTP $direct_asset_status"; exit 1; }
+          direct_login_asset_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/merchant-login.html")
+          [[ "$direct_login_asset_status" == 404 ]] || { echo "::error::Direct login asset returned HTTP $direct_login_asset_status"; exit 1; }
+          workspace_status=$(curl --silent --show-error -D "$RUNNER_TEMP/sayyer-workspace.headers" -o "$RUNNER_TEMP/sayyer-workspace.html" -w '%{http_code}' "$SAYYER_URL/s/deployment-smoke-test")
+          [[ "$workspace_status" == 200 ]] || { echo "::error::Private workspace shell returned HTTP $workspace_status"; exit 1; }
+          grep -qi '^x-robots-tag: noindex, nofollow, noarchive' "$RUNNER_TEMP/sayyer-workspace.headers"
+          grep -qi "^content-security-policy:.*media-src 'self' blob:" "$RUNNER_TEMP/sayyer-workspace.headers"
+          grep -q 'voice-preview.css' "$RUNNER_TEMP/sayyer-workspace.html"
+          voice_css_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/voice-preview.css")
+          [[ "$voice_css_status" == 200 ]] || { echo "::error::Voice preview stylesheet returned HTTP $voice_css_status"; exit 1; }
+          session_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/api/merchant/session")
+          [[ "$session_status" == 401 ]] || { echo "::error::Unauthenticated merchant API returned HTTP $session_status"; exit 1; }
+          echo 'Production signup, private dashboard shell, direct-asset denial, and unauthenticated API checks passed.'
+      - name: Report production URL
+        run: echo "Sayyer is deployed at ${{ steps.prepare.outputs.public_url }}"

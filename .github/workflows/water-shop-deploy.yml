@@ -1,0 +1,120 @@
+name: "قطرة — نشر لوحة المحل وقاعدة D1"
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Deploy the existing Qatra Worker or restore its old interface after a migration rollback
+        type: choice
+        required: true
+        default: deploy
+        options:
+          - deploy
+          - rollback
+
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: qatra-water-shop-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      SHOP_PIN: ${{ secrets.WATER_SHOP_PIN || secrets.QATRA_PIN || secrets.WATER_SHOP }}
+      QATRA_MIGRATION_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'deploy' }}
+      QATRA_MIGRATION_TARGET: ${{ vars.QATRA_MIGRATION_TARGET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: water-shop/package-lock.json
+      - name: فحص التطبيق
+        working-directory: water-shop
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+      - name: التحقق من أسرار النشر والدخول
+        run: |
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::أضف CLOUDFLARE_API_TOKEN أو CF_API_TOKEN إلى GitHub Actions secrets"; exit 1; }
+          [ -n "$SHOP_PIN" ] || { echo "::error::أضف WATER_SHOP_PIN إلى GitHub Actions secrets (رمز دخول خاص بالمحل، 8 خانات أو أكثر)"; exit 1; }
+          [ "${#SHOP_PIN}" -ge 8 ] || { echo "::error::يجب أن يكون WATER_SHOP_PIN بطول 8 خانات على الأقل"; exit 1; }
+          echo "::notice::أسرار النشر ورمز دخول المحل متوفرة — لا تُطبع قيم الأسرار"
+      - name: Resolve the original Qatra D1 without creating or replacing it
+        working-directory: water-shop
+        run: |
+          set -euo pipefail
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          RESP=$(curl --fail-with-body -sS -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database?per_page=100")
+          D1_ID=$(echo "$RESP" | jq -r '.result[] | select(.name=="qatra-water-shop-db") | .uuid' | head -1)
+          [ -n "$D1_ID" ] || { echo '::error::Original qatra-water-shop-db was not found; refusing to create a replacement or deploy.'; exit 1; }
+          sed -i "s/00000000-0000-0000-0000-000000000000/$D1_ID/" wrangler.toml
+          echo '::notice::Resolved the existing Qatra D1; no database was created or replaced.'
+      - name: Deploy Qatra Worker without changing the original D1 contents
+        working-directory: water-shop
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+          SESSION_SECRET: ${{ secrets.WATER_SHOP_SESSION_SECRET }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$SHOP_PIN" | npm exec wrangler -- secret put APP_PIN
+          if [ -n "$SESSION_SECRET" ]; then
+            printf '%s' "$SESSION_SECRET" | npm exec wrangler -- secret put SESSION_SECRET
+          else
+            EXISTING_SECRETS=$(npm exec wrangler -- secret list --format json) || { echo '::error::Could not inspect existing Qatra Worker secrets; refusing to risk rotating the session secret.'; exit 1; }
+            HAS_SESSION_SECRET=$(printf '%s' "$EXISTING_SECRETS" | node --input-type=module -e 'let data="";for await(const c of process.stdin)data+=c;const parsed=JSON.parse(data);if(!Array.isArray(parsed))process.exit(2);process.stdout.write(String(parsed.some(item=>item?.name==="SESSION_SECRET")))') || { echo '::error::Could not safely parse the existing Qatra secret inventory; deployment blocked.'; exit 1; }
+            if [[ "$HAS_SESSION_SECRET" != true ]]; then
+              SESSION_SECRET=$(openssl rand -hex 32)
+              printf '%s' "$SESSION_SECRET" | npm exec wrangler -- secret put SESSION_SECRET
+              unset SESSION_SECRET
+              echo '::notice::Initialized the Qatra session secret once; future deploys preserve it unless a protected replacement is configured.'
+            else
+              echo '::notice::Preserving the existing Qatra session secret; value hidden.'
+            fi
+          fi
+          EFFECTIVE_QATRA_TARGET="$QATRA_MIGRATION_TARGET"
+          if [[ "$QATRA_MIGRATION_MODE" == rollback ]]; then EFFECTIVE_QATRA_TARGET=""; fi
+          if [[ -n "$EFFECTIVE_QATRA_TARGET" ]]; then
+            npm exec wrangler -- deploy --var "QATRA_MIGRATION_TARGET:$EFFECTIVE_QATRA_TARGET" 2>&1 | tee deploy.log
+          else
+            npm exec wrangler -- deploy 2>&1 | tee deploy.log
+          fi
+          echo "EFFECTIVE_QATRA_TARGET=$EFFECTIVE_QATRA_TARGET" >> "$GITHUB_ENV"
+          URL=$(grep -oE 'https://[a-z0-9-]+\.vitobytestudio\.workers\.dev' deploy.log | tail -1)
+          [ -n "$URL" ] || { echo "::error::تعذر استخراج عنوان Worker من سجل النشر"; exit 1; }
+          echo "WORKER_URL=$URL" >> "$GITHUB_ENV"
+          echo "::notice::نُشرت لوحة قطرة مع D1 وحماية الدخول على $URL"
+      - name: Verify Qatra page, API protection, and read-only redirect state
+        run: |
+          set -euo pipefail
+          if [[ -n "$EFFECTIVE_QATRA_TARGET" ]]; then
+            PAGE_STATUS=$(curl --silent --show-error -D "$RUNNER_TEMP/qatra-cutover.headers" -o /dev/null -w '%{http_code}' "$WORKER_URL/")
+            [[ "$PAGE_STATUS" == 308 ]] || { echo "::error::Old Qatra page did not return permanent redirect (HTTP $PAGE_STATUS)."; exit 1; }
+            grep -Fqi "location: $EFFECTIVE_QATRA_TARGET" "$RUNNER_TEMP/qatra-cutover.headers" || { echo '::error::Old Qatra redirect target did not match the verified Sayyer URL.'; exit 1; }
+            WRITE_STATUS=$(curl --silent --show-error -X PUT -H 'content-type: application/json' --data '{}' -o /dev/null -w '%{http_code}' "$WORKER_URL/api/state")
+            [[ "$WRITE_STATUS" == 410 ]] || { echo "::error::Old Qatra state API is not read-only (HTTP $WRITE_STATUS)."; exit 1; }
+            LOGIN_STATUS=$(curl --silent --show-error -X POST -H 'content-type: application/json' --data '{"pin":"disabled-after-cutover"}' -o /dev/null -w '%{http_code}' "$WORKER_URL/api/login")
+            [[ "$LOGIN_STATUS" == 410 ]] || { echo "::error::Old Qatra login endpoint may still mutate the source D1 (HTTP $LOGIN_STATUS)."; exit 1; }
+            echo '::notice::Qatra is read-only at its old URL, including login and state writes; the original D1 remains intact.'
+          else
+            STATUS=$(curl --silent --show-error -o "$RUNNER_TEMP/qatra.html" -w '%{http_code}' "$WORKER_URL/")
+            [[ "$STATUS" == 200 ]] || { echo "::error::Qatra page returned HTTP $STATUS."; exit 1; }
+            grep -q 'قطرة' "$RUNNER_TEMP/qatra.html" || { echo '::error::Qatra page content was not found.'; exit 1; }
+            API_STATUS=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$WORKER_URL/api/state")
+            [[ "$API_STATUS" == 401 ]] || { echo "::error::Qatra API did not require login (HTTP $API_STATUS)."; exit 1; }
+            echo '::notice::Qatra page is live and its data API requires authentication.'
+          fi
+      - name: Clear the redirect variable only after a verified rollback deploy
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'rollback' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh variable delete QATRA_MIGRATION_TARGET

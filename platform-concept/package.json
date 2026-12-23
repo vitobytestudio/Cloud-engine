@@ -1,0 +1,17 @@
+{
+  "name": "sayyer-public-site",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild site/landing.js --bundle --minify --format=esm --splitting --outdir=site/assets/js --entry-names=landing --chunk-names=chunk-[name]-[hash]",
+    "check": "node scripts/check.mjs && node scripts/security-audit.mjs && npm run build"
+  },
+  "dependencies": {
+    "motion": "15.0.2",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "@cloud-engine/platform-core",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:schema": "node --test tests/schema.test.mjs",
+    "test:invoice-batch": "node --test tests/invoice-batch.test.mjs tests/invoice-batch-d1.test.mjs tests/d1-invoice-batch-capacity-probe.test.mjs tests/tenant-backup.test.mjs",
+    "verify:tenant-backup": "node scripts/verify-tenant-shard-export.mjs",
+    "test:d1-write-budget": "node --test tests/d1-write-budget.test.mjs",
+    "benchmark:d1-storage-local": "node scripts/benchmark-d1-storage-local.mjs",
+    "benchmark:invoice-batch-local": "node scripts/benchmark-invoice-batch-local.mjs",
+    "benchmark:invoice-batch-d1-managed": "node scripts/d1-invoice-batch-capacity-probe.mjs",
+    "benchmark:d1-write-pressure": "node scripts/d1-write-pressure-probe.mjs",
+    "meter:d1-write-budget": "node scripts/update-d1-write-budget.mjs",
+    "test:worker": "node --test tests/worker.test.mjs tests/subscription-access.test.mjs",
+    "test:merchant-agent": "node --test tests/merchant-agent.test.mjs",
+    "test:crypto": "node --test tests/field-crypto.test.mjs",
+    "apply:control-local": "npx --yes wrangler@4.173.1 d1 migrations apply cloud-engine-control-plane-local-test --local --config wrangler.control-plane.toml && npx --yes wrangler@4.173.1 d1 execute cloud-engine-control-plane-local-test --local --config wrangler.control-plane.toml --file database/local-test-seed.sql",
+    "apply:shard-local": "npx --yes wrangler@4.173.1 d1 migrations apply cloud-engine-tenant-shard-local-test --local --config wrangler.tenant-shard.toml && npx --yes wrangler@4.173.1 d1 migrations apply cloud-engine-tenant-shard-local-test-02 --local --config wrangler.tenant-shard-02.local.toml",
+    "apply:both-local": "npm run apply:control-local && npm run apply:shard-local",
+    "dev:local": "npx --yes wrangler@4.173.1 dev --local --config wrangler.worker.local.toml --ip 0.0.0.0 --port 8787",
+    "check": "npm run test:schema && npm run test:d1-write-budget && npm run test:tenant-data-backend && npm run test:crypto && npm run test:merchant-agent && npm run test:worker && npm run test:qatra-import",
+    "test:tenant-data-backend": "node --test tests/tenant-data-backend.test.mjs",
+    "test:qatra-import": "node --test tests/qatra-tenant-import.test.mjs && node --check scripts/prepare-qatra-tenant-import.mjs && node --check scripts/migrate-qatra-to-tenant.mjs && node --check scripts/validate-qatra-snapshot.mjs"
+  }
+}

@@ -1,0 +1,124 @@
+-- Control-plane D1 schema: registry, trials, subscription periods and audit.
+-- Never store admin passwords, TOTP seeds, plaintext payment references, or secrets here.
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version TEXT PRIMARY KEY,
+  applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+INSERT OR IGNORE INTO schema_migrations (version) VALUES ('control-plane-0001');
+
+CREATE TABLE IF NOT EXISTS admin_accounts (
+  admin_id TEXT PRIMARY KEY,
+  role TEXT NOT NULL CHECK (role IN ('owner', 'platform_admin', 'support')),
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+  session_version INTEGER NOT NULL DEFAULT 1 CHECK (session_version > 0),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- Store identifiers and shard assignments are operational metadata, not credentials.
+INSERT OR IGNORE INTO admin_accounts (admin_id, role) VALUES ('platform-owner', 'owner');
+
+CREATE TABLE IF NOT EXISTS stores (
+  store_id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE CHECK (length(slug) BETWEEN 2 AND 63 AND slug NOT GLOB '*[^a-z0-9-]*' AND substr(slug, 1, 1) <> '-' AND substr(slug, -1, 1) <> '-'),
+  display_name TEXT NOT NULL CHECK (length(trim(display_name)) BETWEEN 1 AND 100),
+  owner_name_ciphertext TEXT,
+  owner_contact_ciphertext TEXT,
+  encryption_key_version INTEGER CHECK (encryption_key_version IS NULL OR encryption_key_version > 0),
+  status TEXT NOT NULL CHECK (status IN ('trial', 'payment_pending', 'active', 'expired', 'suspended', 'cancelled')),
+  trial_started_at TEXT NOT NULL,
+  trial_ends_at TEXT NOT NULL,
+  created_by_admin_id TEXT NOT NULL REFERENCES admin_accounts(admin_id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  CHECK (trial_ends_at > trial_started_at),
+  CHECK ((owner_name_ciphertext IS NULL AND owner_contact_ciphertext IS NULL AND encryption_key_version IS NULL)
+      OR (encryption_key_version IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS stores_status_trial_idx ON stores (status, trial_ends_at);
+CREATE INDEX IF NOT EXISTS stores_created_idx ON stores (created_at DESC, store_id);
+
+-- Logical shard keys map to statically configured D1 bindings in Worker code.
+CREATE TABLE IF NOT EXISTS data_shards (
+  shard_key TEXT PRIMARY KEY CHECK (length(shard_key) BETWEEN 1 AND 48),
+  state TEXT NOT NULL CHECK (state IN ('ready', 'draining', 'disabled')),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE TABLE IF NOT EXISTS store_shard_assignments (
+  assignment_id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(store_id) ON DELETE RESTRICT,
+  shard_key TEXT NOT NULL REFERENCES data_shards(shard_key) ON DELETE RESTRICT,
+  assigned_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  retired_at TEXT,
+  CHECK (retired_at IS NULL OR retired_at > assigned_at)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS store_one_current_shard_idx
+  ON store_shard_assignments (store_id) WHERE retired_at IS NULL;
+CREATE INDEX IF NOT EXISTS shard_assignments_current_idx
+  ON store_shard_assignments (shard_key, store_id) WHERE retired_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS payment_verifications (
+  verification_id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(store_id) ON DELETE RESTRICT,
+  verified_by_admin_id TEXT NOT NULL REFERENCES admin_accounts(admin_id) ON DELETE RESTRICT,
+  verified_at TEXT NOT NULL,
+  reference_ciphertext TEXT,
+  encryption_key_version INTEGER CHECK (encryption_key_version IS NULL OR encryption_key_version > 0),
+  idempotency_key TEXT NOT NULL UNIQUE CHECK (length(idempotency_key) BETWEEN 16 AND 128),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  CHECK (reference_ciphertext IS NULL OR encryption_key_version IS NOT NULL),
+  UNIQUE (verification_id, store_id)
+);
+CREATE INDEX IF NOT EXISTS payment_verifications_store_idx
+  ON payment_verifications (store_id, verified_at DESC);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+  subscription_id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(store_id) ON DELETE RESTRICT,
+  status TEXT NOT NULL CHECK (status IN ('active', 'expired', 'cancelled')),
+  starts_at TEXT NOT NULL,
+  ends_at TEXT NOT NULL,
+  payment_verification_id TEXT,
+  activated_by_admin_id TEXT NOT NULL REFERENCES admin_accounts(admin_id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  CHECK (ends_at > starts_at),
+  FOREIGN KEY (payment_verification_id, store_id)
+    REFERENCES payment_verifications(verification_id, store_id) ON DELETE RESTRICT,
+  CHECK ((status = 'active' AND payment_verification_id IS NOT NULL)
+      OR status IN ('expired', 'cancelled'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_one_active_per_store_idx
+  ON subscriptions (store_id) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS subscriptions_end_idx
+  ON subscriptions (status, ends_at);
+
+-- Metadata-only audit trail. Do not place business payloads, secrets, or plaintext PII here.
+CREATE TABLE IF NOT EXISTS platform_audit_events (
+  event_id TEXT PRIMARY KEY,
+  actor_admin_id TEXT NOT NULL REFERENCES admin_accounts(admin_id) ON DELETE RESTRICT,
+  store_id TEXT REFERENCES stores(store_id) ON DELETE RESTRICT,
+  action TEXT NOT NULL CHECK (action IN (
+    'store.created', 'store.status_changed', 'payment.verified',
+    'subscription.activated', 'subscription.expired', 'admin.session_revoked'
+  )),
+  request_id TEXT NOT NULL CHECK (length(request_id) BETWEEN 8 AND 128),
+  metadata_json TEXT NOT NULL DEFAULT '{}'
+    CHECK (length(metadata_json) <= 2048 AND json_valid(metadata_json)),
+  occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS platform_audit_store_time_idx
+  ON platform_audit_events (store_id, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS platform_audit_retention_idx
+  ON platform_audit_events (occurred_at);
+
+-- Login throttling stores a keyed/hash-derived IP identifier only, never raw IP or secret input.
+CREATE TABLE IF NOT EXISTS admin_login_attempts (
+  ip_fingerprint TEXT PRIMARY KEY CHECK (length(ip_fingerprint) BETWEEN 32 AND 128),
+  window_started_at INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  blocked_until INTEGER
+);
+CREATE INDEX IF NOT EXISTS admin_login_attempts_window_idx
+  ON admin_login_attempts (window_started_at);

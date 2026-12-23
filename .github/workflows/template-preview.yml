@@ -1,0 +1,433 @@
+name: Deploy isolated water-shop template preview
+
+on:
+  push:
+    branches: [arena/0c157bc6-cloud-engine]
+    paths:
+      - 'water-shop-template/**'
+  workflow_dispatch:
+    inputs:
+      run_pin_diagnostic:
+        description: Run a temporary, isolated D1 PIN change/relogin integration test
+        required: false
+        type: boolean
+        default: false
+      reset_preview_pin:
+        description: Reset the isolated preview PIN and display a temporary code in the public workflow log
+        required: false
+        type: boolean
+        default: false
+      inspect_preview_pin:
+        description: Report only whether the isolated preview has a saved PIN and its version timestamp
+        required: false
+        type: boolean
+        default: false
+      run_browser_deep_audit:
+        description: Run fresh, warm-cache, mobile, and throttled-network Chromium checks against the deployed preview
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: water-shop-template-preview
+  cancel-in-progress: false
+
+jobs:
+  browser-deep-audit:
+    needs: [deploy-preview]
+    if: ${{ always() && (github.event_name == 'push' || inputs.run_browser_deep_audit == true) && (needs.deploy-preview.result == 'success' || needs.deploy-preview.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Chromium and Playwright in a temporary directory
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/deep-browser" --no-audit --no-fund --no-save playwright@1.65.2
+          "$RUNNER_TEMP/deep-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Check live assets, CSP, service worker, mobile layout, and slow-network startup
+        shell: bash
+        env:
+          PW_DIR: ${{ runner.temp }}/deep-browser
+          PREVIEW_URL: https://store-template-demo-0c157bc6.vitobytestudio.workers.dev
+        run: |
+          node <<'NODE'
+          const path = require('node:path');
+          const { chromium } = require(path.join(process.env.PW_DIR, 'node_modules/playwright'));
+          (async () => {
+            const browser = await chromium.launch({ headless: true });
+            const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+            const page = await context.newPage();
+            const pageErrors = [], consoleErrors = [], failedRequests = [], assetResponses = {};
+            page.on('pageerror', e => pageErrors.push(e.message));
+            page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+            page.on('requestfailed', r => {
+              const pathname = new URL(r.url()).pathname;
+              const error = r.failure()?.errorText || 'failed';
+              // The anonymous state probe is routinely cancelled by a document reload;
+              // this is expected and must not be reported as a broken asset/navigation.
+              if (pathname === '/api/state' && error === 'net::ERR_ABORTED') return;
+              failedRequests.push(`${pathname}: ${error}`);
+            });
+            page.on('response', r => { const u = new URL(r.url()); if (u.hostname === new URL(process.env.PREVIEW_URL).hostname) assetResponses[u.pathname] = r.status(); });
+            const started = Date.now();
+            const landing = await page.goto(process.env.PREVIEW_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
+            await page.locator('#loginForm').waitFor({ state: 'visible', timeout: 25000 });
+            const initialMs = Date.now() - started;
+            const desktop = await page.evaluate(() => ({
+              title: document.title, browser: navigator.userAgent, language: document.documentElement.lang, direction: document.documentElement.dir,
+              appStarted: document.body.dataset.appStarted === 'true', booting: document.body.classList.contains('booting'),
+              loginVisible: !!document.querySelector('#loginForm'), pinMinLength: document.querySelector('#pinInput')?.minLength,
+              layout: [document.documentElement.scrollWidth, innerWidth, document.documentElement.scrollHeight]
+            }));
+            const input = page.locator('#pinInput'), toggle = page.locator('[data-secret-toggle="pinInput"]');
+            await toggle.click(); const revealed = await input.getAttribute('type') === 'text';
+            await toggle.click(); const maskedAgain = await input.getAttribute('type') === 'password';
+            const themePaletteAudit = await page.evaluate(async () => {
+              const root = document.documentElement;
+              const primary = document.querySelector('#loginSubmit');
+              const pin = document.querySelector('#pinInput');
+              const loginBackdrop = document.querySelector('.locked .content');
+              const sample = async theme => {
+                root.dataset.theme = theme;
+                pin.focus();
+                // Allow the primary button's intentional 200ms color transition to settle.
+                await new Promise(resolve => setTimeout(resolve, 250));
+                return {
+                  primary: getComputedStyle(primary).backgroundColor,
+                  focusBorder: getComputedStyle(pin).borderColor,
+                  loginBackdrop: getComputedStyle(loginBackdrop).backgroundImage
+                };
+              };
+              const palette = { orange: await sample('orange'), green: await sample('green') };
+              root.dataset.theme = 'orange';
+              pin.blur();
+              return palette;
+            });
+            const themePaletteValid = themePaletteAudit.orange.primary === 'rgb(242, 98, 7)' &&
+              themePaletteAudit.orange.focusBorder === 'rgb(242, 98, 7)' &&
+              themePaletteAudit.orange.loginBackdrop.includes('255, 241, 232') &&
+              !themePaletteAudit.orange.loginBackdrop.includes('233, 244, 237') &&
+              themePaletteAudit.green.primary === 'rgb(22, 107, 89)' &&
+              themePaletteAudit.green.focusBorder === 'rgb(22, 107, 89)' &&
+              themePaletteAudit.green.loginBackdrop.includes('233, 244, 237') &&
+              !themePaletteAudit.green.loginBackdrop.includes('255, 241, 232');
+            const serviceWorker = await page.evaluate(async () => {
+              if (!('serviceWorker' in navigator)) return { supported: false };
+              const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(resolve => setTimeout(() => resolve(null), 4000))]);
+              const cacheNames = await caches.keys();
+              const cacheContents = await Promise.all(cacheNames.map(async name => [name, (await (await caches.open(name)).keys()).map(request => new URL(request.url).pathname)]));
+              const registrations = await navigator.serviceWorker.getRegistrations();
+              return { supported: true, controlled: !!navigator.serviceWorker.controller, controller: navigator.serviceWorker.controller?.scriptURL || null, activeState: reg?.active?.state || null, scope: reg?.scope || null, registrations: registrations.length, cacheContents };
+            });
+            await page.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'deep-audit-desktop.png'), fullPage: true });
+            const resourceChecks = {};
+            for (const route of ['/', '/boot.js', '/modern-browser-check.js', '/app.js', '/app.legacy.js', '/styles.css', '/print.css', '/sw.js', '/api/state']) {
+              const r = await page.request.get(new URL(route, process.env.PREVIEW_URL).href, { timeout: 20000 });
+              const h = r.headers();
+              resourceChecks[route] = { status: r.status(), type: h['content-type'] || '', cache: h['cache-control'] || '', csp: route === '/' ? h['content-security-policy'] || '' : undefined };
+            }
+            const reloadStart = Date.now();
+            let warmReloadMs = null, reloadError = null;
+            try {
+              await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 });
+              await page.locator('#loginForm').waitFor({ state: 'visible', timeout: 20000 });
+              warmReloadMs = Date.now() - reloadStart;
+            } catch (error) {
+              reloadError = String(error.message || error).replace(/[\r\n%]/g, ' ');
+              console.log('::warning title=Warm reload diagnostic::' + reloadError);
+            }
+            const noSwContext = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+            const noSwPage = await noSwContext.newPage();
+            await noSwPage.goto(process.env.PREVIEW_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
+            await noSwPage.locator('#loginForm').waitFor({ state: 'visible', timeout: 20000 });
+            let noSwReloadMs = null, noSwReloadError = null;
+            const noSwReloadStart = Date.now();
+            try {
+              await noSwPage.reload({ waitUntil: 'domcontentloaded', timeout: 45000 });
+              await noSwPage.locator('#loginForm').waitFor({ state: 'visible', timeout: 20000 });
+              noSwReloadMs = Date.now() - noSwReloadStart;
+            } catch (error) { noSwReloadError = String(error.message || error).replace(/[\r\n%]/g, ' '); }
+            await noSwContext.close();
+            await page.setViewportSize({ width: 390, height: 844 });
+            const mobile = await page.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth, horizontalOverflow: document.documentElement.scrollWidth > innerWidth, loginCard: (() => { const r = document.querySelector('.login-card')?.getBoundingClientRect(); return r ? { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) } : null })() }));
+            await page.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'deep-audit-mobile.png'), fullPage: true });
+            const slowContext = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+            const slowPage = await slowContext.newPage();
+            const cdp = await slowContext.newCDPSession(slowPage);
+            await cdp.send('Network.enable');
+            await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 600, downloadThroughput: 60000, uploadThroughput: 20000, connectionType: 'cellular3g' });
+            const slowStart = Date.now();
+            const slowResponse = await slowPage.goto(process.env.PREVIEW_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+            await slowPage.locator('#loginForm').waitFor({ state: 'visible', timeout: 45000 });
+            const slowNetworkMs = Date.now() - slowStart;
+            await slowPage.screenshot({ path: path.join(process.env.RUNNER_TEMP, 'deep-audit-slow-network.png'), fullPage: true });
+            const cspErrors = consoleErrors.filter(e => /content security policy|refused to load/i.test(e));
+            const failedResources = Object.entries(resourceChecks).filter(([route, result]) => route !== '/api/state' && result.status !== 200);
+            const report = { chromiumVersion: browser.version(), status: landing?.status(), initialMs, warmReloadMs, reloadError, noSwReloadMs, noSwReloadError, slowNetworkMs, slowStatus: slowResponse?.status(), desktop, mobile, themePaletteAudit, themePaletteValid, serviceWorker, resourceChecks, failedResources, observedAssetResponses: assetResponses, secretToggleWorks: revealed && maskedAgain, cspErrors, pageErrors, failedRequests, nonAuthConsoleErrors: consoleErrors.filter(e => !/401/.test(e)) };
+            console.log('::notice title=Deep real-browser diagnostics::' + JSON.stringify(report));
+            await browser.close();
+            if (landing?.status() !== 200 || slowResponse?.status() !== 200 || !desktop.appStarted || desktop.booting || !desktop.loginVisible || !revealed || !maskedAgain || !themePaletteValid || warmReloadMs === null || noSwReloadMs === null || noSwReloadError || !serviceWorker.controlled || !mobile.loginCard || mobile.horizontalOverflow || failedResources.length || cspErrors.length || pageErrors.length || failedRequests.length) process.exit(1);
+          })().catch(error => { const message = String(error.message || error).replace(/[\r\n%]/g, ' '); console.log('::error title=Deep browser audit failed::' + message); console.error(error.stack || error); process.exit(1); });
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: water-shop-deep-browser-screenshots
+          path: ${{ runner.temp }}/deep-audit-*.png
+          if-no-files-found: ignore
+
+  deploy-preview:
+    if: ${{ github.event_name == 'push' || inputs.run_browser_deep_audit != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: water-shop-template
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      # Non-secret account identifier shared by the repository's existing deploy workflows.
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      PREVIEW_DB_NAME: water-shop-template-preview-0c157bc6
+      PREVIEW_SHOP_ID: template-preview-0c157bc6
+      PREVIEW_WORKER_NAME: store-template-demo-0c157bc6
+      OLD_PREVIEW_WORKER_NAME: water-shop-preview-0c157bc6-47639120709
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: water-shop-template/package-lock.json
+      - name: Install and check template
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          npm test
+      - name: Validate Cloudflare deployment access
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Missing CLOUDFLARE_API_TOKEN Actions secret'; exit 1; }
+          [[ -n "$CLOUDFLARE_ACCOUNT_ID" ]] || { echo '::error::Missing CLOUDFLARE_ACCOUNT_ID Actions secret'; exit 1; }
+          [[ "$PREVIEW_SHOP_ID" =~ ^[A-Za-z0-9_-]{8,64}$ ]] || { echo '::error::Invalid isolated preview SHOP_ID'; exit 1; }
+          echo 'Required secret values are present; values were not printed.'
+      - name: Find or create dedicated preview D1 database
+        id: d1
+        shell: bash
+        run: |
+          set -euo pipefail
+          list_databases() { npx wrangler d1 list --json; }
+          read_db_info() {
+            printf '%s' "$1" | python3 -c '
+          import json,sys
+          data=json.load(sys.stdin)
+          rows=data if isinstance(data,list) else data.get("result", data.get("databases", []))
+          if not isinstance(rows,list): raise SystemExit("Unexpected D1 list response")
+          name=sys.argv[1]
+          matches=[r for r in rows if r.get("name")==name]
+          if len(matches)>1: raise SystemExit("More than one D1 database has the preview name")
+          db=matches[0] if matches else {}
+          dbid=db.get("uuid") or db.get("database_id") or db.get("id")
+          if matches and not dbid: raise SystemExit("Preview D1 identifier missing from list response")
+          print(len(rows), dbid or "", sep="\t")
+          ' "$PREVIEW_DB_NAME"
+          }
+          response="$(list_databases)"
+          IFS=$'\t' read -r count db_id < <(read_db_info "$response")
+          if [[ -z "$db_id" ]]; then
+            if (( count >= 10 )); then
+              echo '::error::Account already has 10 D1 databases; no database was created.'
+              exit 1
+            fi
+            echo "Creating one isolated preview database ($count of 10 D1 databases currently present)."
+            npx wrangler d1 create "$PREVIEW_DB_NAME" --location weur >/dev/null
+            response="$(list_databases)"
+            IFS=$'\t' read -r count db_id < <(read_db_info "$response")
+            [[ -n "$db_id" ]] || { echo '::error::Could not verify the newly created preview D1 database'; exit 1; }
+          else
+            echo "Reusing the specifically named preview database; $count D1 databases are present."
+          fi
+          echo "::add-mask::$db_id"
+          echo "id=$db_id" >> "$GITHUB_OUTPUT"
+      - name: Initialize only the isolated preview database
+        env:
+          PREVIEW_DB_ID: ${{ steps.d1.outputs.id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          path = Path('wrangler.toml')
+          text = path.read_text()
+          text = re.sub(r'^name\s*=\s*"[^"]+"', f'name = "{os.environ["PREVIEW_WORKER_NAME"]}"', text, count=1, flags=re.M)
+          text = text.replace('SHOP_ID = "REPLACE_WITH_UNIQUE_SHOP_ID"', f'SHOP_ID = "{os.environ["PREVIEW_SHOP_ID"]}"')
+          text = text.replace(f'SHOP_ID = "{os.environ["PREVIEW_SHOP_ID"]}"', f'SHOP_ID = "{os.environ["PREVIEW_SHOP_ID"]}"\nDEMO_MODE = "true"')
+          text = text.replace('database_name = "customer-stores-shard-01"', f'database_name = "{os.environ["PREVIEW_DB_NAME"]}"')
+          text = text.replace('database_id = "REPLACE_WITH_SHARED_SHARD_D1_DATABASE_ID"', f'database_id = "{os.environ["PREVIEW_DB_ID"]}"')
+          if 'REPLACE_WITH_' in text:
+              raise SystemExit('Template deployment placeholders remain; refusing deployment.')
+          path.write_text(text)
+          PY
+          npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --yes --file schema.sql >/dev/null
+      - name: Check only whether preview PIN credential exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --json --command "SELECT CASE WHEN EXISTS (SELECT 1 FROM auth_credentials WHERE shop_id='$PREVIEW_SHOP_ID') THEN 1 ELSE 0 END AS configured;")"
+          configured="$(printf '%s' "$result" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(data[0]["results"][0]["configured"])')"
+          if [[ "$configured" == "1" ]]; then
+            echo 'Preview D1 has a PIN hash for this tenant; the hash/value was not read.'
+            echo 'Credential status: an app-level PIN has already been saved.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Preview D1 has no app-level PIN hash; the Worker bootstrap secret is still in use.'
+            echo 'Credential status: still using the Worker bootstrap PIN.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Deploy preview Worker
+        id: deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          deploy_log="$(npx wrangler deploy 2>&1)"
+          printf '%s\n' "$deploy_log"
+          preview_url="$(printf '%s\n' "$deploy_log" | grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' | tail -n 1 || true)"
+          [[ -n "$preview_url" ]] || { echo '::error::Deployment succeeded but workers.dev URL was not found in Wrangler output'; exit 1; }
+          echo "url=$preview_url" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Preview URL::$preview_url"
+      - name: Verify the public demo preview responds
+        if: success()
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for path in / /app.js /app.legacy.js /styles.css; do
+            status="$(curl --retry 6 --retry-connrefused --retry-delay 5 --retry-all-errors --max-time 20 -sS -o "$RUNNER_TEMP/preview-response" -w '%{http_code}' "$PREVIEW_URL$path")"
+            [[ "$status" == "200" ]] || { echo "::error::Preview health check failed for $path (HTTP $status)."; exit 1; }
+          done
+          api_status="$(curl --retry 6 --retry-connrefused --retry-delay 5 --retry-all-errors --max-time 20 -sS -o "$RUNNER_TEMP/preview-api" -w '%{http_code}' "$PREVIEW_URL/api/state")"
+          [[ "$api_status" == "401" ]] || { echo "::error::Unauthenticated Worker API health check expected HTTP 401, received $api_status."; head -c 400 "$RUNNER_TEMP/preview-api" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          echo 'Public page, core interface assets, and unauthenticated API health check all responded as expected.' >> "$GITHUB_STEP_SUMMARY"
+          echo '::notice::Public preview HTML, JavaScript, stylesheet returned HTTP 200; protected API correctly returned HTTP 401.'
+      - name: Inspect isolated preview PIN metadata only
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect_preview_pin == true }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --json --command "SELECT session_version, updated_at FROM auth_credentials WHERE shop_id='$PREVIEW_SHOP_ID';")"
+          summary="$(printf '%s' "$result" | python3 -c 'import json,sys; data=json.load(sys.stdin); rows=data[0]["results"]; print("no credential row" if not rows else "credential exists; session_version={}; updated_at={}".format(rows[0]["session_version"],rows[0]["updated_at"]))')"
+          echo "PIN metadata only: $summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Preview PIN metadata::$summary"
+      - name: Reset only the isolated preview PIN credential
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.reset_preview_pin == true }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          preview_pin="$(openssl rand -hex 16)"
+          preview_session_secret="$(openssl rand -hex 32)"
+          printf '%s' "$preview_pin" | npx wrangler secret put APP_PIN >/dev/null
+          printf '%s' "$preview_session_secret" | npx wrangler secret put SESSION_SECRET >/dev/null
+          unset preview_session_secret
+          npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --yes --command "DELETE FROM auth_attempts WHERE shop_id='$PREVIEW_SHOP_ID'; DELETE FROM auth_credentials WHERE shop_id='$PREVIEW_SHOP_ID';"
+          remaining="$(npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --json --command "SELECT CASE WHEN EXISTS (SELECT 1 FROM auth_credentials WHERE shop_id='$PREVIEW_SHOP_ID') THEN 1 ELSE 0 END AS configured;" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(data[0]["results"][0]["configured"])')"
+          [[ "$remaining" == "0" ]] || { echo '::error::Preview PIN reset could not be verified; no PIN was displayed.'; exit 1; }
+          old_preview_removed=true
+          if ! npx wrangler delete "$OLD_PREVIEW_WORKER_NAME" --force >/dev/null 2>&1; then
+            old_preview_removed=false
+            echo '::warning::Could not remove the prior isolated preview Worker; the new URL is still active.'
+          fi
+          {
+            echo '### Isolated template demo login reset'
+            echo 'A fresh random bootstrap PIN and session secret were set for the renamed isolated demo Worker; older preview sessions are invalidated. Change the PIN in Settings after signing in.'
+            echo "Prior preview Worker removed: $old_preview_removed"
+            echo
+            printf '**Preview PIN:** `%s`\n' "$preview_pin"
+            echo
+            echo 'Only auth_credentials and auth_attempts for the isolated preview tenant were reset; store data was not touched.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Isolated preview PIN::$preview_pin"
+          unset preview_pin
+      - name: Test remote D1 PIN flow inside Wrangler's remote runtime
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_pin_diagnostic == true }}
+        shell: bash
+        env:
+          DIAG_SHOP_ID: pin-check-${{ github.run_id }}
+          DIAG_CONFIG: .wrangler-pincheck.toml
+        run: |
+          set -euo pipefail
+          diag_pin="$(openssl rand -hex 16)"
+          diag_next="$(openssl rand -hex 16)"
+          diag_session="$(openssl rand -hex 32)"
+          log_file="$RUNNER_TEMP/pincheck-$GITHUB_RUN_ID.log"
+          dev_pid=''
+          cleanup() {
+            if [[ -n "$dev_pid" ]]; then kill "$dev_pid" >/dev/null 2>&1 || true; wait "$dev_pid" >/dev/null 2>&1 || true; fi
+            npx wrangler d1 execute "$PREVIEW_DB_NAME" --remote --yes --command "DELETE FROM auth_attempts WHERE shop_id='$DIAG_SHOP_ID'; DELETE FROM auth_credentials WHERE shop_id='$DIAG_SHOP_ID';" >/dev/null 2>&1 || true
+            rm -f "$DIAG_CONFIG" "$log_file"
+            unset diag_pin diag_next diag_session
+          }
+          trap cleanup EXIT
+          python3 - <<'PY'
+          import os,re
+          from pathlib import Path
+          source=Path('wrangler.toml').read_text()
+          source=re.sub(r'^name\s*=\s*"[^"]+"', f'name = "water-shop-pincheck-{os.environ["GITHUB_RUN_ID"]}"', source, count=1, flags=re.M)
+          source=source.replace('main = "src/index.js"', 'main = "tests/remote-pin-diagnostic.js"')
+          source=source.replace(f'SHOP_ID = "{os.environ["PREVIEW_SHOP_ID"]}"', f'SHOP_ID = "{os.environ["DIAG_SHOP_ID"]}"')
+          source += '\n[triggers]\ncrons = ["* * * * *"]\n'
+          Path(os.environ['DIAG_CONFIG']).write_text(source)
+          PY
+          npx wrangler dev --remote --test-scheduled --ip 127.0.0.1 --port 8798 --config "$DIAG_CONFIG" --var "APP_PIN:$diag_pin" --var "SESSION_SECRET:$diag_session" --var "DIAG_NEXT_PIN:$diag_next" >"$log_file" 2>&1 &
+          dev_pid=$!
+          ready=0
+          for _ in $(seq 1 60); do
+            status="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8798/ 2>/dev/null || true)"
+            if [[ "$status" != "000" ]]; then ready=1; break; fi
+            sleep 1
+          done
+          if [[ "$ready" != "1" ]]; then
+            grep -E 'PIN_DIAG_(FAILED|CLEANUP_FAILED)|template-api-failure|Error:' "$log_file" | tail -n 12 || true
+            echo '::error::Remote Wrangler diagnostic runtime did not become ready.'
+            exit 1
+          fi
+          scheduled_body="$RUNNER_TEMP/pincheck-response-$GITHUB_RUN_ID.txt"
+          scheduled_status="$(curl -sS -o "$scheduled_body" -w '%{http_code}' http://127.0.0.1:8798/__scheduled || true)"
+          if [[ "$scheduled_status" != "200" ]]; then
+            echo "Scheduled diagnostic returned HTTP $scheduled_status; response: $(tr '\\r\\n' ' ' < "$scheduled_body" | cut -c1-500)" >> "$GITHUB_STEP_SUMMARY"
+            grep -E 'PIN_DIAG_(FAILED|CLEANUP_FAILED)|template-api-failure|Error:' "$log_file" | tail -n 12 || true
+            echo "::error::Remote scheduled PIN diagnostic returned HTTP $scheduled_status."
+            exit 1
+          fi
+          for _ in $(seq 1 60); do
+            diag_result="$(curl -fsS http://127.0.0.1:8798/__diagnostic-result 2>/dev/null || echo '{"state":"unavailable"}')"
+            state="$(printf '%s' "$diag_result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", "invalid"))' 2>/dev/null || echo invalid)"
+            [[ "$state" == "complete" ]] && break
+            sleep 1
+          done
+          report="$(printf '%s' "$diag_result" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("PASS: remote D1 PIN change, new PIN login, and old PIN rejection" if d.get("ok") else "FAIL at {}: {}; Worker API detail: {} {}".format(d.get("step", "unknown step"),d.get("error", "no diagnostic result"),d.get("apiFailure", {}).get("name", ""),d.get("apiFailure", {}).get("detail", "")))')"
+          if [[ "$report" == PASS:* ]]; then
+            echo "${report#PASS: }" >> "$GITHUB_STEP_SUMMARY"
+            echo '::notice::Remote D1 PIN change/relogin diagnostic passed without exposing PIN values.'
+          else
+            echo "$report" >> "$GITHUB_STEP_SUMMARY"
+            python3 - "$report" <<'PY'
+          import sys
+          message=sys.argv[1].replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          print('::error::Remote D1 PIN diagnostic ' + message)
+          PY
+            exit 1
+          fi
+      - name: Publish preview URL
+        if: success()
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          echo '### Isolated store-template preview deployed' >> "$GITHUB_STEP_SUMMARY"
+          echo "Preview URL: $PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo 'Only D1 inventory metadata is listed. A dedicated preview database is used for the schema; no production records are read or modified.' >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,148 @@
+name: Migrate Qatra into a standard Sayyer merchant workspace
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_all_devices_synced:
+        description: Confirm every Qatra device is online and has synchronized its pending changes
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: qatra-to-sayyer-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      SHOP_PIN: ${{ secrets.WATER_SHOP_PIN || secrets.QATRA_PIN || secrets.WATER_SHOP }}
+      QATRA_BACKUP_ENCRYPTION_KEY: ${{ secrets.QATRA_BACKUP_ENCRYPTION_KEY }}
+      QATRA_SOURCE_URL: https://qatra-water-shop.vitobytestudio.workers.dev
+      QATRA_STATE_FILE: ${{ runner.temp }}/qatra-state.json
+      QATRA_SESSION_FILE: ${{ runner.temp }}/qatra-session.cookie
+      QATRA_IMPORT_DIR: ${{ runner.temp }}/qatra-import
+      SAYYER_WORKER_NAME: sayyer
+      SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            water-shop/package-lock.json
+            platform-core/package-lock.json
+      - name: Install the existing Worker CLIs
+        run: |
+          npm ci --prefix water-shop --no-audit --no-fund
+          npm ci --prefix platform-core --no-audit --no-fund
+          npm run check --prefix water-shop
+          npm run test:qatra-import --prefix platform-core
+      - name: Require explicit device-sync and protected deployment secrets
+        run: |
+          set -euo pipefail
+          [[ "${{ inputs.confirm_all_devices_synced }}" == true ]] || { echo '::error::Migration stopped until all Qatra devices have synchronized.'; exit 1; }
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Cloudflare deployment credentials are not configured.'; exit 1; }
+          [[ -n "$SHOP_PIN" && "${#SHOP_PIN}" -ge 12 ]] || { echo '::error::Qatra PIN is missing or does not satisfy the standard Sayyer account password minimum; its value is hidden.'; exit 1; }
+          [[ -n "$QATRA_BACKUP_ENCRYPTION_KEY" && "${#QATRA_BACKUP_ENCRYPTION_KEY}" -ge 32 ]] || { echo '::error::A QATRA_BACKUP_ENCRYPTION_KEY of at least 32 characters is required.'; exit 1; }
+      - name: Resolve deployed Sayyer resources without creating replacements
+        id: prepare
+        working-directory: platform-core
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+          SAYYER_WORKER_NAME: sayyer
+          SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
+        run: node scripts/prepare-cloudflare-production.mjs --resolve-only
+      - name: Verify the standard Sayyer account route is already live
+        env:
+          SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
+        run: |
+          set -euo pipefail
+          [[ "$SAYYER_URL" == 'https://sayyer.vitobytestudio.workers.dev' ]] || { echo '::error::Resolved Sayyer URL does not match the secure destination allowlist in the old Qatra Worker.'; exit 1; }
+          STATUS=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/login")
+          [[ "$STATUS" == 200 ]] || { echo "::error::Sayyer standard merchant login is unavailable (HTTP $STATUS); source Qatra remains live."; exit 1; }
+      - name: Resolve only the original Qatra D1 and create encrypted pre-migration backup
+        working-directory: water-shop
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+          QATRA_BACKUP_ENCRYPTION_KEY: ${{ secrets.QATRA_BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          RESP=$(curl --fail-with-body --silent --show-error -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database?per_page=100")
+          D1_ID=$(printf '%s' "$RESP" | jq -r '.result[] | select(.name=="qatra-water-shop-db") | .uuid' | head -1)
+          [[ "$D1_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo '::error::Original qatra-water-shop-db is missing; refusing to create a replacement.'; exit 1; }
+          sed -i "s/00000000-0000-0000-0000-000000000000/$D1_ID/" wrangler.toml
+          npm exec wrangler -- d1 export qatra-water-shop-db --remote --output "$RUNNER_TEMP/qatra-source-backup.sql"
+          [[ -s "$RUNNER_TEMP/qatra-source-backup.sql" ]] || { echo '::error::Original Qatra D1 export is empty; migration stopped.'; exit 1; }
+          node scripts/protect-backup.mjs encrypt "$RUNNER_TEMP/qatra-source-backup.sql" "$RUNNER_TEMP/qatra-source-backup.sql.enc"
+      - name: Store encrypted source backup before any account or Worker changes
+        uses: actions/upload-artifact@v4
+        with:
+          name: qatra-original-d1-encrypted-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/qatra-source-backup.sql.enc
+          if-no-files-found: error
+          retention-days: 90
+      - name: Export and validate the complete Qatra business snapshot
+        working-directory: water-shop
+        env:
+          SHOP_PIN: ${{ secrets.WATER_SHOP_PIN || secrets.QATRA_PIN || secrets.WATER_SHOP }}
+          QATRA_SOURCE_URL: https://qatra-water-shop.vitobytestudio.workers.dev
+          QATRA_STATE_FILE: ${{ runner.temp }}/qatra-state.json
+          QATRA_SESSION_FILE: ${{ runner.temp }}/qatra-session.cookie
+        run: |
+          node scripts/export-qatra-state.mjs
+          node ../platform-core/scripts/validate-qatra-snapshot.mjs
+      - name: Create or authenticate the standard Sayyer qatra account and import all supported business records
+        working-directory: platform-core
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+          SHOP_PIN: ${{ secrets.WATER_SHOP_PIN || secrets.QATRA_PIN || secrets.WATER_SHOP }}
+          SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
+          QATRA_STATE_FILE: ${{ runner.temp }}/qatra-state.json
+          QATRA_IMPORT_DIR: ${{ runner.temp }}/qatra-import
+        run: node scripts/migrate-qatra-to-tenant.mjs
+      - name: Persist the standard account destination and freeze the old Qatra Worker
+        working-directory: water-shop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+          SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
+          QATRA_MIGRATION_TARGET: ${{ steps.prepare.outputs.public_url }}/s/qatra
+        run: |
+          set -euo pipefail
+          gh variable set QATRA_MIGRATION_TARGET --body "$QATRA_MIGRATION_TARGET"
+          npm exec wrangler -- deploy --var "QATRA_MIGRATION_TARGET:$QATRA_MIGRATION_TARGET" >"$RUNNER_TEMP/qatra-old-worker-deploy.log" 2>&1 || { echo '::error::New tenant data was verified, but the old Qatra Worker could not be frozen. The source database is intact.'; exit 1; }
+          echo 'The old Qatra Worker was deployed read-only; no source database or account was deleted.'
+      - name: Verify old URL redirect, blocked writes, and unchanged frozen source snapshot
+        working-directory: water-shop
+        env:
+          WORKER_URL: https://qatra-water-shop.vitobytestudio.workers.dev
+          QATRA_MIGRATION_TARGET: ${{ steps.prepare.outputs.public_url }}/s/qatra
+          QATRA_STATE_FILE: ${{ runner.temp }}/qatra-state.json
+          QATRA_SESSION_FILE: ${{ runner.temp }}/qatra-session.cookie
+        run: |
+          set -euo pipefail
+          STATUS=$(curl --silent --show-error -D "$RUNNER_TEMP/qatra-readonly.headers" -o /dev/null -w '%{http_code}' "$WORKER_URL/")
+          [[ "$STATUS" == 308 ]] || { echo "::error::Old Qatra URL did not redirect permanently (HTTP $STATUS)."; exit 1; }
+          grep -Fqi "location: $QATRA_MIGRATION_TARGET" "$RUNNER_TEMP/qatra-readonly.headers" || { echo '::error::The old Qatra redirect did not match the verified standard account URL.'; exit 1; }
+          WRITE_STATUS=$(curl --silent --show-error -X PUT -H 'content-type: application/json' --data '{}' -o /dev/null -w '%{http_code}' "$WORKER_URL/api/state")
+          [[ "$WRITE_STATUS" == 410 ]] || { echo "::error::Old Qatra state writes remain enabled (HTTP $WRITE_STATUS)."; exit 1; }
+          LOGIN_STATUS=$(curl --silent --show-error -X POST -H 'content-type: application/json' --data '{"pin":"disabled-after-migration"}' -o /dev/null -w '%{http_code}' "$WORKER_URL/api/login")
+          [[ "$LOGIN_STATUS" == 410 ]] || { echo "::error::Old Qatra login writes remain enabled (HTTP $LOGIN_STATUS)."; exit 1; }
+          node scripts/verify-qatra-snapshot.mjs
+      - name: Remove plaintext and temporary import data from the ephemeral runner
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/qatra-source-backup.sql" "$RUNNER_TEMP/qatra-source-backup.sql.enc" "$RUNNER_TEMP/qatra-state.json" "$RUNNER_TEMP/qatra-session.cookie" "$RUNNER_TEMP/qatra-import"

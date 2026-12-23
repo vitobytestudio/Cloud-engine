@@ -1,0 +1,230 @@
+name: Sayyer shared D1 capacity audit
+
+on:
+  schedule:
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Run a read-only capacity audit or clear the explicitly named preview database
+        required: true
+        type: choice
+        default: audit
+        options:
+          - audit
+          - clear-water-shop-preview
+          - d1-smoke-test
+      confirm_database:
+        description: For the preview clear only, type water-shop-template-preview-0c157bc6 exactly
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sayyer-d1-capacity-audit
+  cancel-in-progress: false
+
+jobs:
+  read-only-capacity-audit:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode == 'audit' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read shared D1 size and tenant-scoped row counts
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+          if (!token || !account) throw new Error('Cloudflare read credentials are not configured.');
+          const root = `https://api.cloudflare.com/client/v4/accounts/${account}`;
+          async function api(path, options = {}) {
+            const response = await fetch(root + path, { ...options, headers: {
+              Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(options.headers || {}),
+            } });
+            const payload = await response.json().catch(() => null);
+            if (!response.ok || payload?.success !== true) throw new Error(`Cloudflare read request failed (${response.status}).`);
+            return payload.result;
+          }
+          const databases = [];
+          for (let page = 1; page <= 20; page += 1) {
+            const result = await api(`/d1/database?page=${page}&per_page=100`);
+            if (!Array.isArray(result)) throw new Error('Unexpected D1 inventory response.');
+            databases.push(...result);
+            if (result.length < 100) break;
+          }
+          const databaseInventory = [];
+          for (const database of databases) {
+            const result = await api(`/d1/database/${database.uuid}/query`, {
+              method: 'POST',
+              body: JSON.stringify({
+                sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                params: [],
+              }),
+            });
+            const tables = result?.[0]?.results;
+            if (!Array.isArray(tables)) throw new Error('D1 schema inventory response was unexpected.');
+            databaseInventory.push({
+              name: database.name,
+              size: Number(database.file_size) || 0,
+              tables: tables.map(row => String(row.name)),
+            });
+          }
+          const control = databases.find(database => database.name === 'sayyer-control-plane');
+          const shard = databases.find(database => database.name === 'sayyer-tenant-shard-primary');
+          if (!control || !shard) throw new Error('Sayyer production D1 database inventory is incomplete.');
+          async function query(database, sql) {
+            const result = await api(`/d1/database/${database.uuid}/query`, {
+              method: 'POST', body: JSON.stringify({ sql, params: [] }),
+            });
+            const row = result?.[0]?.results?.[0];
+            if (!row) throw new Error('D1 capacity query returned no rows.');
+            return row;
+          }
+          const tenant = await query(shard, `SELECT
+            (SELECT COUNT(*) FROM tenant_state) AS tenants,
+            (SELECT COUNT(*) FROM products WHERE active = 1) AS active_products,
+            (SELECT COUNT(*) FROM sales) AS sales,
+            (SELECT COUNT(*) FROM purchases) AS purchases,
+            (SELECT COUNT(*) FROM sale_items) AS sale_lines,
+            (SELECT COUNT(*) FROM purchase_items) AS purchase_lines,
+            (SELECT COUNT(*) FROM inventory_movements) AS inventory_movements,
+            (SELECT COUNT(*) FROM sales WHERE created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')) AS sales_30d,
+            (SELECT COUNT(*) FROM purchases WHERE created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')) AS purchases_30d,
+            (SELECT COALESCE(ROUND(AVG(lines), 2), 0) FROM (
+              SELECT COUNT(*) AS lines FROM sale_items i JOIN sales s
+                ON s.tenant_id=i.tenant_id AND s.sale_id=i.sale_id
+                WHERE s.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')
+              UNION ALL
+              SELECT COUNT(*) AS lines FROM purchase_items i JOIN purchases p
+                ON p.tenant_id=i.tenant_id AND p.purchase_id=i.purchase_id
+                WHERE p.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')
+            )) AS avg_lines_30d`);
+          const controlCounts = await query(control, `SELECT
+            (SELECT COUNT(*) FROM stores) AS stores,
+            (SELECT COUNT(*) FROM merchant_ai_daily_usage) AS ai_usage_rows`);
+          const sizes = databases.map(database => Number(database.file_size) || 0);
+          const totalAccountBytes = sizes.reduce((sum, size) => sum + size, 0);
+          const freeAccountDatabaseLimit = 10;
+          const freeAccountDatabaseSlots = Math.max(0, freeAccountDatabaseLimit - databases.length);
+          const targetStores = 500;
+          const invoicesPerStorePerDay = 1_000;
+          const targetInvoicesPerDay = targetStores * invoicesPerStorePerDay;
+          const averageLines = Math.max(1, Number(tenant.avg_lines_30d) || 3);
+          // A normal invoice mutates 3 rows per line (detail, stock balance, inventory ledger), plus header, tenant revision, and audit row.
+          const estimatedWriteRowsPerInvoice = lineCount => 3 * lineCount + 3;
+          const averageWriteRowsPerInvoice = estimatedWriteRowsPerInvoice(averageLines);
+          const worstCaseWriteRowsPerInvoice = estimatedWriteRowsPerInvoice(40);
+          const observedOperations30d = Number(tenant.sales_30d) + Number(tenant.purchases_30d);
+          const observedProjection30d = Number(tenant.tenants) > 0
+            ? Math.ceil(observedOperations30d * targetStores / Number(tenant.tenants) * averageWriteRowsPerInvoice)
+            : null;
+          const targetAverageWritesPerDay = targetInvoicesPerDay * averageWriteRowsPerInvoice;
+          const targetWorstWritesPerDay = targetInvoicesPerDay * worstCaseWriteRowsPerInvoice;
+          const targetAverageWritesPer30d = targetAverageWritesPerDay * 30;
+          const targetWorstWritesPer30d = targetWorstWritesPerDay * 30;
+          const freeDailyWriteQuota = 100_000;
+          const paidMonthlyWriteQuota = 50_000_000;
+          const fmt = value => Number(value || 0).toLocaleString('en-US');
+          const mib = value => `${(Number(value || 0) / 1_048_576).toFixed(2)} MiB`;
+          const observedLine = observedProjection30d === null
+            ? 'Current-activity projection unavailable (no tenant rows yet).'
+            : `Extrapolation from current 30-day activity to 500 similarly active merchants: ${fmt(observedProjection30d)} transaction-related writes per 30 days.`;
+          const summary = [
+            '# Sayyer shared D1 capacity (read-only)', '',
+            `- D1 databases in account: **${databases.length}**; at the Free account limit of ${freeAccountDatabaseLimit}, **${freeAccountDatabaseSlots} slots remain**; listed aggregate file size: **${mib(totalAccountBytes)}** (metadata-reported).`,
+            '', '## Account D1 inventory (names, sizes, table names only)',
+            ...databaseInventory.map(database => `- **${database.name}** — ${mib(database.size)}; tables: ${database.tables.length ? database.tables.join(', ') : '(no tables)'}`),
+            `- Sayyer tenant shard: **${mib(shard.file_size)} / 500 MiB Free limit** or **${mib(shard.file_size)} / 10 GiB Paid limit**.`,
+            `- Tenant rows: **${fmt(tenant.tenants)}** in shared shard; control-plane stores: **${fmt(controlCounts.stores)}**. Design target: **${targetStores} merchants × ${fmt(invoicesPerStorePerDay)} sale/purchase invoices per merchant per day = ${fmt(targetInvoicesPerDay)} invoices/day**.`,
+            `- Current shard rows: active products ${fmt(tenant.active_products)}; sales ${fmt(tenant.sales)} (${fmt(tenant.sale_lines)} lines); purchases ${fmt(tenant.purchases)} (${fmt(tenant.purchase_lines)} lines); inventory movements ${fmt(tenant.inventory_movements)}.`,
+            `- Last 30 days: ${fmt(tenant.sales_30d)} sales + ${fmt(tenant.purchases_30d)} purchases; average transaction lines: ${averageLines}.`,
+            `- Estimated changed rows per invoice: **${averageWriteRowsPerInvoice}** at observed average; **${worstCaseWriteRowsPerInvoice}** at the current API validation maximum of 40 lines.`,
+            `- At the design target, average-line scenario: **${fmt(targetAverageWritesPerDay)} writes/day; ${fmt(targetAverageWritesPer30d)} per 30 days** (${(targetAverageWritesPerDay / freeDailyWriteQuota * 100).toFixed(0)}× Free daily allowance; ${(targetAverageWritesPer30d / paidMonthlyWriteQuota * 100).toFixed(0)}% of Paid monthly included writes).`,
+            `- At 40 lines on every invoice: **${fmt(targetWorstWritesPerDay)} writes/day; ${fmt(targetWorstWritesPer30d)} per 30 days** (${(targetWorstWritesPer30d / paidMonthlyWriteQuota * 100).toFixed(0)}× Paid monthly included writes). ${observedLine}`,
+            '- These are schema-based planning estimates, not per-merchant limits or a promise that D1 can sustain the load. They exclude other writes, retries, account workloads and billing details; verify actual usage against D1 Row Metrics. The scenarios also assume evenly sustained daily volume and do not size burst peaks.',
+            '',
+            'Read-only audit: no rows were inserted, updated, or deleted.',
+            'Limits reference: [D1 limits](https://github.com/cloudflare/cloudflare-docs/blob/production/src/content/docs/d1/platform/limits.mdx) · [D1 pricing](https://github.com/cloudflare/cloudflare-docs/blob/production/src/content/partials/workers/d1-pricing.mdx)',
+          ].join('\n');
+          await (await import('node:fs/promises')).writeFile(process.env.GITHUB_STEP_SUMMARY, summary);
+          console.log(`::notice title=Live D1 account inventory::${databases.length} D1 databases found; ${freeAccountDatabaseSlots} of ${freeAccountDatabaseLimit} Free-plan database slots remain.`);
+          for (const database of databaseInventory) {
+            console.log(`::notice title=D1 inventory: ${database.name}::${mib(database.size)}; tables: ${database.tables.length ? database.tables.join(', ') : '(no tables)'}`);
+          }
+          console.log(`Capacity audit complete: databases=${databases.length}, shardBytes=${Number(shard.file_size)||0}, tenants=${Number(tenant.tenants)||0}, targetInvoicesPerDay=${targetInvoicesPerDay}, averageWritesPerDay=${targetAverageWritesPerDay}, worstCaseWritesPerDay=${targetWorstWritesPerDay}. No database rows were changed.`);
+          NODE
+
+  clear-water-shop-preview:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'clear-water-shop-preview' && inputs.confirm_database == 'water-shop-template-preview-0c157bc6' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      CONFIRM_DATABASE: ${{ inputs.confirm_database }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Clear only the confirmed preview database data
+        run: node .github/scripts/clear-water-shop-preview.mjs
+
+  sayyer-d1-smoke-test:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'd1-smoke-test' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Create an isolated, disposable Sayyer D1 probe
+        run: node .github/scripts/d1-capacity-probe.mjs create
+      - name: Apply the current tenant schema to the temporary database
+        working-directory: platform-core
+        run: npx --yes wrangler@4.173.1 d1 migrations apply "$PROBE_DATABASE_NAME" --remote --config wrangler.capacity-probe.generated.toml
+      - name: Generate synthetic maximum-line invoices
+        run: node .github/scripts/d1-capacity-probe.mjs generate
+      - name: Seed the disposable tenant and products
+        working-directory: platform-core
+        run: npx --yes wrangler@4.173.1 d1 execute "$PROBE_DATABASE_NAME" --remote --yes --config wrangler.capacity-probe.generated.toml --file "$RUNNER_TEMP/sayyer-capacity-probe/seed.sql" >/dev/null
+      - name: Run 50 isolated 40-line invoice batches and measure elapsed time
+        shell: bash
+        working-directory: platform-core
+        run: |
+          set -euo pipefail
+          start_ms=$(date +%s%3N)
+          for sql_file in "$RUNNER_TEMP"/sayyer-capacity-probe/invoice-*.sql; do
+            if ! npx --yes wrangler@4.173.1 d1 execute "$PROBE_DATABASE_NAME" --remote --yes --config wrangler.capacity-probe.generated.toml --file "$sql_file" >"$RUNNER_TEMP/sayyer-capacity-probe/current.log" 2>&1; then
+              cat "$RUNNER_TEMP/sayyer-capacity-probe/current.log"
+              exit 1
+            fi
+          done
+          end_ms=$(date +%s%3N)
+          echo "PROBE_EXECUTION_MS=$((end_ms-start_ms))" >> "$GITHUB_ENV"
+      - name: Verify synthetic rows and record measured result
+        run: node .github/scripts/d1-capacity-probe.mjs verify
+      - name: Always delete the temporary probe database
+        if: always()
+        run: node .github/scripts/d1-capacity-probe.mjs cleanup
+
+  reject-incorrect-clear-confirmation:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'clear-water-shop-preview' && inputs.confirm_database != 'water-shop-template-preview-0c157bc6' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject unsafe target
+        run: echo '::error::Confirmation must exactly match water-shop-template-preview-0c157bc6; no database was changed.' && exit 1

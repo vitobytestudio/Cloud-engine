@@ -1,0 +1,33 @@
+name: Sayyer proactive D1 write budget
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sayyer-d1-write-budget
+  cancel-in-progress: false
+
+jobs:
+  measure-and-publish-budget:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      METER_ENABLED: ${{ secrets.SAYYER_D1_WRITE_BUDGET_METER_ENABLED }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Keep production untouched unless its meter is explicitly enabled
+        if: env.METER_ENABLED != 'enabled'
+        run: echo 'Meter disabled. No remote database was queried or modified.'
+      - name: Measure account-wide D1 rows_written_24h and publish routing/guard state
+        if: env.METER_ENABLED == 'enabled'
+        run: node platform-core/scripts/update-d1-write-budget.mjs
