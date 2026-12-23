@@ -6,6 +6,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { convertQatraState } from './prepare-qatra-tenant-import.mjs';
 
+process.on('uncaughtException', error => {
+  const message = (error instanceof Error ? error.message : 'Qatra tenant import failed.')
+    .replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+  console.log(`::error title=Qatra tenant import failed::${message}`);
+  process.exit(1);
+});
+
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const coreDir = path.resolve(scriptDir, '..');
 const statePath = process.env.QATRA_STATE_FILE;
