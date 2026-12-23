@@ -105,7 +105,9 @@ jobs:
           QATRA_MIGRATION_TARGET: ${{ steps.prepare.outputs.public_url }}/s/qatra-water
         run: |
           set -euo pipefail
-          if ! npm exec wrangler -- deploy --var "QATRA_MIGRATION_TARGET:$QATRA_MIGRATION_TARGET" >"$RUNNER_TEMP/qatra-old-worker-deploy.log" 2>&1; then
+          sed -i "s|^QATRA_MIGRATION_TARGET = \"\"$|QATRA_MIGRATION_TARGET = \"$QATRA_MIGRATION_TARGET\"|" wrangler.toml
+          grep -Fq "QATRA_MIGRATION_TARGET = \"$QATRA_MIGRATION_TARGET\"" wrangler.toml || { echo '::error::The verified redirect target was not written into the Worker deployment config.'; exit 1; }
+          if ! npm exec wrangler -- deploy >"$RUNNER_TEMP/qatra-old-worker-deploy.log" 2>&1; then
             sed -E 's/(Bearer )[A-Za-z0-9._-]+/\\1[REDACTED]/g' "$RUNNER_TEMP/qatra-old-worker-deploy.log" | tail -n 15
             echo '::error::Sayyer import was verified, but the old Qatra Worker could not be frozen; Qatra source data remains intact.'
             exit 1
@@ -120,8 +122,13 @@ jobs:
           QATRA_SESSION_FILE: ${{ runner.temp }}/qatra-session.cookie
         run: |
           set -euo pipefail
-          STATUS=$(curl --silent --show-error -D "$RUNNER_TEMP/qatra-readonly.headers" -o /dev/null -w '%{http_code}' "$WORKER_URL/")
-          [[ "$STATUS" == 308 ]] || { echo "::error::Old Qatra URL did not redirect permanently (HTTP $STATUS)."; exit 1; }
+          STATUS=0
+          for attempt in {1..12}; do
+            STATUS=$(curl --silent --show-error -D "$RUNNER_TEMP/qatra-readonly.headers" -o /dev/null -w '%{http_code}' "$WORKER_URL/")
+            [[ "$STATUS" == 308 ]] && break
+            sleep 5
+          done
+          [[ "$STATUS" == 308 ]] || { echo "::error::Old Qatra URL did not redirect permanently after deployment (HTTP $STATUS)."; exit 1; }
           grep -Fqi "location: $QATRA_MIGRATION_TARGET" "$RUNNER_TEMP/qatra-readonly.headers" || { echo '::error::The old Qatra redirect did not match the verified standard account URL.'; exit 1; }
           WRITE_STATUS=$(curl --silent --show-error -X PUT -H 'content-type: application/json' --data '{}' -o /dev/null -w '%{http_code}' "$WORKER_URL/api/state")
           [[ "$WRITE_STATUS" == 410 ]] || { echo "::error::Old Qatra state writes remain enabled (HTTP $WRITE_STATUS)."; exit 1; }
