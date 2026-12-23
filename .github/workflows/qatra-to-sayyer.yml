@@ -13,6 +13,11 @@ on:
         type: boolean
         required: true
         default: false
+      repair_redirect_only:
+        description: Deploy and verify the old-Worker redirect only; do not access merchant data
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -23,7 +28,7 @@ concurrency:
 
 jobs:
   migrate:
-    if: ${{ inputs.verify_cutover_only != true }}
+    if: ${{ inputs.verify_cutover_only != true && inputs.repair_redirect_only != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -145,7 +150,7 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/qatra-state.json" "$RUNNER_TEMP/qatra-session.cookie" "$RUNNER_TEMP/qatra-import"
 
   verify-cutover:
-    if: ${{ inputs.verify_cutover_only == true }}
+    if: ${{ inputs.verify_cutover_only == true && inputs.repair_redirect_only != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -171,3 +176,61 @@ jobs:
           SAYYER_LOGIN=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/login")
           [[ "$SAYYER_LOGIN" == 200 ]] || { echo "::error::Sayyer login page is unavailable (HTTP $SAYYER_LOGIN)."; exit 1; }
           echo 'Verified: old Qatra URL redirects to /s/qatra-water and legacy writes/login are disabled. No database was accessed.'
+
+  repair-cutover:
+    if: ${{ inputs.repair_redirect_only == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: water-shop/package-lock.json
+      - name: Install Wrangler for the redirect-only deployment
+        working-directory: water-shop
+        run: npm ci --no-audit --no-fund
+      - name: Deploy the verified qatra-water redirect without touching merchant data
+        working-directory: water-shop
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+          QATRA_MIGRATION_TARGET: https://sayyer.vitobytestudio.workers.dev/s/qatra-water
+        run: |
+          set -euo pipefail
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Cloudflare deployment credentials are not configured.'; exit 1; }
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          RESP=$(curl --fail-with-body --silent --show-error -H "$AUTH" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database?per_page=100")
+          D1_ID=$(printf '%s' "$RESP" | jq -r '.result[] | select(.name=="qatra-water-shop-db") | .uuid' | head -1)
+          [[ "$D1_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo '::error::Original Qatra D1 was not found; refusing to deploy.'; exit 1; }
+          sed -i "s/00000000-0000-0000-0000-000000000000/$D1_ID/" wrangler.toml
+          sed -i "s|^QATRA_MIGRATION_TARGET = \"\"$|QATRA_MIGRATION_TARGET = \"$QATRA_MIGRATION_TARGET\"|" wrangler.toml
+          grep -Fq "QATRA_MIGRATION_TARGET = \"$QATRA_MIGRATION_TARGET\"" wrangler.toml || { echo '::error::The verified redirect target was not written into Worker config.'; exit 1; }
+          if ! npm exec wrangler -- deploy >"$RUNNER_TEMP/qatra-redirect-repair.log" 2>&1; then
+            sed -E 's/(Bearer )[A-Za-z0-9._-]+/\\1[REDACTED]/g' "$RUNNER_TEMP/qatra-redirect-repair.log" | tail -n 15
+            echo '::error::Redirect-only Worker deployment failed; merchant databases were not accessed.'
+            exit 1
+          fi
+      - name: Verify redirect, legacy write fence, and Sayyer route
+        env:
+          WORKER_URL: https://qatra-water-shop.vitobytestudio.workers.dev
+          QATRA_MIGRATION_TARGET: https://sayyer.vitobytestudio.workers.dev/s/qatra-water
+          SAYYER_URL: https://sayyer.vitobytestudio.workers.dev
+        run: |
+          set -euo pipefail
+          STATUS=0
+          for attempt in {1..12}; do
+            STATUS=$(curl --silent --show-error -D "$RUNNER_TEMP/qatra-repair.headers" -o /dev/null -w '%{http_code}' "$WORKER_URL/")
+            [[ "$STATUS" == 308 ]] && break
+            sleep 5
+          done
+          [[ "$STATUS" == 308 ]] || { echo "::error::Old Qatra URL is not redirecting after deployment (HTTP $STATUS)."; exit 1; }
+          grep -Fqi "location: $QATRA_MIGRATION_TARGET" "$RUNNER_TEMP/qatra-repair.headers" || { echo '::error::Old Qatra URL redirects to the wrong destination.'; exit 1; }
+          WRITE_STATUS=$(curl --silent --show-error -X PUT -H 'content-type: application/json' --data '{}' -o /dev/null -w '%{http_code}' "$WORKER_URL/api/state")
+          [[ "$WRITE_STATUS" == 410 ]] || { echo "::error::Old Qatra state writes are not blocked (HTTP $WRITE_STATUS)."; exit 1; }
+          LOGIN_STATUS=$(curl --silent --show-error -X POST -H 'content-type: application/json' --data '{"pin":"verification-only"}' -o /dev/null -w '%{http_code}' "$WORKER_URL/api/login")
+          [[ "$LOGIN_STATUS" == 410 ]] || { echo "::error::Old Qatra login is not read-only (HTTP $LOGIN_STATUS)."; exit 1; }
+          SAYYER_STATUS=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/login")
+          [[ "$SAYYER_STATUS" == 200 ]] || { echo "::error::Sayyer login route is unavailable (HTTP $SAYYER_STATUS)."; exit 1; }
+          echo 'Verified: Qatra redirects to qatra-water, legacy writes/login are blocked, and Sayyer is live. No merchant data was accessed or changed.'
