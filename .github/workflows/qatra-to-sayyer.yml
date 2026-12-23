@@ -91,7 +91,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
           SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
-          QATRA_MIGRATION_TARGET: ${{ steps.prepare.outputs.public_url }}/s/qatra
+          QATRA_MIGRATION_TARGET: ${{ steps.prepare.outputs.public_url }}/s/qatra-water
         run: |
           set -euo pipefail
           gh variable set QATRA_MIGRATION_TARGET --body "$QATRA_MIGRATION_TARGET"
@@ -101,7 +101,7 @@ jobs:
         working-directory: water-shop
         env:
           WORKER_URL: https://qatra-water-shop.vitobytestudio.workers.dev
-          QATRA_MIGRATION_TARGET: ${{ steps.prepare.outputs.public_url }}/s/qatra
+          QATRA_MIGRATION_TARGET: ${{ steps.prepare.outputs.public_url }}/s/qatra-water
           QATRA_STATE_FILE: ${{ runner.temp }}/qatra-state.json
           QATRA_SESSION_FILE: ${{ runner.temp }}/qatra-session.cookie
         run: |

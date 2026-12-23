@@ -117,7 +117,7 @@ export default {
       try {
         destination = new URL(env.QATRA_MIGRATION_TARGET);
         if (destination.protocol !== 'https:' || destination.hostname !== 'sayyer.vitobytestudio.workers.dev'
-          || destination.pathname !== '/s/qatra' || destination.search || destination.hash) destination = null;
+          || destination.pathname !== '/s/qatra-water' || destination.search || destination.hash) destination = null;
       } catch { destination = null; }
       if (!destination) return json({ error: 'migration_target_unavailable' }, 503);
       if (!['GET', 'HEAD'].includes(request.method)) {

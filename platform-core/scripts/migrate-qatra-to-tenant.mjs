@@ -70,12 +70,12 @@ async function post(pathname, body) {
     });
   } catch { throw new Error('Sayyer account endpoint could not be reached.'); }
 }
-let accountResponse = await post('/api/merchant/login', { slug: 'qatra', password: pin });
+let accountResponse = await post('/api/merchant/login', { slug: 'qatra-water', password: pin });
 let account = await readJson(accountResponse);
 let cookie = cookieFrom(accountResponse);
 if (accountResponse.status === 401) {
   accountResponse = await post('/api/merchant/register', {
-    slug: 'qatra', displayName,
+    slug: 'qatra-water', displayName,
     ...(typeof state.shop.owner === 'string' && state.shop.owner.trim() ? { ownerName: state.shop.owner.trim() } : {}),
     ...(typeof state.shop.ownerContact === 'string' && state.shop.ownerContact.trim() ? { ownerContact: state.shop.ownerContact.trim() } : {}),
     password: pin,
@@ -83,25 +83,25 @@ if (accountResponse.status === 401) {
   account = await readJson(accountResponse);
   cookie = cookieFrom(accountResponse);
 }
-if (!accountResponse.ok || !cookie || account?.authenticated !== true || account?.store?.slug !== 'qatra') {
-  throw new Error(`Could not create or authenticate the standard Sayyer qatra workspace (HTTP ${accountResponse.status}); response details were suppressed.`);
+if (!accountResponse.ok || !cookie || account?.authenticated !== true || account?.store?.slug !== 'qatra-water') {
+  throw new Error(`Could not create or authenticate the standard Sayyer qatra-water workspace (HTTP ${accountResponse.status}); response details were suppressed.`);
 }
-if (account.store.displayName !== displayName) throw new Error('An existing Sayyer qatra workspace has a different name; refusing to merge into it.');
+if (account.store.displayName !== displayName) throw new Error('An existing Sayyer qatra-water workspace has a different name; refusing to merge into it.');
 const csrfToken = account.csrfToken;
 if (typeof csrfToken !== 'string' || !csrfToken) throw new Error('Sayyer did not issue a valid protected merchant session.');
 
 const storeRows = query('sayyer-control-plane', `SELECT s.store_id, s.slug, s.display_name, s.status, a.shard_key, d.binding_name
   FROM stores s JOIN store_shard_assignments a ON a.store_id=s.store_id AND a.retired_at IS NULL
-  JOIN data_shards d ON d.shard_key=a.shard_key WHERE s.slug='qatra';`);
-const store = one(storeRows, 'qatra merchant');
-if (store.slug !== 'qatra' || store.display_name !== displayName || ['suspended', 'cancelled'].includes(store.status)) {
-  throw new Error('Sayyer’s qatra workspace identity or status does not match the expected new account.');
+  JOIN data_shards d ON d.shard_key=a.shard_key WHERE s.slug='qatra-water';`);
+const store = one(storeRows, 'qatra-water merchant');
+if (store.slug !== 'qatra-water' || store.display_name !== displayName || ['suspended', 'cancelled'].includes(store.status)) {
+  throw new Error('Sayyer’s qatra-water workspace identity or status does not match the expected new account.');
 }
 const tenantId = String(store.store_id || '');
 if (!/^[0-9a-f-]{36}$/iu.test(tenantId)) throw new Error('Sayyer returned an invalid tenant ID.');
 const database = store.binding_name === 'TENANT_DATA_DB' ? 'sayyer-tenant-shard-primary'
   : store.binding_name === 'TENANT_DATA_DB_02' ? 'sayyer-tenant-shard-02' : '';
-if (!database) throw new Error('Sayyer qatra account is assigned to an unsupported data backend.');
+if (!database) throw new Error('Sayyer qatra-water account is assigned to an unsupported data backend.');
 const tenantSql = sqlQuote(tenantId);
 const { groups, manifest } = convertQatraState(state, tenantId);
 await mkdir(importDir, { recursive: true, mode: 0o700 });
@@ -127,7 +127,7 @@ const importedAlready = Number(existing.products) === manifest.counts.products
   && Number(existing.purchases) === manifest.counts.purchases && Number(existing.purchase_items) === manifest.counts.purchaseItems
   && Number(existing.movements) === manifest.counts.inventoryMovements;
 const emptyTenant = ['products', 'sales', 'sale_items', 'purchases', 'purchase_items', 'movements'].every(key => Number(existing[key]) === 0);
-if (!importedAlready && !emptyTenant) throw new Error('The Sayyer qatra tenant is neither empty nor a complete prior import; refusing to overwrite or merge its data.');
+if (!importedAlready && !emptyTenant) throw new Error('The Sayyer qatra-water tenant is neither empty nor a complete prior import; refusing to overwrite or merge its data.');
 if (emptyTenant) {
   const files = (await import('node:fs/promises')).readdir;
   const chunks = (await files(importDir)).filter(file => /^\d{5}\.sql$/u.test(file)).sort();
@@ -174,9 +174,9 @@ const overviewResponse = await fetch(new URL('/api/merchant/overview', sayyer), 
 });
 if (!overviewResponse.ok) throw new Error(`Sayyer standard merchant workspace verification failed with HTTP ${overviewResponse.status}.`);
 const overview = await overviewResponse.json();
-if (overview.store?.slug !== 'qatra' || overview.store?.displayName !== displayName
+if (overview.store?.slug !== 'qatra-water' || overview.store?.displayName !== displayName
   || Number(overview.stats?.product_count) !== manifest.counts.products) throw new Error('The standard Sayyer template does not show the imported qatra workspace.');
-console.log(JSON.stringify({ status: 'verified', workspace: '/s/qatra', template: 'standard Sayyer merchant template',
+console.log(JSON.stringify({ status: 'verified', workspace: '/s/qatra-water', template: 'standard Sayyer merchant template',
   products: manifest.counts.products, sales: manifest.counts.sales, purchases: manifest.counts.purchases,
   saleItems: manifest.counts.saleItems, purchaseItems: manifest.counts.purchaseItems,
   sourceStateSha256: manifest.sourceStateSha256, rowHashes: manifest.rowHashes,
