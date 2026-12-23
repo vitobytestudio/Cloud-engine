@@ -835,12 +835,14 @@ async function updateInvoiceOutboxStatus() {
   const syncButton = $('#invoiceSyncNow');
   const discardButton = $('#invoiceSyncDiscard');
   const actionDiscardButton = $('#actionOutboxDiscard');
+  const localDataUnlockButton = $('#localDataUnlockButton');
   const exportJsonButton = $('#invoiceExportJson');
   const exportCsvButton = $('#invoiceExportCsv');
   const panel = $('#invoiceSyncPanel');
   if (!statusNode || !syncButton || !discardButton || !panel) return;
   if (!storeInfo?.slug) {
     panel.hidden = true; statusNode.textContent = ''; syncButton.hidden = true; discardButton.hidden = true; if (actionDiscardButton) actionDiscardButton.hidden = true;
+    if (localDataUnlockButton) localDataUnlockButton.hidden = true;
     if (estimateNode) estimateNode.hidden = true;
     if (offlineNotice) offlineNotice.hidden = true;
     if (exportJsonButton) exportJsonButton.hidden = true;
@@ -849,6 +851,7 @@ async function updateInvoiceOutboxStatus() {
   }
   try {
     const row = await readInvoiceOutbox();
+    if (localDataUnlockButton) localDataUnlockButton.hidden = true;
     const copy = outboxCopy[outboxLocale()];
     const count = row.invoices.length;
     const actionCount = (row.pendingActions || []).length;
@@ -881,9 +884,16 @@ async function updateInvoiceOutboxStatus() {
     }
     await refreshWorkspaceProductProjection(row);
   } catch {
+    let encryptedDataLocked = false;
+    if (!offlineDataKey) {
+      try { encryptedDataLocked = Boolean((await readRawOutbox(storeInfo.slug)).encryptedPayload); } catch { /* report storage failure below */ }
+    }
     panel.hidden = false;
-    statusNode.textContent = outboxCopy[outboxLocale()].unavailable;
-    statusNode.dataset.state = 'unavailable';
+    statusNode.textContent = encryptedDataLocked
+      ? 'الجلسة السحابية نشطة؛ العمليات المحلية المشفّرة مقفلة على هذا الجهاز ولم تُحذف.'
+      : outboxCopy[outboxLocale()].unavailable;
+    statusNode.dataset.state = encryptedDataLocked ? 'locked' : 'unavailable';
+    if (localDataUnlockButton) localDataUnlockButton.hidden = !encryptedDataLocked;
     syncButton.hidden = true; discardButton.hidden = true; if (actionDiscardButton) actionDiscardButton.hidden = true;
     if (exportJsonButton) exportJsonButton.hidden = true;
     if (exportCsvButton) exportCsvButton.hidden = true;
@@ -1046,6 +1056,7 @@ function rememberTurn(userText, assistantText) {
 }
 function showApp(data) {
   setStore(data);
+  $('#localUnlockCancelButton').hidden = true;
   $('#authScreen').hidden = true;
   $('#merchantApp').hidden = false;
   $('#footerYear').textContent = String(new Date().getFullYear());
@@ -1093,21 +1104,24 @@ async function restoreSession(cloudPassword = '') {
     $('#paymentGate').hidden = true;
     explicitLoginPending = false;
     const localAuth = (await readOfflineRecord(pageSlug).catch(() => ({ auth: null }))).auth;
-    if (!passwordLogin && !offlineDataKey) {
-      $('#merchantApp').hidden = true; $('#paymentGate').hidden = true; $('#authScreen').hidden = false;
-      if (localAuth?.salt && await hydrateOfflineWorkspace()) return;
-      return showLogin('أدخل كلمة مرور حسابك لتفعيل التشفير المحلي ومزامنة العمليات على هذا الجهاز.');
-    }
+    // A valid cloud cookie is sufficient to restore the online workspace. Never
+    // send a returning merchant back through login just because the device-local
+    // encryption key is intentionally not persisted across page loads.
     if (passwordLogin) {
       try { await initializeOfflineEncryption(payload.store.slug, cloudPassword); }
       catch { offlineDataKey = null; }
     }
+    const localDataLocked = Boolean(localAuth?.salt && !offlineDataKey);
     if (localAuth?.locked && passwordLogin && offlineDataKey) await setOfflineLocked(false);
     offlineMode = false; $('#offlineSessionBanner').hidden = true;
     showApp(payload.store);
     scheduleAccessCheck(payload.access.endsAt);
     const overviewLoaded = await loadOverview();
     if (!overviewLoaded && passwordLogin && !offlineDataKey) toast('تعذّر فتح التخزين المحلي المشفر؛ يمكنك المتابعة عبر الإنترنت.', true);
+    if (localDataLocked) {
+      toast('تم استئناف الجلسة السحابية. العمليات المحلية المشفّرة بقيت مقفلة على هذا الجهاز.', true);
+      return;
+    }
     await syncInvoiceOutbox();
   } catch (error) {
     if (navigator.onLine) {
@@ -2458,6 +2472,25 @@ $('#operationForm').addEventListener('submit', event => {
 });
 $('#dialogClose').addEventListener('click', () => $('#productDialog').close());
 $('#actionCancel').addEventListener('click', () => $('#productDialog').close());
+$('#localDataUnlockButton').addEventListener('click', async () => {
+  $('#merchantApp').hidden = true; $('#authScreen').hidden = false;
+  $('#merchantLoginForm').hidden = true; $('#offlineUnlockForm').hidden = true;
+  $('#offlineLoginNotice').hidden = true;
+  $('#localUnlockCancelButton').hidden = false;
+  try {
+    if (!await hydrateOfflineWorkspace()) throw new Error('local_encrypted_data_unavailable');
+    $('#localUnlockCancelButton').hidden = false;
+    $('#offlinePassword').focus();
+  } catch {
+    $('#localUnlockCancelButton').hidden = true;
+    $('#authScreen').hidden = true; $('#merchantApp').hidden = false;
+    toast('تعذّر فتح البيانات المحلية؛ بقيت محفوظة كما هي.', true);
+  }
+});
+$('#localUnlockCancelButton').addEventListener('click', () => {
+  $('#localUnlockCancelButton').hidden = true;
+  $('#authScreen').hidden = true; $('#merchantApp').hidden = false;
+});
 $('#lockOfflineButton').addEventListener('click', async () => {
   try {
     await setOfflineLocked(true);
