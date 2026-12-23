@@ -15,7 +15,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: qatra-water-shop-deploy
@@ -113,8 +112,3 @@ jobs:
             [[ "$API_STATUS" == 401 ]] || { echo "::error::Qatra API did not require login (HTTP $API_STATUS)."; exit 1; }
             echo '::notice::Qatra page is live and its data API requires authentication.'
           fi
-      - name: Clear the redirect variable only after a verified rollback deploy
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'rollback' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh variable delete QATRA_MIGRATION_TARGET

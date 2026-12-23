@@ -88,16 +88,11 @@ jobs:
       - name: Persist the standard account destination and freeze the old Qatra Worker
         working-directory: water-shop
         env:
-          GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
           SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
           QATRA_MIGRATION_TARGET: ${{ steps.prepare.outputs.public_url }}/s/qatra-water
         run: |
           set -euo pipefail
-          VARIABLES_API="repos/$GITHUB_REPOSITORY/actions/variables"
-          if ! gh api --method PATCH "$VARIABLES_API/QATRA_MIGRATION_TARGET" -f value="$QATRA_MIGRATION_TARGET" >/dev/null 2>&1; then
-            gh api --method POST "$VARIABLES_API" -f name=QATRA_MIGRATION_TARGET -f value="$QATRA_MIGRATION_TARGET" >/dev/null || { echo '::error::Could not persist the verified Qatra redirect target; no old Worker deployment was attempted.'; exit 1; }
-          fi
           if ! npm exec wrangler -- deploy --var "QATRA_MIGRATION_TARGET:$QATRA_MIGRATION_TARGET" >"$RUNNER_TEMP/qatra-old-worker-deploy.log" 2>&1; then
             sed -E 's/(Bearer )[A-Za-z0-9._-]+/\\1[REDACTED]/g' "$RUNNER_TEMP/qatra-old-worker-deploy.log" | tail -n 15
             echo '::error::Sayyer import was verified, but the old Qatra Worker could not be frozen; Qatra source data remains intact.'
