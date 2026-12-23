@@ -8,10 +8,14 @@ on:
         type: boolean
         required: true
         default: false
+      verify_cutover_only:
+        description: Only verify the already-deployed redirect/read-only state; do not export or import data
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: qatra-to-sayyer-migration
@@ -19,6 +23,7 @@ concurrency:
 
 jobs:
   migrate:
+    if: ${{ inputs.verify_cutover_only != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -138,3 +143,31 @@ jobs:
       - name: Remove plaintext and temporary import data from the ephemeral runner
         if: always()
         run: rm -rf "$RUNNER_TEMP/qatra-state.json" "$RUNNER_TEMP/qatra-session.cookie" "$RUNNER_TEMP/qatra-import"
+
+  verify-cutover:
+    if: ${{ inputs.verify_cutover_only == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify old Qatra redirect and read-only endpoints without touching either database
+        env:
+          WORKER_URL: https://qatra-water-shop.vitobytestudio.workers.dev
+          QATRA_MIGRATION_TARGET: https://sayyer.vitobytestudio.workers.dev/s/qatra-water
+          SAYYER_URL: https://sayyer.vitobytestudio.workers.dev
+        run: |
+          set -euo pipefail
+          STATUS=0
+          for attempt in {1..12}; do
+            STATUS=$(curl --silent --show-error -D "$RUNNER_TEMP/qatra-verify.headers" -o /dev/null -w '%{http_code}' "$WORKER_URL/")
+            [[ "$STATUS" == 308 ]] && break
+            sleep 5
+          done
+          [[ "$STATUS" == 308 ]] || { echo "::error::Old Qatra URL is not redirecting (HTTP $STATUS)."; exit 1; }
+          grep -Fqi "location: $QATRA_MIGRATION_TARGET" "$RUNNER_TEMP/qatra-verify.headers" || { echo '::error::Old Qatra redirect target is not qatra-water.'; exit 1; }
+          WRITE_STATUS=$(curl --silent --show-error -X PUT -H 'content-type: application/json' --data '{}' -o /dev/null -w '%{http_code}' "$WORKER_URL/api/state")
+          [[ "$WRITE_STATUS" == 410 ]] || { echo "::error::Old Qatra state writes are not blocked (HTTP $WRITE_STATUS)."; exit 1; }
+          LOGIN_STATUS=$(curl --silent --show-error -X POST -H 'content-type: application/json' --data '{"pin":"verification-only"}' -o /dev/null -w '%{http_code}' "$WORKER_URL/api/login")
+          [[ "$LOGIN_STATUS" == 410 ]] || { echo "::error::Old Qatra login endpoint is not read-only (HTTP $LOGIN_STATUS)."; exit 1; }
+          SAYYER_LOGIN=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/login")
+          [[ "$SAYYER_LOGIN" == 200 ]] || { echo "::error::Sayyer login page is unavailable (HTTP $SAYYER_LOGIN)."; exit 1; }
+          echo 'Verified: old Qatra URL redirects to /s/qatra-water and legacy writes/login are disabled. No database was accessed.'
