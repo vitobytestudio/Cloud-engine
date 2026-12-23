@@ -51,13 +51,12 @@ jobs:
           [[ -n "$SHOP_PIN" && "${#SHOP_PIN}" -ge 12 ]] || { echo '::error::Qatra PIN is missing or does not satisfy the standard Sayyer account password minimum; its value is hidden.'; exit 1; }
       - name: Resolve deployed Sayyer resources without creating replacements
         id: prepare
-        working-directory: platform-core
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
           SAYYER_WORKER_NAME: sayyer
           SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
-        run: node scripts/prepare-cloudflare-production.mjs --resolve-only
+        run: node platform-core/scripts/prepare-cloudflare-production.mjs --resolve-only
       - name: Verify the standard Sayyer account route is already live
         env:
           SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
