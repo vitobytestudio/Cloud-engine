@@ -1,6 +1,13 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+process.on('uncaughtException', error => {
+  const message = (error instanceof Error ? error.message : 'Production resource resolution failed.')
+    .replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+  console.log(`::error title=Sayyer resource preflight failed::${message}`);
+  process.exit(1);
+});
+
 const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
 const apiToken = process.env.CLOUDFLARE_API_TOKEN;
 if (!accountId || !apiToken) throw new Error('Cloudflare deployment credentials are not configured.');
@@ -23,7 +30,10 @@ async function cloudflare(pathname, options = {}) {
   });
   let payload;
   try { payload = await response.json(); } catch { throw new Error(`Cloudflare API returned invalid JSON (${response.status}).`); }
-  if (!response.ok || payload.success !== true) throw new Error(`Cloudflare API request failed (${response.status}).`);
+  if (!response.ok || payload.success !== true) {
+    const codes = Array.isArray(payload.errors) ? payload.errors.map(error => error?.code).filter(Number.isFinite).slice(0, 3).join(',') : '';
+    throw new Error(`Cloudflare API request failed for ${pathname} (HTTP ${response.status}${codes ? `, code ${codes}` : ''}).`);
+  }
   return payload.result;
 }
 
