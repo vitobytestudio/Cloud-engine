@@ -443,11 +443,27 @@ try {
     assert.equal(rotatedLocalKey.oldPasswordWorks, false, `${viewport.name}: previous password cannot decrypt after successful rotation`);
     await merchantPage.locator('#dialogClose').click();
     await merchantPage.reload({ waitUntil: 'networkidle' });
+    await merchantPage.locator('#merchantApp').waitFor({ state: 'visible' });
+    assert.equal(await merchantPage.locator('#offlineUnlockForm').isVisible(), false, `${viewport.name}: a valid cloud session does not require a second password entry after reload`);
+    assert.equal(await merchantPage.locator('#offlineSessionBanner').isVisible(), false, `${viewport.name}: reload resumes the authenticated cloud workspace, not offline mode`);
+    const retainedEncryptedOutbox = await merchantPage.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => { const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+      const record = await new Promise((resolve, reject) => { const request = db.transaction('stores', 'readonly').objectStore('stores').get('qa-store'); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+      db.close();
+      return Boolean(record?.encryptedPayload && record?.offlineAuth?.salt);
+    });
+    assert.equal(retainedEncryptedOutbox, true, `${viewport.name}: locked local encrypted data remains intact after cloud session restoration`);
+    await merchantPage.locator('#localDataUnlockButton').waitFor({ state: 'visible' });
+    await merchantPage.locator('#localDataUnlockButton').click();
     await merchantPage.locator('#offlineUnlockForm').waitFor({ state: 'visible' });
+    await merchantPage.locator('#localUnlockCancelButton').click();
+    await merchantPage.locator('#merchantApp').waitFor({ state: 'visible' });
+    assert.equal(await merchantPage.locator('#offlineSessionBanner').isVisible(), false, `${viewport.name}: canceling optional local-data unlock keeps the cloud session active`);
+    await merchantPage.locator('#localDataUnlockButton').click();
     await merchantPage.locator('#offlinePassword').fill('AuditNewPassword456');
     await merchantPage.locator('#offlineUnlockForm button[type="submit"]').click();
     await merchantPage.locator('#merchantApp').waitFor({ state: 'visible' });
-    assert.equal(await merchantPage.locator('#offlineSessionBanner').isVisible(), false, `${viewport.name}: authenticated cloud session resumes after local password unlock on a fresh page load`);
+    assert.equal(await merchantPage.locator('#offlineSessionBanner').isVisible(), false, `${viewport.name}: unlocking local data rejoins the online session without entering offline mode`);
     if (viewport.name === 'desktop') {
       const secondStoreSlug = 'qa-second-store';
       const secondPassword = 'SecondAuditPassword789';

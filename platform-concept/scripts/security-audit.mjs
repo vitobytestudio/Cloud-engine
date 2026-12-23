@@ -58,8 +58,12 @@ assert.match(source, /async function setOfflineLocked[\s\S]*if \(locked\) offlin
   'locking clears the in-memory encryption key after persisting lock metadata');
 assert.match(source, /const expectedRaw = structuredClone\(raw\)[\s\S]*JSON\.stringify\(current\) !== JSON\.stringify\(expectedRaw\)[\s\S]*outbox_write_conflict/,
   'IndexedDB writes preserve an immutable comparison snapshot, detecting cross-tab races without mutator aliasing');
-assert.match(source, /if \(!passwordLogin && !offlineDataKey\)[\s\S]*hydrateOfflineWorkspace\(\)[\s\S]*تفعيل التشفير المحلي/,
-  'a restored web session must establish the local password-derived key before showing the merchant app');
+assert.match(source, /valid cloud cookie is sufficient to restore the online workspace[\s\S]*const localDataLocked = Boolean\(localAuth\?\.salt && !offlineDataKey\)/,
+  'a valid cloud session restores the dashboard without requiring a second password solely to unlock local encryption');
+assert.match(source, /if \(localDataLocked\)[\s\S]*return;\s*}\s*await syncInvoiceOutbox\(\)/,
+  'encrypted local operations are not synced without their in-memory password-derived key');
+assert.match(source, /encryptedDataLocked[\s\S]*العمليات المحلية المشفّرة مقفلة[\s\S]*لم تُحذف/,
+  'the dashboard distinguishes encrypted local data from an unavailable cloud session and confirms it remains intact');
 assert.match(source, /async function hydrateOfflineWorkspace\(\)[\s\S]*const \{ auth, snapshot \} = await readOfflineRecord\(pageSlug\)[\s\S]*if \(!snapshot\?\.store\) return false;[\s\S]*enterOfflineWorkspace\(snapshot\)/,
   'offline fallback passes a decrypted cached snapshot and gracefully rejects incomplete local records');
 assert.match(source, /async function setOfflineLocked[\s\S]*storeInfo\?\.slug \|\| pageSlug/,
