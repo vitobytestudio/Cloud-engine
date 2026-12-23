@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import qatra from '../src/index.js';
+import { readFile } from 'node:fs/promises';
+
+const wranglerConfig = await readFile(new URL('../wrangler.toml', import.meta.url), 'utf8');
+assert.match(wranglerConfig, /run_worker_first\s*=\s*\["\/\*"\]/u,
+  'the migration redirect must run before static assets on every old Qatra route');
 
 const request = (path, method = 'GET') => new Request(`https://qatra-water-shop.example${path}`, { method });
 
