@@ -15,12 +15,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Deploy D1-only production, inspect read-only D1 usage, run isolated D1 probes or AI checks, or explicitly retire sayyer-platform
+        description: Deploy the merchant UI without D1 migrations, deploy the full platform, inspect D1, run isolated probes, or retire sayyer-platform
         type: choice
         required: true
         default: deploy
         options:
           - deploy
+          - merchant-ui-only
           - ai-smoke
           - free-model-scan
           - capacity-probe
@@ -429,6 +430,65 @@ jobs:
             console.log('::notice title=Admin route check::Canonical concealed admin route returned the expected management page (HTTP 200).');
           }
           NODE
+
+  deploy-merchant-ui-only:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'merchant-ui-only' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      SAYYER_WORKER_NAME: sayyer
+      SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            platform-core/package-lock.json
+            platform-concept/package-lock.json
+      - name: Install dependencies and run UI/backend checks
+        run: |
+          npm ci --prefix platform-core --no-audit --no-fund
+          npm ci --prefix platform-concept --no-audit --no-fund
+          npm run check --prefix platform-core
+          npm run check --prefix platform-concept
+      - name: Resolve existing production bindings only; do not create resources or migrate D1
+        id: prepare
+        run: node platform-core/scripts/prepare-cloudflare-production.mjs --resolve-only
+      - name: Deploy the UI update without applying D1 migrations or changing Worker secrets
+        working-directory: platform-core
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Cloudflare deployment credentials are not configured.'; exit 1; }
+          log="$RUNNER_TEMP/sayyer-ui-only-deploy.log"
+          if ! npx --yes wrangler@4.173.1 deploy --dry-run --config wrangler.production.generated.toml >"$log" 2>&1; then
+            echo '::error::Production UI bundle preflight failed; no deployment was performed.'
+            exit 1
+          fi
+          if ! npx --yes wrangler@4.173.1 deploy --config wrangler.production.generated.toml >"$log" 2>&1; then
+            echo '::error::Production UI deployment failed; no database migrations or secret changes were performed.'
+            exit 1
+          fi
+          rm -f "$log"
+          echo 'Sayyer Worker and merchant UI deployed. No D1 migrations, data writes, or secret changes were run.'
+      - name: Verify public login, qatra-water workspace shell, and auth API availability
+        env:
+          SAYYER_URL: ${{ steps.prepare.outputs.public_url }}
+        run: |
+          set -euo pipefail
+          login_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-ui-login.html" -w '%{http_code}' "$SAYYER_URL/login")
+          [[ "$login_status" == 200 ]] || { echo "::error::Login page returned HTTP $login_status."; exit 1; }
+          grep -q 'id="workspaceLoginForm"' "$RUNNER_TEMP/sayyer-ui-login.html"
+          workspace_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-ui-workspace.html" -w '%{http_code}' "$SAYYER_URL/s/qatra-water")
+          [[ "$workspace_status" == 200 ]] || { echo "::error::qatra-water workspace route returned HTTP $workspace_status."; exit 1; }
+          grep -q 'merchant-online-retry-1' "$RUNNER_TEMP/sayyer-ui-workspace.html"
+          session_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/api/merchant/session")
+          [[ "$session_status" == 401 ]] || { echo "::error::Unauthenticated merchant session endpoint returned HTTP $session_status instead of the expected 401."; exit 1; }
+          echo 'Verified public login, qatra-water shell, and reachable unauthenticated session endpoint. The shared shell serves all merchant slugs; no account data was accessed.'
 
   deploy:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' }}
