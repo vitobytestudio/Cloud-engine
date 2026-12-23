@@ -1,11 +1,6 @@
 name: "قطرة — نشر لوحة المحل وقاعدة D1"
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "water-shop/**"
-      - ".github/workflows/water-shop-deploy.yml"
   workflow_dispatch:
     inputs:
       mode:
