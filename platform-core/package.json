@@ -19,7 +19,8 @@
     "apply:shard-local": "npx --yes wrangler@4.173.1 d1 migrations apply cloud-engine-tenant-shard-local-test --local --config wrangler.tenant-shard.toml && npx --yes wrangler@4.173.1 d1 migrations apply cloud-engine-tenant-shard-local-test-02 --local --config wrangler.tenant-shard-02.local.toml",
     "apply:both-local": "npm run apply:control-local && npm run apply:shard-local",
     "dev:local": "npx --yes wrangler@4.173.1 dev --local --config wrangler.worker.local.toml --ip 0.0.0.0 --port 8787",
-    "check": "npm run test:schema && npm run test:d1-write-budget && npm run test:tenant-data-backend && npm run test:crypto && npm run test:merchant-agent && npm run test:worker",
-    "test:tenant-data-backend": "node --test tests/tenant-data-backend.test.mjs"
+    "check": "npm run test:schema && npm run test:d1-write-budget && npm run test:tenant-data-backend && npm run test:crypto && npm run test:merchant-agent && npm run test:worker && npm run test:qatra-import",
+    "test:tenant-data-backend": "node --test tests/tenant-data-backend.test.mjs",
+    "test:qatra-import": "node --test tests/qatra-tenant-import.test.mjs && node --check scripts/prepare-qatra-tenant-import.mjs && node --check scripts/migrate-qatra-to-tenant.mjs && node --check scripts/validate-qatra-snapshot.mjs"
   }
 }

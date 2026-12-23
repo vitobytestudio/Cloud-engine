@@ -112,6 +112,19 @@ async function api(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (env.QATRA_MIGRATION_TARGET) {
+      let destination;
+      try {
+        destination = new URL(env.QATRA_MIGRATION_TARGET);
+        if (destination.protocol !== 'https:' || destination.hostname !== 'sayyer.vitobytestudio.workers.dev'
+          || destination.pathname !== '/s/qatra' || destination.search || destination.hash) destination = null;
+      } catch { destination = null; }
+      if (!destination) return json({ error: 'migration_target_unavailable' }, 503);
+      if (!['GET', 'HEAD'].includes(request.method)) {
+        return json({ error: 'read_only_after_migration', destination: destination.href }, 410);
+      }
+      if (!url.pathname.startsWith('/api/')) return Response.redirect(destination.href, 308);
+    }
     if (url.pathname.startsWith('/api/')) {
       try { return await api(request, env); }
       catch { return json({ error: 'حدث خطأ أثناء الاتصال بقاعدة البيانات' }, 500); }

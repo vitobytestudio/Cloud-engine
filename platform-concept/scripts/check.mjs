@@ -198,9 +198,9 @@ assert.match(merchantJs, /if \(offlineMode\) \{ addChatMessage\([\s\S]*المس�
 assert.match(merchantJs, /if \(offlineMode\) return toast\('خدمة الصوت تحتاج اتصالاً بالإنترنت\./, 'voice features remain online-only');
 assert.match(merchantJs, /if \(offlineMode && action\.type === 'update_store_settings'/, 'sensitive store settings are never queued while offline');
 assert.match(merchantServiceWorker, /request\.method !== 'GET' \|\| url\.pathname\.startsWith\('\/api\/'\)/, 'service worker never caches API or mutation requests');
-assert.match(merchantServiceWorker, /sayyer-merchant-shell-v14/, 'the merchant shell cache is versioned when app-shell assets change');
+assert.match(merchantServiceWorker, /sayyer-merchant-shell-v15/, 'the merchant shell cache is versioned when app-shell assets change');
 assert.match(merchantServiceWorker, /new Request\(request, \{ cache: 'no-store' \}\)[\s\S]*?await cache\.put\(cacheKey, response\.clone\(\)\);[\s\S]*?cache\.match\(cacheKey\)/, 'online shell requests bypass stale HTTP cache and refresh the offline cache');
-assert.match(merchantHtml, /merchant\.js\?v=merchant-local-storage-aes-gcm-2/, 'encrypted merchant storage uses a fresh merchant script URL');
+assert.match(merchantHtml, /merchant\.js\?v=merchant-local-storage-aes-gcm-3/, 'encrypted merchant storage uses a fresh merchant script URL');
 assert.match(merchantHtml, /id="merchantPassword"[\s\S]*id="offlinePassword"[\s\S]*autocomplete="current-password"/, 'the same account password opens the cloud session and the local cached workspace');
 assert.match(merchantJs, /deriveOfflineDataKey\(password, salt\)[\s\S]*name: 'AES-GCM'[\s\S]*length: 256/, 'the account password derives a non-extractable AES-256-GCM key with PBKDF2');
 assert.match(merchantJs, /crypto\.subtle\.encrypt\(\{ name: 'AES-GCM', iv, additionalData \}[\s\S]*crypto\.subtle\.decrypt\(\{ name: 'AES-GCM'/, 'merchant outbox payloads use authenticated encryption bound to their workspace');

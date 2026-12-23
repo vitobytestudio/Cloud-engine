@@ -167,6 +167,7 @@ function updateInvoiceOutbox(mutator, storeSlug = storeInfo?.slug) {
     const db = await openInvoiceOutbox();
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const raw = await readRawOutbox(storeSlug);
+      const expectedRaw = structuredClone(raw);
       const row = await unpackOutbox(raw);
       const result = mutator(row);
       if (result?.save === false) return result?.value;
@@ -178,7 +179,7 @@ function updateInvoiceOutbox(mutator, storeSlug = storeInfo?.slug) {
           const currentRequest = objectStore.get(storeSlug);
           currentRequest.onsuccess = () => {
             const current = currentRequest.result || defaultOutbox(storeSlug);
-            if (JSON.stringify(current) !== JSON.stringify(raw)) {
+            if (JSON.stringify(current) !== JSON.stringify(expectedRaw)) {
               const conflict = new Error('outbox_write_conflict');
               conflict.code = 'outbox_write_conflict';
               transaction.abort();
@@ -348,7 +349,7 @@ async function setOfflineLocked(locked = true) {
   await updateInvoiceOutbox(row => {
     if (row.offlineAuth) row.offlineAuth.locked = locked;
     return { value: true };
-  });
+  }, storeInfo?.slug || pageSlug);
   if (locked) offlineDataKey = null;
 }
 async function clearOfflineAuthorization() {
@@ -376,7 +377,7 @@ async function saveOfflineAuth(store, cloudPassword = '', previousPassword = '')
   return Boolean(auth && row.cachedWorkspace?.store);
 }
 async function hydrateOfflineWorkspace() {
-  const { auth } = await readOfflineRecord(pageSlug);
+  const { auth, snapshot } = await readOfflineRecord(pageSlug);
   if (!auth || auth.storeSlug !== pageSlug || auth.disabled) return false;
   const expires = Date.parse(auth.lastVerifiedAt || '') + OFFLINE_ACCESS_MS;
   if (!Number.isFinite(expires) || expires <= Date.now()) return false;
@@ -409,6 +410,7 @@ async function hydrateOfflineWorkspace() {
     };
     return true;
   }
+  if (!snapshot?.store) return false;
   await enterOfflineWorkspace(snapshot);
   return true;
 }

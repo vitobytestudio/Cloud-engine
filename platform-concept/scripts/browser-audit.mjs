@@ -8,7 +8,10 @@ const screenshotDir = process.env.SCREENSHOT_DIR || process.env.RUNNER_TEMP || p
 assert.ok(playwrightRoot, 'PW_DIR must point to the temporary Playwright install');
 assert.ok(previewUrl, 'PREVIEW_URL must be set to the isolated review deployment');
 const { chromium } = await import(pathToFileURL(path.join(playwrightRoot, 'node_modules/playwright/index.mjs')).href);
-const browser = await chromium.launch({ headless: true });
+const launchOptions = { headless: true };
+if (process.env.CHROMIUM_EXECUTABLE_PATH) launchOptions.executablePath = process.env.CHROMIUM_EXECUTABLE_PATH;
+if (process.env.CHROMIUM_LAUNCH_ARGS) launchOptions.args = JSON.parse(process.env.CHROMIUM_LAUNCH_ARGS);
+const browser = await chromium.launch(launchOptions);
 const screenshots = [];
 
 try {
@@ -416,7 +419,99 @@ try {
     assert.deepEqual(passwordChangeRequests, [{ currentPassword: 'AuditPassword123', newPassword: 'AuditNewPassword456' }], `${viewport.name}: password is sent only from account settings after explicit submission`);
     assert.equal(await merchantPage.locator('#settingsCurrentPassword').inputValue(), '', `${viewport.name}: current password is cleared after success`);
     assert.equal(await merchantPage.locator('#settingsNewPassword').inputValue(), '', `${viewport.name}: new password is cleared after success`);
+    const rotatedLocalKey = await merchantPage.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => { const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+      const record = await new Promise((resolve, reject) => { const request = db.transaction('stores', 'readonly').objectStore('stores').get('qa-store'); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+      db.close();
+      const salt = Uint8Array.from(atob(record.offlineAuth.salt), character => character.charCodeAt(0));
+      const keyFor = async password => {
+        const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+        return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, material, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      };
+      const decrypts = async password => {
+        try {
+          const aad = new TextEncoder().encode('sayyer-merchant-outbox-v1:qa-store:1');
+          await crypto.subtle.decrypt({ name: 'AES-GCM', iv: Uint8Array.from(atob(record.encryptedPayload.iv), character => character.charCodeAt(0)), additionalData: aad },
+            await keyFor(password), Uint8Array.from(atob(record.encryptedPayload.ciphertext), character => character.charCodeAt(0)));
+          return true;
+        } catch { return false; }
+      };
+      return { scheme: record.offlineAuth.scheme, newPasswordWorks: await decrypts('AuditNewPassword456'), oldPasswordWorks: await decrypts('AuditPassword123') };
+    });
+    assert.equal(rotatedLocalKey.scheme, 'pbkdf2-aes-gcm-v1', `${viewport.name}: password rotation keeps the encrypted-record scheme`);
+    assert.equal(rotatedLocalKey.newPasswordWorks, true, `${viewport.name}: changed account password decrypts the re-encrypted outbox`);
+    assert.equal(rotatedLocalKey.oldPasswordWorks, false, `${viewport.name}: previous password cannot decrypt after successful rotation`);
     await merchantPage.locator('#dialogClose').click();
+    await merchantPage.reload({ waitUntil: 'networkidle' });
+    await merchantPage.locator('#offlineUnlockForm').waitFor({ state: 'visible' });
+    await merchantPage.locator('#offlinePassword').fill('AuditNewPassword456');
+    await merchantPage.locator('#offlineUnlockForm button[type="submit"]').click();
+    await merchantPage.locator('#merchantApp').waitFor({ state: 'visible' });
+    assert.equal(await merchantPage.locator('#offlineSessionBanner').isVisible(), false, `${viewport.name}: authenticated cloud session resumes after local password unlock on a fresh page load`);
+    if (viewport.name === 'desktop') {
+      const secondStoreSlug = 'qa-second-store';
+      const secondPassword = 'SecondAuditPassword789';
+      const secondPage = await context.newPage();
+      let secondSignedIn = false;
+      const secondStore = { slug: secondStoreSlug, displayName: 'Second QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'orange' };
+      await secondPage.route('**/api/merchant/session', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(secondSignedIn
+        ? { authenticated: true, csrfToken: 'second-audit-csrf', store: secondStore, access: { allowed: true, endsAt: secondStore.trialEndsAt }, aiUsage: { used: 0, limit: 250, remaining: 250 } }
+        : { authenticated: false }) }));
+      await secondPage.route('**/api/merchant/login', async route => {
+        const body = route.request().postDataJSON();
+        assert.equal(body.slug, secondStoreSlug, 'second account login uses its own workspace identifier');
+        assert.equal(body.password, secondPassword, 'second account login sends only its own password');
+        secondSignedIn = true;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ csrfToken: 'second-audit-csrf' }) });
+      });
+      await secondPage.route('**/api/merchant/overview', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        revision: 1, store: secondStore, stats: { product_count: 1, total_stock: 2, low_stock_count: 0 }, summary: {},
+        products: [{ product_id: 'second-only-product', name: 'Second account item', sku: 'SECOND-1', unit_code: 'unit', stock_on_hand: 2, retail_price_minor: 3000, currency: 'DZD' }], sales: [], purchases: [],
+      }) }));
+      await secondPage.route('**/api/merchant/analytics**', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ range: 'week', points: [] }) }));
+      await secondPage.goto(new URL(`/s/${secondStoreSlug}`, previewUrl).href, { waitUntil: 'networkidle' });
+      await secondPage.locator('#merchantPassword').fill(secondPassword);
+      await secondPage.locator('#merchantLoginForm button[type="submit"]').click();
+      await secondPage.locator('#merchantApp').waitFor({ state: 'visible' });
+      await secondPage.locator('#productList').getByText('Second account item', { exact: true }).waitFor({ state: 'visible' });
+      await secondPage.waitForFunction(slug => new Promise(resolve => {
+        const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1);
+        request.onsuccess = () => { const db = request.result; const get = db.transaction('stores', 'readonly').objectStore('stores').get(slug); get.onsuccess = () => { db.close(); resolve(Boolean(get.result?.encryptedPayload?.ciphertext)); }; get.onerror = () => { db.close(); resolve(false); }; };
+        request.onerror = () => resolve(false);
+      }), secondStoreSlug);
+      const multiUserIsolation = await secondPage.evaluate(async ({ firstSlug, secondSlug, firstPassword, secondPassword }) => {
+        const db = await new Promise((resolve, reject) => { const request = indexedDB.open('sayyer-merchant-invoice-outbox-v1', 1); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+        const read = slug => new Promise((resolve, reject) => { const request = db.transaction('stores', 'readonly').objectStore('stores').get(slug); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+        const records = { first: await read(firstSlug), second: await read(secondSlug) };
+        db.close();
+        const decryptStore = async (record, password) => {
+          try {
+            const salt = Uint8Array.from(atob(record.offlineAuth.salt), value => value.charCodeAt(0));
+            const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+            const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, material, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+            const aad = new TextEncoder().encode(`sayyer-merchant-outbox-v1:${record.storeSlug}:1`);
+            const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: Uint8Array.from(atob(record.encryptedPayload.iv), value => value.charCodeAt(0)), additionalData: aad }, key,
+              Uint8Array.from(atob(record.encryptedPayload.ciphertext), value => value.charCodeAt(0)));
+            return JSON.parse(new TextDecoder().decode(plaintext)).cachedWorkspace?.store?.slug || null;
+          } catch { return null; }
+        };
+        return {
+          recordSlugs: [records.first?.storeSlug || null, records.second?.storeSlug || null],
+          authSlugs: [records.first?.offlineAuth?.storeSlug || null, records.second?.offlineAuth?.storeSlug || null],
+          firstByFirstPassword: await decryptStore(records.first, firstPassword),
+          firstBySecondPassword: await decryptStore(records.first, secondPassword),
+          secondByFirstPassword: await decryptStore(records.second, firstPassword),
+          secondBySecondPassword: await decryptStore(records.second, secondPassword),
+        };
+      }, { firstSlug: 'qa-store', secondSlug: secondStoreSlug, firstPassword: 'AuditNewPassword456', secondPassword });
+      assert.deepEqual(multiUserIsolation.recordSlugs, ['qa-store', secondStoreSlug], `${viewport.name}: two users retain separate IndexedDB records in one browser profile`);
+      assert.deepEqual(multiUserIsolation.authSlugs, ['qa-store', secondStoreSlug], `${viewport.name}: each offline authorization is bound to its matching workspace`);
+      assert.equal(multiUserIsolation.firstByFirstPassword, 'qa-store', `${viewport.name}: first user's password decrypts only the first user's cached data`);
+      assert.equal(multiUserIsolation.firstBySecondPassword, null, `${viewport.name}: second user's password cannot decrypt the first user's cache`);
+      assert.equal(multiUserIsolation.secondByFirstPassword, null, `${viewport.name}: first user's password cannot decrypt the second user's cache`);
+      assert.equal(multiUserIsolation.secondBySecondPassword, secondStoreSlug, `${viewport.name}: second user's password decrypts only the second user's cached data`);
+      await secondPage.close();
+    }
     const agentCardLayout = await merchantPage.evaluate(() => {
       const card = document.querySelector('.agent-teaser');
       const action = card.querySelector('.primary-button');

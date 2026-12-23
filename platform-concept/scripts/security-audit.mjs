@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 
 const source = await readFile(new URL('../site/merchant.js', import.meta.url), 'utf8');
+const browserAuditSource = await readFile(new URL('./browser-audit.mjs', import.meta.url), 'utf8');
 const constantsStart = source.indexOf('const OUTBOX_CRYPTO_VERSION');
 const rawReadStart = source.indexOf('function readRawOutbox', constantsStart);
 const deriveStart = source.indexOf('async function deriveOfflineDataKey');
@@ -55,10 +56,16 @@ assert.match(source, /if \(hasSensitiveOutboxData\(row\) \|\| row\.offlineAuth\?
   'sensitive data cannot be newly persisted in plaintext when no encryption key is available');
 assert.match(source, /async function setOfflineLocked[\s\S]*if \(locked\) offlineDataKey = null;/,
   'locking clears the in-memory encryption key after persisting lock metadata');
-assert.match(source, /JSON\.stringify\(current\) !== JSON\.stringify\(raw\)[\s\S]*outbox_write_conflict/,
-  'IndexedDB writes detect cross-tab races rather than silently overwriting a newer encrypted record');
+assert.match(source, /const expectedRaw = structuredClone\(raw\)[\s\S]*JSON\.stringify\(current\) !== JSON\.stringify\(expectedRaw\)[\s\S]*outbox_write_conflict/,
+  'IndexedDB writes preserve an immutable comparison snapshot, detecting cross-tab races without mutator aliasing');
 assert.match(source, /if \(!passwordLogin && !offlineDataKey\)[\s\S]*hydrateOfflineWorkspace\(\)[\s\S]*تفعيل التشفير المحلي/,
   'a restored web session must establish the local password-derived key before showing the merchant app');
+assert.match(source, /async function hydrateOfflineWorkspace\(\)[\s\S]*const \{ auth, snapshot \} = await readOfflineRecord\(pageSlug\)[\s\S]*if \(!snapshot\?\.store\) return false;[\s\S]*enterOfflineWorkspace\(snapshot\)/,
+  'offline fallback passes a decrypted cached snapshot and gracefully rejects incomplete local records');
+assert.match(source, /async function setOfflineLocked[\s\S]*storeInfo\?\.slug \|\| pageSlug/,
+  'pre-session password unlock can update its workspace lock state using the URL slug before storeInfo is populated');
+assert.match(browserAuditSource, /two users retain separate IndexedDB records in one browser profile[\s\S]*first user's password cannot decrypt the second user's cache[\s\S]*second user's password decrypts only the second user's cached data/,
+  'browser audit checks distinct account records and cross-user encryption isolation in a shared profile');
 assert.match(source, /local_encryption_locked', 'local_encryption_migration_required'[\s\S]*لم يُؤكَّد هذا التغيير/,
   'an action blocked by missing local encryption prompts password sign-in and explicitly warns it was not confirmed');
 console.log('Security audit passed: encrypted-at-rest envelope, per-write IV, password derivation, wrong-key rejection, tamper detection, workspace binding, and legacy plaintext guards.');
