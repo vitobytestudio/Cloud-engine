@@ -27,9 +27,6 @@ jobs:
       SHOP_PIN: ${{ secrets.WATER_SHOP_PIN || secrets.QATRA_PIN || secrets.WATER_SHOP }}
       QATRA_BACKUP_ENCRYPTION_KEY: ${{ secrets.QATRA_BACKUP_ENCRYPTION_KEY }}
       QATRA_SOURCE_URL: https://qatra-water-shop.vitobytestudio.workers.dev
-      QATRA_STATE_FILE: ${{ runner.temp }}/qatra-state.json
-      QATRA_SESSION_FILE: ${{ runner.temp }}/qatra-session.cookie
-      QATRA_IMPORT_DIR: ${{ runner.temp }}/qatra-import
       SAYYER_WORKER_NAME: sayyer
       SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
     steps:
