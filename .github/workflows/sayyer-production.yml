@@ -480,6 +480,19 @@ jobs:
           [[ "$pages_url" == *sayyer-public-site.pages.dev ]] || { echo '::error::Pages deploy did not return the expected free Pages URL.'; exit 1; }
           if [[ "$GITHUB_REF_NAME" == main ]]; then pages_url=https://sayyer-public-site.pages.dev; fi
           echo "pages_url=$pages_url" >> "$GITHUB_OUTPUT"
+      - name: Wait for Pages HTTPS before route checks
+        env:
+          SAYYER_URL: ${{ steps.pages.outputs.pages_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ready=false
+          for attempt in $(seq 1 18); do
+            if curl --silent --show-error --fail --connect-timeout 8 --max-time 15 "$SAYYER_URL/" -o /dev/null; then ready=true; break; fi
+            echo "Pages deployment is not HTTPS-ready yet (attempt $attempt/18); retrying."
+            sleep 5
+          done
+          [[ "$ready" == true ]] || { echo '::error::Pages URL did not become HTTPS-ready; no Worker or database changes were performed.'; exit 1; }
       - name: Verify Pages public routes, private-asset denial, and same-origin Worker API binding
         env:
           SAYYER_URL: ${{ steps.pages.outputs.pages_url }}
