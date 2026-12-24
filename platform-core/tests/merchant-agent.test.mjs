@@ -52,8 +52,10 @@ test('tries every Gemini model before moving to Groq and keeps credentials out o
     ]);
     assert.equal(requests[0].headers['x-goog-api-key'], 'gemini-secret-value');
     assert.equal(requests[0].body.generationConfig.thinkingConfig.thinkingLevel, 'low');
+    assert.equal(requests[0].body.generationConfig.maxOutputTokens, 1800);
     assert.match(requests.at(-1).headers.Authorization, /^Bearer groq-secret-value$/u);
     assert.equal(requests.at(-1).body.model, 'openai/gpt-oss-20b');
+    assert.equal(requests.at(-1).body.max_tokens, 1800);
     assert.equal(requests.at(-1).body.reasoning_effort, 'low');
     assert.equal(requests.at(-1).body.reasoning_format, 'hidden');
     assert.equal(JSON.stringify(result).includes('secret-value'), false);
@@ -127,23 +129,24 @@ test('proposes one atomic create-and-purchase action for an explicitly priced pr
   assert.match(systemPrompt, /1–3 complete, concise sentences/u);
 });
 
-test('returns independently confirmable multi-step plans with grounded reporting context', async () => {
+test('returns four individually confirmable exact sale cancellations with grounded reporting context', async () => {
   let systemPrompt = '';
   const actions = [
-    { type: 'adjust_stock', productId: 'product-1', delta: -2, note: 'تالف' },
-    { type: 'record_sale', items: [{ productId: 'product-1', quantity: 1, unitPriceMinor: 1200 }] },
+    { type: 'void_sale', recordId: 'sale-record-0001' },
+    { type: 'void_sale', recordId: 'sale-record-0002' },
+    { type: 'void_sale', recordId: 'sale-record-0003' },
+    { type: 'void_sale', recordId: 'sale-record-0004' },
   ];
   const result = await merchantAgentReply({ AI: { run: async (_model, input) => {
     systemPrompt = input.messages.find(message => message.role === 'system').content;
-    return { response: JSON.stringify({ type: 'plan', message: 'أقترح تسجيل التلف ثم البيع؛ راجع كل خطوة ووافق عليها منفردة.', actions }) };
+    return { response: JSON.stringify({ type: 'plan', message: 'هذه أربع عمليات مقترحة للإلغاء؛ راجع كل سجل ووافق عليه منفرداً.', actions }) };
   } } }, {
     store: { display_name: 'متجر' }, summary: { recentSales: [{ id: 'sale-1', total_minor: 1200 }] },
     stats: { revenue_minor: 1200 }, products: [{ product_id: 'product-1', name: 'قميص', stock_on_hand: 3 }],
-  }, 'سجل تلف قطعتين ثم بيع قطعة واحدة بسعر 12 دج');
-  assert.equal(result.proposedActions.length, 2);
-  assert.deepEqual(result.proposedActions[0], actions[0]);
-  assert.equal(result.proposedActions[1].type, 'record_sale');
-  assert.match(result.proposedActions[1].occurredAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\+01:00$/u);
+  }, 'راجع أربع عمليات بيع زائدة وأظهر لكل واحدة معرّفها قبل اقتراح الإلغاء');
+  assert.equal(result.proposedActions.length, 4);
+  assert.deepEqual(result.proposedActions, actions);
+  assert.equal(result.proposedActions.every(action => action.type === 'void_sale'), true);
   assert.match(systemPrompt, /Dashboard metrics:/u);
   assert.match(systemPrompt, /capped at 30 each/u);
   assert.match(systemPrompt, /confirm each action separately/u);

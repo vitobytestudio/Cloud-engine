@@ -17,7 +17,7 @@ const PROVIDER_FIELDS = {
 const COOLDOWN_MS = 30 * 60 * 1000;
 const QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const DEAD_KEY_MS = 24 * 60 * 60 * 1000;
-const MAX_CALL_MS = 7000;
+const MAX_CALL_MS = 12_000;
 
 function addCredentials(output, provider, value) {
   const list = Array.isArray(value) ? value : [value];
@@ -143,7 +143,7 @@ async function openAiChat(provider, credential, model, messages) {
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credential.key}` },
-    body: JSON.stringify({ model, messages, temperature: 0.35, max_tokens: 900,
+    body: JSON.stringify({ model, messages, temperature: 0.35, max_tokens: 1800,
       ...(provider === 'groq' && model.startsWith('openai/gpt-oss-') ? { reasoning_effort: 'low', reasoning_format: 'hidden' } : {}) }),
     signal: timeoutSignal(),
   });
@@ -165,7 +165,7 @@ async function geminiChat(credential, model, messages) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': credential.key },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents,
-      generationConfig: { temperature: 0.35, maxOutputTokens: 900,
+      generationConfig: { temperature: 0.35, maxOutputTokens: 1800,
         ...( /^gemini-3(?:[.-])/u.test(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) } }),
     signal: timeoutSignal(),
   });

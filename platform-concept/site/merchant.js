@@ -2043,7 +2043,13 @@ async function askAgent(message) {
     removeThinkingMessage(pending);
     setAgentUsage(result.aiUsage);
     if (response.status === 429 && result.error === 'daily_message_limit_reached') return addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant');
-    if (!response.ok) return addChatMessage(result.error === 'agent_unavailable' ? 'الوكيل غير مهيأ حالياً. لم تُرسل رسالتك إلى أي مزوّد.' : 'لم يكتمل الرد هذه المرة. لم ينفّذ الوكيل أي تغيير؛ أعد المحاولة بعد لحظات.', 'assistant');
+    if (!response.ok) return addChatMessage(result.error === 'agent_unavailable'
+      ? 'الوكيل غير مهيأ حالياً. لم تُرسل رسالتك إلى أي مزوّد.'
+      : result.error === 'agent_temporarily_unavailable'
+        ? 'تعذّر إكمال الرد من خدمة الذكاء هذه المرة. لم يُنفّذ أي إجراء أو تغيير؛ أعد المحاولة بعد لحظات.'
+        : result.error === 'invalid_message'
+          ? 'الرسالة أطول من الحد المسموح (8000 حرف). اختصرها ثم أعد الإرسال.'
+          : 'لم يكتمل الرد هذه المرة. لم ينفّذ الوكيل أي تغيير؛ أعد المحاولة بعد لحظات.', 'assistant');
     const assistantText = result.message || 'تمت مراجعة طلبك.';
     const messageNode = addChatMessage(assistantText, 'assistant');
     const proposedActions = result.proposedActions || (result.proposedAction ? [result.proposedAction] : []);
