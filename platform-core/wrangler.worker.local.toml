@@ -4,13 +4,9 @@ main = "worker.js"
 compatibility_date = "2026-11-29"
 compatibility_flags = ["nodejs_compat"]
 
-[assets]
-directory = "../platform-concept/site"
-binding = "ASSETS"
-run_worker_first = true
-
 [vars]
 ADMIN_ORIGIN = "http://localhost:8787"
+ADMIN_ORIGINS = "http://localhost:8787,http://127.0.0.1:8790,http://localhost:8790"
 INITIAL_TENANT_SHARD_KEY = "tenant-shard-local-test"
 
 [ai]

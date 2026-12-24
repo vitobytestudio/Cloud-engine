@@ -20,6 +20,7 @@ const aboutCopy = await readFile(path.join(site, 'about-copy.js'), 'utf8');
 const termsCopy = await readFile(path.join(site, 'terms-copy.js'), 'utf8');
 const privacyCopy = await readFile(path.join(site, 'privacy-copy.js'), 'utf8');
 const workerJs = await readFile(path.join(root, '..', 'platform-core', 'worker.js'), 'utf8');
+const pagesRouter = await readFile(path.join(root, 'functions', '[[path]].js'), 'utf8');
 const merchantCoreJs = await readFile(path.join(root, '..', 'platform-core', 'merchant.js'), 'utf8');
 const merchantAgentCoreJs = await readFile(path.join(root, '..', 'platform-core', 'merchant-agent.js'), 'utf8');
 const adminHtml = await readFile(path.join(site, 'admin.html'), 'utf8');
@@ -42,7 +43,8 @@ const voicePreviewCss = await readFile(path.join(site, 'voice-preview.css'), 'ut
 const merchantI18nJs = await readFile(path.join(site, 'merchant-i18n.js'), 'utf8');
 const merchantI18nCss = await readFile(path.join(site, 'merchant-i18n.css'), 'utf8');
 const headers = await readFile(path.join(site, '_headers'), 'utf8');
-const wrangler = await readFile(path.join(root, 'wrangler.toml'), 'utf8');
+const wrangler = await readFile(path.join(root, 'wrangler.review.toml'), 'utf8');
+const pagesWrangler = await readFile(path.join(root, 'wrangler.toml'), 'utf8');
 
 assert.match(publicHtml, /<main[\s\S]*id="plans"[\s\S]*id="faq"/, 'public landing page includes useful sections and pricing');
 assert.match(publicHtml, /id="threeWorld"/, 'hero includes a dedicated Three.js scene mount');
@@ -57,11 +59,11 @@ assert.match(publicJs, /يفهم سياق تجارتك[\s\S]*أنت توافق �
 assert.match(publicJs, /Algerian Darija[\s\S]*by voice/u, 'English AI-agent copy explains dialect and voice support');
 assert.match(publicJs, /البيانات افتراضية|sample data|données fictives/u, 'the sample agent conversation is clearly identified as illustrative');
 assert.match(publicHtml, /assets\/js\/landing\.js/, 'the browser loads the small local landing entry bundle');
-assert.match(publicHtml, /rel="canonical" href="https:\/\/sayyer\.vitobytestudio\.workers\.dev\/"/, 'the home page declares its canonical public URL');
+assert.match(publicHtml, /rel="canonical" href="https:\/\/sayyer-public-site\.pages\.dev\/"/, 'the home page declares the Pages canonical URL');
 assert.match(publicHtml, /عمارة محمد زين الدين[\s\S]*قائد فريق AS2/, 'the public page credits the requested AS2 team lead');
 assert.match(publicHtml, /application\/ld\+json[\s\S]*schema\.org[\s\S]*Organization[\s\S]*Person[\s\S]*SoftwareApplication/, 'the public home page exposes structured site, studio, person, and software metadata');
-assert.match(robotsTxt, /Sitemap: https:\/\/sayyer\.vitobytestudio\.workers\.dev\/sitemap\.xml/, 'robots.txt advertises the XML sitemap');
-for (const publicPath of ['/', '/about', '/terms', '/privacy']) assert.ok(sitemapXml.includes(`https://sayyer.vitobytestudio.workers.dev${publicPath}`), `sitemap includes ${publicPath}`);
+assert.match(robotsTxt, /Sitemap: https:\/\/sayyer-public-site\.pages\.dev\/sitemap\.xml/, 'robots.txt advertises the Pages XML sitemap');
+for (const publicPath of ['/', '/about', '/terms', '/privacy']) assert.ok(sitemapXml.includes(`https://sayyer-public-site.pages.dev${publicPath}`), `sitemap includes ${publicPath}`);
 assert.match(publicJs, /import\('three'\)/, 'Three.js is loaded lazily for the optional hero scene');
 assert.match(publicJs, /import\('motion'\)/, 'Motion is loaded lazily for optional section animations');
 assert.match(publicJs, /hasConstrainedConnection\(\)/, 'optional effects are skipped on data-saver and 2G connections');
@@ -102,7 +104,7 @@ assert.match(termsCopy, /not formally registered yet[\s\S]*n’est pas encore en
 assert.match(privacyHtml, /لا تسرد هذه المسودة أسماء مزوّدين/, 'privacy page does not invent data providers or processing details');
 assert.match(privacyCopy, /does not list unverified provider names[\s\S]*ne cite aucun prestataire/, 'privacy disclosure is available in English and French');
 assert.match(companyJs, /localStorage\.setItem\('sayyer-public-language'/, 'company pages persist language selection');
-assert.match(workerJs, /const companyPages = \{[\s\S]*'\/about': '\/about\.html'[\s\S]*'\/terms': '\/terms\.html'[\s\S]*'\/privacy': '\/privacy\.html'/, 'Worker routes clean company page URLs to static assets');
+assert.match(pagesRouter, /\['\/about', '\/about'\][\s\S]*\['\/terms', '\/terms'\][\s\S]*\['\/privacy', '\/privacy'\]/, 'Pages preserves clean company URLs while serving their static documents');
 assert.match(signupHtml, /id="signupForm"[\s\S]*name="password"/, 'signup page captures credentials without embedding them in the public landing');
 assert.match(signupHtml, /بعد أول تسجيل دخول ناجح، تُحفظ نسخة محلية ويُستخدم نفس رمز الدخول إلى حسابك/u, 'signup explains that the cloud account password also opens the local copy');
 assert.match(signupHtml, /id="loginLink" href="\/login"/, 'existing merchants go to the dedicated workspace login selector, not the public homepage');
@@ -217,7 +219,7 @@ assert.match(merchantJs, /if \(navigator\.onLine && !explicitOfflineUnlock\)[\s\
 assert.match(merchantHtml, /id="offlineFallbackButton"[^>]*hidden/, 'local access is offered as a separate action rather than replacing online login');
 assert.match(merchantServiceWorker, /\/assets\/producer-company-mark\.jpg/, 'the small merchant identity mark is included in the offline shell');
 assert.match(publicHtml, /<img src="\/assets\/producer-company-mark\.jpg"/, 'the home page uses the optimized small identity mark');
-assert.match(publicHtml, /og:image" content="https:\/\/sayyer\.vitobytestudio\.workers\.dev\/assets\/producer-company-logo\.jpg/, 'social previews retain the full-size company image');
+assert.match(publicHtml, /og:image" content="https:\/\/sayyer-public-site\.pages\.dev\/assets\/producer-company-logo\.jpg/, 'social previews use the Pages canonical image URL');
 assert.match(merchantServiceWorker, /merchant-offline\.css/, 'offline merchant shell includes its offline-specific interface styles');
 assert.match(merchantCss, /\.stock-estimate-tag[\s\S]*\.stock-pill\.is-estimated/, 'the local merchant UI visibly distinguishes estimated stock');
 assert.match(merchantOfflineCss, /\.offline-session-banner[\s\S]*#offlineUnlockForm/, 'offline login and local-session controls receive dedicated styling');
@@ -238,9 +240,16 @@ assert.doesNotMatch(headers, /unsafe-inline|unsafe-eval/i, 'CSP does not permit 
 assert.match(headers, /X-Frame-Options: DENY/, 'the interface cannot be framed');
 assert.match(wrangler, /name\s*=\s*"platform-admin-review-0c157bc6"/, 'the review site uses its isolated Worker');
 assert.match(wrangler, /directory\s*=\s*"\.\/site"/, 'only the site directory is deployed');
-assert.match(wrangler, /run_worker_first\s*=\s*true/, 'manager-page access control runs before static asset serving');
+assert.match(wrangler, /run_worker_first\s*=\s*true/, 'the isolated review Worker still protects its static asset routes');
+assert.match(pagesWrangler, /name\s*=\s*"sayyer-public-site"/, 'Pages uses the free project hostname for the public UI');
+assert.match(pagesWrangler, /pages_build_output_dir\s*=\s*"\.\/site"/, 'Pages deploys the public UI output directory');
+assert.match(pagesWrangler, /binding\s*=\s*"SAYYER_API"[\s\S]*service\s*=\s*"sayyer"/, 'Pages proxies same-origin API requests to the existing Worker service');
+assert.match(pagesRouter, /env\.SAYYER_API\.fetch\(request\)/, 'browser API calls are proxied without exposing a cross-origin API URL');
+assert.match(pagesRouter, /X-Robots-Tag/);
 const productionBootstrap = await readFile(path.join(root, '..', 'platform-core', 'scripts', 'prepare-cloudflare-production.mjs'), 'utf8');
-assert.match(productionBootstrap, /run_worker_first = true/, 'production static assets pass through Worker route controls');
+assert.match(productionBootstrap, /ADMIN_ORIGIN = "\$\{pagesOrigin\}"/, 'production origin validation uses the Pages site as the public origin');
+assert.match(productionBootstrap, /ADMIN_ORIGINS = "\$\{pagesOrigin\},\$\{origin\}"/, 'the transition temporarily accepts only the Pages and existing Worker origins');
+assert.doesNotMatch(productionBootstrap, /\[assets\][\s\S]*?binding = "ASSETS"/u, 'production Worker config contains no frontend assets');
 
 const allSource = `${publicHtml}\n${publicCss}\n${publicJs}\n${adminHtml}\n${adminCss}\n${adminJs}`;
 assert.doesNotMatch(allSource, /[٠-٩۰-۹]/u, 'all public and manager UI source uses Latin digits only');

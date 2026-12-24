@@ -136,43 +136,16 @@ test('exposes a minimal liveness endpoint without requiring bindings or revealin
   assert.equal(unsupportedMethod.status, 404);
 });
 
-test('serves the public landing at root and never exposes the internal manager asset by filename', async () => {
+test('serves no frontend assets or HTML from the API Worker', async () => {
   const requestedAssets = [];
-  const assets = {
-    async fetch(request) {
-      const pathname = new URL(request.url).pathname;
-      requestedAssets.push(pathname);
-      return new Response(`asset:${pathname}`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
-    },
-  };
-  const { db } = makeDatabase();
-  const env = makeEnv(db, { ASSETS: assets });
-  const landing = await worker.fetch(new Request(`${origin}/`), env);
-  assert.equal(landing.status, 200);
-  assert.equal(await landing.text(), 'asset:/');
-  for (const internalPath of ['/admin.html', '/admin', '/admin/']) {
-    const directManagerFile = await worker.fetch(new Request(`${origin}${internalPath}`), env);
-    assert.equal(directManagerFile.status, 404, `internal manager asset path ${internalPath} is blocked`);
+  const assets = { async fetch(request) { requestedAssets.push(new URL(request.url).pathname); return new Response('should never be served'); } };
+  const env = { ASSETS: assets };
+  for (const path of ['/', '/index.html', '/about', '/login', '/join', '/s/demo', '/merchant.html', '/admin.html', '/merchant-sw.js']) {
+    const response = await worker.fetch(new Request(`${origin}${path}`), env);
+    assert.equal(response.status, 404, `Worker must not serve frontend route ${path}`);
+    assert.deepEqual(await response.json(), { error: 'not_found' });
   }
-  assert.deepEqual(requestedAssets, ['/']);
-  db.close();
-});
-
-test('serves the manager page only through the configured concealed path', { skip: !process.env.SAYYER_MANAGER_TEST_PATH }, async () => {
-  const path = process.env.SAYYER_MANAGER_TEST_PATH;
-  const assets = {
-    async fetch(request) {
-      return new Response(`asset:${new URL(request.url).pathname}`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
-    },
-  };
-  const { db } = makeDatabase();
-  const env = makeEnv(db, { ASSETS: assets });
-  const manager = await worker.fetch(new Request(`${origin}${path}`), env);
-  assert.equal(manager.status, 200);
-  assert.equal(await manager.text(), 'asset:/admin');
-  assert.equal(manager.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
-  assert.equal(manager.headers.get('Cache-Control'), 'no-store');
-  db.close();
+  assert.deepEqual(requestedAssets, [], 'the legacy asset binding is never touched');
 });
 
 test('requires the admin secret and a valid TOTP, then issues a secure signed session', async () => {
@@ -203,6 +176,31 @@ test('requires the admin secret and a valid TOTP, then issues a secure signed se
   const sessionResponse = await worker.fetch(authenticatedRequest('/api/admin/session', 'GET', cookie.split(';')[0]), env);
   assert.equal(sessionResponse.status, 200);
   assert.equal((await sessionResponse.json()).csrfToken, result.csrfToken);
+  db.close();
+});
+
+test('accepts the exact Pages origin through the backend allowlist while rejecting origin spoofing', async () => {
+  const pagesOrigin = 'https://sayyer-public-site.pages.dev';
+  const { db } = makeDatabase();
+  const env = makeEnv(db, { ADMIN_ORIGIN: pagesOrigin, ADMIN_ORIGINS: `${pagesOrigin},${origin}` });
+  const adminLogin = await worker.fetch(new Request(`${pagesOrigin}/api/admin/login`, {
+    method: 'POST', headers: { Origin: pagesOrigin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: 'not-the-admin-password', totp: '' }),
+  }), env);
+  assert.equal(adminLogin.status, 401, 'the same-origin Pages request passes the origin gate and reaches credential validation');
+  const spoofedAdmin = await worker.fetch(new Request(`${pagesOrigin}/api/admin/login`, {
+    method: 'POST', headers: { Origin: 'https://attacker.test', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: 'not-the-admin-password', totp: '' }),
+  }), env);
+  assert.equal(spoofedAdmin.status, 403, 'a spoofed Origin is rejected even when the request URL uses Pages');
+  const merchantRegistration = await worker.fetch(new Request(`${pagesOrigin}/api/merchant/register`, {
+    method: 'POST', headers: { Origin: pagesOrigin, 'Content-Type': 'application/json' }, body: '{}',
+  }), env);
+  assert.equal(merchantRegistration.status, 400, 'merchant registration accepts only the configured Pages origin before validating input');
+  const spoofedRegistration = await worker.fetch(new Request(`${pagesOrigin}/api/merchant/register`, {
+    method: 'POST', headers: { Origin: 'https://attacker.test', 'Content-Type': 'application/json' }, body: '{}',
+  }), env);
+  assert.equal(spoofedRegistration.status, 403, 'merchant registration rejects a spoofed Origin');
   db.close();
 });
 
@@ -610,39 +608,16 @@ test('enforces an atomic 250-message UTC daily AI cap per store for text and aud
   }
 });
 
-test('serves merchant workspaces only through their private slug route and hides direct dashboard assets', async () => {
+test('does not serve merchant UI or private workspaces from the API Worker', async () => {
   const requestedAssets = [];
-  const assets = { async fetch(request) {
-    const pathname = new URL(request.url).pathname;
-    requestedAssets.push(pathname);
-    return new Response(`asset:${pathname}`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
-  } };
-  const { db } = makeDatabase();
-  const env = makeEnv(db, { ASSETS: assets });
-  const workspace = await worker.fetch(new Request(`${origin}/s/atlas-wholesale`), env);
-  assert.equal(workspace.status, 200);
-  assert.equal(await workspace.text(), 'asset:/merchant.html');
-  assert.equal(workspace.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
-  assert.equal(workspace.headers.get('Cache-Control'), 'no-store');
-  for (const path of ['/signup', '/join']) {
-    const signup = await worker.fetch(new Request(`${origin}${path}`), env);
-    assert.equal(signup.status, 200);
-    assert.equal(await signup.text(), 'asset:/merchant-signup.html');
-    assert.equal(signup.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
-  }
-  for (const path of ['/login', '/login/']) {
-    const login = await worker.fetch(new Request(`${origin}${path}`), env);
-    assert.equal(login.status, 200);
-    assert.equal(await login.text(), 'asset:/merchant-login.html');
-    assert.equal(login.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
-    assert.equal(login.headers.get('Cache-Control'), 'no-store');
-  }
-  for (const path of ['/merchant.html', '/merchant-signup.html', '/merchant-login.html']) {
-    assert.equal((await worker.fetch(new Request(`${origin}${path}`), env)).status, 404);
+  const assets = { async fetch(request) { requestedAssets.push(new URL(request.url).pathname); return new Response('should never be served'); } };
+  const env = makeEnv(null, { ASSETS: assets });
+  for (const path of ['/s/atlas-wholesale', '/signup', '/join', '/login', '/login/', '/merchant.html', '/merchant-signup.html', '/merchant-login.html']) {
+    const response = await worker.fetch(new Request(`${origin}${path}`), env);
+    assert.equal(response.status, 404, `${path} belongs on Pages, not the API Worker`);
   }
   assert.equal((await worker.fetch(new Request(`${origin}/login`, { method: 'POST' }), env)).status, 404);
-  assert.deepEqual(requestedAssets, ['/merchant.html', '/merchant-signup.html', '/merchant-signup.html', '/merchant-login.html', '/merchant-login.html']);
-  db.close();
+  assert.deepEqual(requestedAssets, [], 'the legacy asset binding is never touched');
 });
 
 test('agent actions are tenant-bound, require confirmation and CSRF, and only expose whitelisted basic store settings', async () => {

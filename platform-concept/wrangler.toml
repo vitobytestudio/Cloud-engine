@@ -1,9 +1,7 @@
-name = "platform-admin-review-0c157bc6"
-main = "../platform-core/worker.js"
+name = "sayyer-public-site"
+pages_build_output_dir = "./site"
 compatibility_date = "2026-11-29"
-workers_dev = true
 
-[assets]
-directory = "./site"
-binding = "ASSETS"
-run_worker_first = true
+[[services]]
+binding = "SAYYER_API"
+service = "sayyer"

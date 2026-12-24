@@ -1,5 +1,5 @@
 import { encryptField, fieldKeyringFromEnv } from './field-crypto.js';
-import { handleMerchantApi, isMerchantWorkspacePath } from './merchant.js';
+import { handleMerchantApi } from './merchant.js';
 import { initializeTenantData, removeTenantDataRegistry, selectTenantD1Shard, tenantDataBackendConfigured } from './database/tenant-data-backend.js';
 
 const SESSION_COOKIE = '__Host-platform_admin';
@@ -8,16 +8,7 @@ const LOGIN_WINDOW_SECONDS = 15 * 60;
 const LOGIN_BLOCK_SECONDS = 30 * 60;
 const LOGIN_MAX_ATTEMPTS = 5;
 const MAX_LOGIN_BODY_BYTES = 2048;
-const ADMIN_ROUTE_SHA256 = '1b68902fb62ec5a6cf5e00b5117478561c737d6d7bcc03d964fb9aaec2deeaf8';
-const ADMIN_ROUTE_LENGTH = 14;
 const encoder = new TextEncoder();
-
-async function isManagerRoute(pathname) {
-  if (pathname.length !== ADMIN_ROUTE_LENGTH) return false;
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(pathname)));
-  const hex = [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
-  return hex === ADMIN_ROUTE_SHA256;
-}
 
 function json(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
@@ -56,14 +47,17 @@ function constantTimeEqual(left, right) {
 }
 
 function validOrigin(request, env) {
-  if (!env.ADMIN_ORIGIN) return false;
+  const configuredOrigins = String(env.ADMIN_ORIGINS || env.ADMIN_ORIGIN || '').split(',').map(value => value.trim()).filter(Boolean);
+  if (!configuredOrigins.length) return false;
   try {
-    const configured = new URL(env.ADMIN_ORIGIN);
     const actual = new URL(request.url);
-    const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(configured.hostname);
-    return configured.origin === actual.origin
-      && request.headers.get('Origin') === configured.origin
-      && (configured.protocol === 'https:' || (isLocal && configured.protocol === 'http:'));
+    return configuredOrigins.some(value => {
+      const configured = new URL(value);
+      const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(configured.hostname);
+      return configured.origin === actual.origin
+        && request.headers.get('Origin') === configured.origin
+        && (configured.protocol === 'https:' || (isLocal && configured.protocol === 'http:'));
+    });
   } catch {
     return false;
   }
@@ -585,56 +579,7 @@ export default {
     try {
       const url = new URL(request.url);
       if (url.pathname.startsWith('/api/')) return await route(request, env);
-      if (!env.ASSETS) return json({ error: 'not_found' }, 404);
-      if (url.pathname === '/merchant-sw.js') {
-        if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'not_found' }, 404);
-        const swUrl = new URL(request.url); swUrl.pathname = '/merchant-sw.js';
-        const asset = await env.ASSETS.fetch(new Request(swUrl, { method: request.method, headers: request.headers }));
-        const headers = new Headers(asset.headers); headers.set('Content-Type', 'application/javascript; charset=utf-8');
-        headers.set('Cache-Control', 'no-cache'); headers.set('Service-Worker-Allowed', '/s/');
-        return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
-      }
-      if (['/admin.html', '/admin', '/admin/', '/merchant.html', '/merchant-signup.html', '/merchant-login.html'].includes(url.pathname)) return json({ error: 'not_found' }, 404);
-      const companyPages = { '/about': '/about.html', '/about/': '/about.html', '/terms': '/terms.html', '/terms/': '/terms.html', '/privacy': '/privacy.html', '/privacy/': '/privacy.html' };
-      if (Object.hasOwn(companyPages, url.pathname)) {
-        if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'not_found' }, 404);
-        const pageUrl = new URL(request.url); pageUrl.pathname = companyPages[url.pathname];
-        return await env.ASSETS.fetch(new Request(pageUrl, { method: request.method, headers: request.headers }));
-      }
-      if (!['GET', 'HEAD'].includes(request.method) && (['/signup', '/signup/', '/join', '/join/', '/login', '/login/'].includes(url.pathname) || isMerchantWorkspacePath(url.pathname))) return json({ error: 'not_found' }, 404);
-      if (['/login', '/login/'].includes(url.pathname)) {
-        const loginUrl = new URL(request.url); loginUrl.pathname = '/merchant-login.html';
-        const asset = await env.ASSETS.fetch(new Request(loginUrl, { method: request.method, headers: request.headers }));
-        const headers = new Headers(asset.headers); headers.set('Cache-Control', 'no-store');
-        headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive'); headers.set('Referrer-Policy', 'no-referrer');
-        return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
-      }
-      if (['/signup', '/signup/', '/join', '/join/'].includes(url.pathname)) {
-        const signupUrl = new URL(request.url); signupUrl.pathname = '/merchant-signup.html';
-        const asset = await env.ASSETS.fetch(new Request(signupUrl, { method: request.method, headers: request.headers }));
-        const headers = new Headers(asset.headers); headers.set('Cache-Control', 'no-store');
-        headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive'); headers.set('Referrer-Policy', 'no-referrer');
-        return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
-      }
-      if (isMerchantWorkspacePath(url.pathname)) {
-        const merchantUrl = new URL(request.url); merchantUrl.pathname = '/merchant.html';
-        const asset = await env.ASSETS.fetch(new Request(merchantUrl, { method: request.method, headers: request.headers }));
-        const headers = new Headers(asset.headers); headers.set('Cache-Control', 'no-store');
-        headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive'); headers.set('Referrer-Policy', 'no-referrer');
-        return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
-      }
-      if (await isManagerRoute(url.pathname)) {
-        if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'not_found' }, 404);
-        const adminUrl = new URL(request.url);
-        adminUrl.pathname = '/admin';
-        const asset = await env.ASSETS.fetch(new Request(adminUrl, request));
-        const headers = new Headers(asset.headers);
-        headers.set('Cache-Control', 'no-store');
-        headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
-        headers.set('Referrer-Policy', 'no-referrer');
-        return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
-      }
-      return await env.ASSETS.fetch(request);
+      return json({ error: 'not_found' }, 404);
     } catch {
       return json({ error: 'service_unavailable' }, 503);
     }

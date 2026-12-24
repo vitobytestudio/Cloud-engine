@@ -65,9 +65,13 @@ function readCookie(request) {
   return null;
 }
 function originAllowed(request, env) {
+  const configuredOrigins = String(env.ADMIN_ORIGINS || env.ADMIN_ORIGIN || '').split(',').map(value => value.trim()).filter(Boolean);
   try {
-    const expected = new URL(env.ADMIN_ORIGIN).origin;
-    return new URL(request.url).origin === expected && request.headers.get('Origin') === expected;
+    const actual = new URL(request.url).origin;
+    return configuredOrigins.some(value => {
+      const expected = new URL(value).origin;
+      return actual === expected && request.headers.get('Origin') === expected;
+    });
   } catch { return false; }
 }
 function csrfAllowed(request, session, env) {
