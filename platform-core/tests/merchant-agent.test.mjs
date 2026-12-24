@@ -127,6 +127,44 @@ test('proposes one atomic create-and-purchase action for an explicitly priced pr
   assert.match(systemPrompt, /1–3 complete, concise sentences/u);
 });
 
+test('returns independently confirmable multi-step plans with grounded reporting context', async () => {
+  let systemPrompt = '';
+  const actions = [
+    { type: 'adjust_stock', productId: 'product-1', delta: -2, note: 'تالف' },
+    { type: 'record_sale', items: [{ productId: 'product-1', quantity: 1, unitPriceMinor: 1200 }] },
+  ];
+  const result = await merchantAgentReply({ AI: { run: async (_model, input) => {
+    systemPrompt = input.messages.find(message => message.role === 'system').content;
+    return { response: JSON.stringify({ type: 'plan', message: 'أقترح تسجيل التلف ثم البيع؛ راجع كل خطوة ووافق عليها منفردة.', actions }) };
+  } } }, {
+    store: { display_name: 'متجر' }, summary: { recentSales: [{ id: 'sale-1', total_minor: 1200 }] },
+    stats: { revenue_minor: 1200 }, products: [{ product_id: 'product-1', name: 'قميص', stock_on_hand: 3 }],
+  }, 'سجل تلف قطعتين ثم بيع قطعة واحدة بسعر 12 دج');
+  assert.equal(result.proposedActions.length, 2);
+  assert.deepEqual(result.proposedActions[0], actions[0]);
+  assert.equal(result.proposedActions[1].type, 'record_sale');
+  assert.match(result.proposedActions[1].occurredAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\+01:00$/u);
+  assert.match(systemPrompt, /Dashboard metrics:/u);
+  assert.match(systemPrompt, /capped at 30 each/u);
+  assert.match(systemPrompt, /confirm each action separately/u);
+  assert.match(systemPrompt, /do not fabricate IDs/u);
+});
+
+test('rejects malformed or oversized multi-step plans instead of exposing unconfirmed actions', async () => {
+  const result = await merchantAgentReply({ AI: { run: async () => ({ response: JSON.stringify({
+    type: 'plan', message: 'خطة غير سليمة', actions: [
+      { type: 'adjust_stock', productId: 'product-1', delta: 1 },
+      { type: 'void_sale', recordId: 'sale-123' },
+      { type: 'update_product', productId: 'product-1', retailPriceMinor: 250 },
+      { type: 'archive_product', productId: 'product-1' },
+      { type: 'record_sale', items: [{ productId: 'product-1', quantity: 1, unitPriceMinor: 500 }] },
+    ],
+  }) }) } }, { store: { display_name: 'متجر' }, summary: {}, stats: {}, products: [] }, 'نفذ الخطة');
+  assert.equal(result.proposedActions, undefined);
+  assert.equal(result.proposedAction, undefined);
+  assert.match(result.message, /خطة غير سليمة/u);
+});
+
 test('uses the current Algiers time when the user supplies only a historical calendar date', async () => {
   let systemPrompt = '';
   const result = await merchantAgentReply({ AI: { run: async (_model, input) => {

@@ -2046,8 +2046,10 @@ async function askAgent(message) {
     if (!response.ok) return addChatMessage(result.error === 'agent_unavailable' ? 'الوكيل غير مهيأ حالياً. لم تُرسل رسالتك إلى أي مزوّد.' : 'لم يكتمل الرد هذه المرة. لم ينفّذ الوكيل أي تغيير؛ أعد المحاولة بعد لحظات.', 'assistant');
     const assistantText = result.message || 'تمت مراجعة طلبك.';
     const messageNode = addChatMessage(assistantText, 'assistant');
-    rememberTurn(message, result.proposedAction ? `${assistantText} ${actionLabel(result.proposedAction)} ${actionDetails(result.proposedAction)}` : assistantText);
-    if (result.proposedAction) showActionCard(messageNode, result.proposedAction);
+    const proposedActions = result.proposedActions || (result.proposedAction ? [result.proposedAction] : []);
+    rememberTurn(message, proposedActions.length
+      ? `${assistantText} ${proposedActions.map(action => `${actionLabel(action)} ${actionDetails(action)}`).join('؛ ')}` : assistantText);
+    proposedActions.forEach((action, index) => showActionCard(messageNode, action, proposedActions.length > 1 ? { index, total: proposedActions.length } : null));
   } catch {
     removeThinkingMessage(pending);
     addChatMessage('تعذّر الاتصال بالوكيل. لم يصل تأكيد تنفيذ أي تغيير؛ يمكنك إعادة المحاولة.', 'assistant');
@@ -2059,10 +2061,10 @@ async function askAgent(message) {
     document.querySelectorAll('[data-agent-prompt]').forEach(button => { button.disabled = false; });
   }
 }
-function showActionCard(messageNode, action) {
+function showActionCard(messageNode, action, step = null) {
   const card = document.createElement('div'); card.className = 'action-card is-pending';
   const status = document.createElement('span'); status.className = 'action-card-status'; status.textContent = 'بانتظار مراجعتك';
-  const title = document.createElement('b'); title.textContent = actionLabel(action);
+  const title = document.createElement('b'); title.textContent = `${step ? `الخطوة ${step.index + 1} من ${step.total} · ` : ''}${actionLabel(action)}`;
   const description = document.createElement('p'); description.textContent = actionDetails(action);
   const button = document.createElement('button'); button.type = 'button'; button.textContent = 'راجع التفاصيل ونفّذ';
   button.addEventListener('click', () => openActionDialog({ ...action, source: 'agent' }, card));
@@ -2430,8 +2432,10 @@ async function sendAudio(draft) {
     const assistantText = result.message || 'تمت مراجعة سؤالك.';
     const responseNode = addChatMessage(assistantText, 'assistant');
     const userText = result.transcript || 'رسالة صوتية';
-    rememberTurn(userText, result.proposedAction ? `${assistantText} ${actionLabel(result.proposedAction)} ${actionDetails(result.proposedAction)}` : assistantText);
-    if (result.proposedAction) showActionCard(responseNode, result.proposedAction);
+    const proposedActions = result.proposedActions || (result.proposedAction ? [result.proposedAction] : []);
+    rememberTurn(userText, proposedActions.length
+      ? `${assistantText} ${proposedActions.map(action => `${actionLabel(action)} ${actionDetails(action)}`).join('؛ ')}` : assistantText);
+    proposedActions.forEach((action, index) => showActionCard(responseNode, action, proposedActions.length > 1 ? { index, total: proposedActions.length } : null));
     $('#voiceStatus').textContent = 'انتهت معالجة الرسالة.';
   } catch {
     removeThinkingMessage(pending); addChatMessage('تعذّر الاتصال بخدمة الصوت.', 'assistant');
