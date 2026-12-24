@@ -142,7 +142,51 @@ jobs:
           PREVIEW_URL: ${{ steps.pages.outputs.pages_preview_url }}
           OFFLINE_PIN_FALLBACK_AUDIT: 'true'
         run: node platform-concept/scripts/browser-audit.mjs
-      - name: Audit production public and signup flows in Chromium
+      - name: Deploy approved Pages production release and verify the project hostname
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-prime-pages-production]')
+        working-directory: platform-concept
+        shell: bash
+        run: |
+          set -euo pipefail
+          deploy_log="$RUNNER_TEMP/prime-sayyer-production-deploy.log"
+          if ! ../water-shop-template/node_modules/.bin/wrangler pages deploy site --project-name prime-sayyer --branch main >"$deploy_log" 2>&1; then
+            cat "$deploy_log"
+            echo '::error::Approved Pages production deployment failed.'
+            exit 1
+          fi
+          cat "$deploy_log"
+          root_url='https://prime-sayyer.pages.dev'
+          ready=false
+          for attempt in $(seq 1 36); do
+            if curl --silent --show-error --fail --connect-timeout 8 --max-time 15 "$root_url/" -o "$RUNNER_TEMP/prime-sayyer-production-home.html"; then
+              ready=true
+              echo "Production Pages hostname responded over HTTPS (attempt $attempt/36)."
+              break
+            fi
+            echo "Production Pages hostname is not ready yet (attempt $attempt/36); retrying."
+            sleep 5
+          done
+          [[ "$ready" == true ]] || { echo '::error::https://prime-sayyer.pages.dev did not become ready after the approved production deployment.'; exit 1; }
+          grep -q 'prime-sayyer.pages.dev' "$RUNNER_TEMP/prime-sayyer-production-home.html"
+          for image in producer-company-logo producer-company-mark; do
+            image_path="/assets/${image}.jpg"
+            image_file="$RUNNER_TEMP/prime-${image}.jpg"
+            image_type=$(curl --location --silent --show-error --fail -o "$image_file" -w '%{content_type}' "$root_url$image_path")
+            image_bytes=$(wc -c < "$image_file")
+            [[ "$image_type" == image/jpeg && "$image_bytes" -gt 1024 ]] || { echo "::error::Production image $image_path returned $image_type and $image_bytes bytes, not a valid JPEG."; exit 1; }
+          done
+          health_status=$(curl --silent --show-error --fail -o "$RUNNER_TEMP/prime-sayyer-production-health.json" -w '%{http_code}' "$root_url/api/health")
+          [[ "$health_status" == 200 ]] && grep -q '"status":"ok"' "$RUNNER_TEMP/prime-sayyer-production-health.json"
+      - name: Audit production Pages UI in Chromium on desktop and phones
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-prime-pages-production]')
+        env:
+          PW_DIR: ${{ runner.temp }}/platform-browser
+          SCREENSHOT_DIR: ${{ runner.temp }}/prime-sayyer-production-audit
+          PREVIEW_URL: https://prime-sayyer.pages.dev
+          OFFLINE_PIN_FALLBACK_AUDIT: 'true'
+        run: mkdir -p "$RUNNER_TEMP/prime-sayyer-production-audit" && node platform-concept/scripts/browser-audit.mjs
+      - name: Audit existing Worker production public and signup flows in Chromium
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[deploy-prime-pages-production]')
         env:
           PW_DIR: ${{ runner.temp }}/platform-browser
           SCREENSHOT_DIR: ${{ runner.temp }}/sayyer-production-audit
