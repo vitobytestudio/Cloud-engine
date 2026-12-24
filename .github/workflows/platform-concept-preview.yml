@@ -112,11 +112,16 @@ jobs:
           set -euo pipefail
           bad_routes=''
           for path in /company-pages.css /landing.css /company-pages.js /assets/js/landing.js /favicon.svg /about; do
-            status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$PREVIEW_URL$path")
-            echo "Pages smoke $path -> HTTP $status"
+            status=000
+            for attempt in 1 2 3 4 5; do
+              status=$(curl --location --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' "$PREVIEW_URL$path" || true)
+              echo "Pages smoke $path attempt $attempt -> HTTP $status"
+              [[ "$status" == 200 ]] && break
+              sleep 3
+            done
             if [[ "$status" != 200 ]]; then bad_routes+="$path:$status "; fi
           done
-          [[ -z "$bad_routes" ]] || { echo "::error::Pages static route failures: $bad_routes"; exit 1; }
+          [[ -z "$bad_routes" ]] || { echo "::error::Pages static route failures after retries: $bad_routes"; exit 1; }
           health_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-pages-health.json" -w '%{http_code}' "$PREVIEW_URL/api/health")
           [[ "$health_status" == 200 ]] || { echo "::error::Pages-to-Worker health returned HTTP $health_status."; exit 1; }
           grep -q '"status":"ok"' "$RUNNER_TEMP/sayyer-pages-health.json"

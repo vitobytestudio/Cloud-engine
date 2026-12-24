@@ -104,7 +104,7 @@ assert.match(termsCopy, /not formally registered yet[\s\S]*n’est pas encore en
 assert.match(privacyHtml, /لا تسرد هذه المسودة أسماء مزوّدين/, 'privacy page does not invent data providers or processing details');
 assert.match(privacyCopy, /does not list unverified provider names[\s\S]*ne cite aucun prestataire/, 'privacy disclosure is available in English and French');
 assert.match(companyJs, /localStorage\.setItem\('sayyer-public-language'/, 'company pages persist language selection');
-assert.match(pagesRouter, /\['\/about', '\/about\.html'\][\s\S]*\['\/terms', '\/terms\.html'\][\s\S]*\['\/privacy', '\/privacy\.html'\]/, 'Pages rewrites clean company URLs to their static HTML files');
+assert.match(pagesRouter, /\['\/about', '\/about'\][\s\S]*\['\/terms', '\/terms'\][\s\S]*\['\/privacy', '\/privacy'\]/, 'Pages preserves clean company URLs while serving their static documents');
 assert.match(signupHtml, /id="signupForm"[\s\S]*name="password"/, 'signup page captures credentials without embedding them in the public landing');
 assert.match(signupHtml, /بعد أول تسجيل دخول ناجح، تُحفظ نسخة محلية ويُستخدم نفس رمز الدخول إلى حسابك/u, 'signup explains that the cloud account password also opens the local copy');
 assert.match(signupHtml, /id="loginLink" href="\/login"/, 'existing merchants go to the dedicated workspace login selector, not the public homepage');

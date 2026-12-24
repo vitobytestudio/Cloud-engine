@@ -12,12 +12,12 @@ const privateHtml = new Set([
   '/merchant', '/merchant-signup', '/merchant-login',
 ]);
 const cleanPages = new Map([
-  ['/about', '/about.html'], ['/about/', '/about.html'],
-  ['/terms', '/terms.html'], ['/terms/', '/terms.html'],
-  ['/privacy', '/privacy.html'], ['/privacy/', '/privacy.html'],
-  ['/login', '/merchant-login.html'], ['/login/', '/merchant-login.html'],
-  ['/signup', '/merchant-signup.html'], ['/signup/', '/merchant-signup.html'],
-  ['/join', '/merchant-signup.html'], ['/join/', '/merchant-signup.html'],
+  ['/about', '/about'], ['/about/', '/about'],
+  ['/terms', '/terms'], ['/terms/', '/terms'],
+  ['/privacy', '/privacy'], ['/privacy/', '/privacy'],
+  ['/login', '/merchant-login'], ['/login/', '/merchant-login'],
+  ['/signup', '/merchant-signup'], ['/signup/', '/merchant-signup'],
+  ['/join', '/merchant-signup'], ['/join/', '/merchant-signup'],
 ]);
 
 function jsonError(status, error) {
@@ -73,11 +73,11 @@ export async function onRequest({ request, env, next }) {
     }));
   }
   if (!targetPath && /^\/s\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\/?$/u.test(url.pathname)) {
-    targetPath = '/merchant.html';
+    targetPath = '/merchant';
     isPrivate = true;
   }
   if (!targetPath && await isManagerPath(url.pathname)) {
-    targetPath = '/admin.html';
+    targetPath = '/admin';
     isPrivate = true;
   }
   if (!targetPath) return markPreview(await next());
