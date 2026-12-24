@@ -22,6 +22,7 @@ on:
         options:
           - deploy
           - merchant-ui-only
+          - worker-origin-only
           - ai-smoke
           - free-model-scan
           - capacity-probe
@@ -514,6 +515,94 @@ jobs:
           session_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$SAYYER_URL/api/merchant/session")
           [[ "$session_status" == 401 ]] || { echo "::error::Unauthenticated same-origin API returned HTTP $session_status instead of 401."; exit 1; }
           echo 'Verified Pages UI and Worker service binding. No Worker deployment, D1 migration, account access, or secret change was performed.'
+
+  deploy-worker-origin-only:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'worker-origin-only' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate the Worker code and security checks
+        run: |
+          set -euo pipefail
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Cloudflare deployment credentials are not configured.'; exit 1; }
+          npm ci --prefix platform-core --no-audit --no-fund
+          npm run check --prefix platform-core
+      - name: Resolve existing production bindings without creating resources
+        id: prepare
+        env:
+          SAYYER_WORKER_NAME: sayyer
+          SAYYER_INITIAL_TENANT_SHARD_KEY: sayyer-primary
+          SAYYER_PAGES_PROJECT: prime-sayyer
+        run: node platform-core/scripts/prepare-cloudflare-production.mjs --resolve-only
+      - name: Assert the migration-free production config allows both Pages hostnames
+        working-directory: platform-core
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          const config = await readFile('wrangler.production.generated.toml', 'utf8');
+          for (const [label, expected] of [
+            ['new production Pages origin', 'https://prime-sayyer.pages.dev'],
+            ['legacy Pages origin during transition', 'https://sayyer-public-site.pages.dev'],
+          ]) {
+            if (!config.includes(expected)) throw new Error(`Generated production Worker config is missing the ${label}.`);
+          }
+          if (!config.includes('name = "sayyer"') || config.includes('[assets]')) throw new Error('Generated config does not target the API Worker safely.');
+          console.log('Verified the API Worker config preserves the legacy Pages origin and allows prime-sayyer.pages.dev; no D1 migrations or secret changes are part of this job.');
+          NODE
+      - name: Dry-run and deploy only the existing API Worker config
+        working-directory: platform-core
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4.173.1 deploy --dry-run --config wrangler.production.generated.toml >"$RUNNER_TEMP/sayyer-origin-dry-run.log" 2>&1 || {
+            echo '::error::Worker dry-run failed; production Worker was not deployed.'
+            exit 1
+          }
+          if ! npx --yes wrangler@4.173.1 deploy --config wrangler.production.generated.toml >"$RUNNER_TEMP/sayyer-origin-deploy.log" 2>&1; then
+            echo '::error::Migration-free Worker deployment failed; inspect the protected runner log.'
+            exit 1
+          fi
+          echo 'API Worker deployment completed; D1 schemas, rows, and Worker secrets were not changed.'
+      - name: Verify Pages login routes and production Origin allowlist without credentials or database writes
+        env:
+          PAGES_URL: https://prime-sayyer.pages.dev
+          WORKER_URL: ${{ steps.prepare.outputs.public_url }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const pages = process.env.PAGES_URL;
+          const worker = process.env.WORKER_URL;
+          const origin = new URL(pages).origin;
+          async function check(url, options, expectedStatus, expectedField, expectedValue, label) {
+            const response = await fetch(url, options);
+            const payload = await response.json().catch(() => ({}));
+            if (response.status !== expectedStatus || payload[expectedField] !== expectedValue) {
+              throw new Error(`${label} returned HTTP ${response.status} (${String(payload[expectedField] || 'no expected field')}); expected HTTP ${expectedStatus} (${expectedValue}).`);
+            }
+            console.log(`${label} passed with the expected safe response HTTP ${response.status}.`);
+          }
+          const loginPage = await fetch(`${pages}/login`, { redirect: 'manual' });
+          if (loginPage.status !== 200 || !(await loginPage.text()).includes('id="workspaceLoginForm"')) throw new Error('The production merchant login form is not available on Pages.');
+          const adminJs = await fetch(`${pages}/app.js`, { redirect: 'manual' });
+          const adminCss = await fetch(`${pages}/styles.css`, { redirect: 'manual' });
+          if (adminJs.status !== 200 || adminCss.status !== 200) throw new Error('The migrated admin UI assets are not available on Pages.');
+          const hiddenHtml = await fetch(`${pages}/admin.html`, { redirect: 'manual' });
+          if (hiddenHtml.status !== 404) throw new Error(`The private admin HTML direct path returned HTTP ${hiddenHtml.status}, not 404.`);
+          await check(`${pages}/api/health`, {}, 200, 'status', 'ok', 'Pages-to-Worker health');
+          await check(`${pages}/api/merchant/login`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{}' }, 401, 'error', 'invalid_credentials', 'Merchant login Origin preflight');
+          await check(`${pages}/api/admin/login`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{}' }, 400, 'error', 'invalid_request', 'Admin login Origin preflight');
+          await check(`${worker}/api/health`, {}, 200, 'status', 'ok', 'Direct Worker health');
+          console.log('The invalid-body login probes stop before password checks, throttling writes, or account access; no merchant credentials or records were used.');
+          NODE
 
   deploy:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' }}

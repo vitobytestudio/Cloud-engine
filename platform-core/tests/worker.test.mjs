@@ -327,6 +327,31 @@ test('rejects oversized and non-JSON login requests before credential checks', a
   db.close();
 });
 
+test('allows the new Pages origin to reach merchant and admin login validation without creating throttle records', async () => {
+  const { db, sqlite } = makeDatabase();
+  const pagesOrigin = 'https://prime-sayyer.pages.dev';
+  const legacyPagesOrigin = 'https://sayyer-public-site.pages.dev';
+  const env = makeEnv(db, { ADMIN_ORIGIN: pagesOrigin, ADMIN_ORIGINS: `${pagesOrigin},${legacyPagesOrigin},${origin}` });
+  const headers = { Origin: pagesOrigin, 'Content-Type': 'application/json' };
+
+  const merchantResponse = await worker.fetch(new Request(`${pagesOrigin}/api/merchant/login`, {
+    method: 'POST', headers, body: '{}',
+  }), env);
+  assert.equal(merchantResponse.status, 401);
+  assert.equal((await merchantResponse.json()).error, 'invalid_credentials');
+  assert.equal(sqlite.prepare('SELECT count(*) AS count FROM merchant_login_attempts').get().count, 0,
+    'the invalid-body merchant preflight exits before persistent rate-limit writes');
+
+  const adminResponse = await worker.fetch(new Request(`${pagesOrigin}/api/admin/login`, {
+    method: 'POST', headers, body: '{}',
+  }), env);
+  assert.equal(adminResponse.status, 400);
+  assert.equal((await adminResponse.json()).error, 'invalid_request');
+  assert.equal(sqlite.prepare('SELECT count(*) AS count FROM admin_login_attempts').get().count, 0,
+    'the invalid-body admin preflight exits before persistent rate-limit writes');
+  db.close();
+});
+
 function merchantRequest(path, method = 'GET', { body, cookie, csrf, requestOrigin = origin, contentType = 'application/json' } = {}) {
   const headers = { Origin: requestOrigin, 'CF-Connecting-IP': '192.0.2.33' };
   if (cookie) headers.Cookie = cookie;
