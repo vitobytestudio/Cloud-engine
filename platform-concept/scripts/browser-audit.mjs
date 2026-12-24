@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -760,8 +761,27 @@ try {
     }
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="agent"]').click());
     const producerLogo = merchantPage.locator('.agent-company-mark');
-    await producerLogo.evaluate(image => image.decode());
-    assert.ok(await producerLogo.evaluate(image => image.naturalWidth > 0), `${viewport.name}: company logo loads alongside the agent heading`);
+    let logoDecodeError = null;
+    try { await producerLogo.evaluate(image => image.decode()); }
+    catch (error) { logoDecodeError = String(error?.message || error); }
+    const logoMetrics = await producerLogo.evaluate(image => ({
+      src: image.getAttribute('src'), currentSrc: image.currentSrc, complete: image.complete,
+      naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight,
+    }));
+    if (logoDecodeError || logoMetrics.naturalWidth === 0) {
+      let responseDetails = { fetchError: 'unavailable' };
+      try {
+        const logoResponse = await merchantPage.request.get(logoMetrics.currentSrc, { timeout: 10000 });
+        const bytes = await logoResponse.body();
+        responseDetails = {
+          status: logoResponse.status(), contentType: logoResponse.headers()['content-type'] || 'unknown',
+          bytes: bytes.byteLength, magic: bytes.subarray(0, 4).toString('hex'),
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        };
+      } catch (error) { responseDetails = { fetchError: String(error?.message || error).slice(0, 160) }; }
+      assert.fail(`${viewport.name}: company logo image decode failed; image=${JSON.stringify(logoMetrics)} response=${JSON.stringify(responseDetails)} decode=${logoDecodeError || 'zero natural dimensions'}`);
+    }
+    assert.ok(logoMetrics.naturalWidth > 0, `${viewport.name}: company logo loads alongside the agent heading`);
     assert.equal(await producerLogo.getAttribute('alt'), 'Company logo', `${viewport.name}: company logo has an accessible description without a visible label`);
     const agentScrollMetrics = await merchantPage.evaluate(() => {
       const before = { pageHeight: document.documentElement.scrollHeight, scrollY: window.scrollY };
