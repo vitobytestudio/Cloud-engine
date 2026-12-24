@@ -761,6 +761,12 @@ try {
     }
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="agent"]').click());
     const producerLogo = merchantPage.locator('.agent-company-mark');
+    await producerLogo.scrollIntoViewIfNeeded();
+    await producerLogo.evaluate(image => { image.loading = 'eager'; });
+    await merchantPage.waitForFunction(() => {
+      const image = document.querySelector('.agent-company-mark');
+      return Boolean(image?.currentSrc && image.complete);
+    }, null, { timeout: 15000 });
     let logoDecodeError = null;
     try { await producerLogo.evaluate(image => image.decode()); }
     catch (error) { logoDecodeError = String(error?.message || error); }
@@ -771,7 +777,8 @@ try {
     if (logoDecodeError || logoMetrics.naturalWidth === 0) {
       let responseDetails = { fetchError: 'unavailable' };
       try {
-        const logoResponse = await merchantPage.request.get(logoMetrics.currentSrc, { timeout: 10000 });
+        const logoResponseUrl = new URL(logoMetrics.currentSrc || logoMetrics.src, previewUrl).href;
+        const logoResponse = await merchantPage.request.get(logoResponseUrl, { timeout: 10000 });
         const bytes = await logoResponse.body();
         responseDetails = {
           status: logoResponse.status(), contentType: logoResponse.headers()['content-type'] || 'unknown',
