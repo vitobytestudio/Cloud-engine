@@ -354,6 +354,16 @@ try {
     if (samePasswordOfflineAuth) {
       assert.equal(await merchantPage.locator('#offlineSetupBanner').count(), 0, `${viewport.name}: no separate local PIN setup is required`);
       await merchantPage.locator('#productList').getByText('Coffee', { exact: true }).waitFor({ state: 'visible' });
+      if (viewport.width <= 390) {
+        const recentProductLayout = await merchantPage.locator('#productList .product-row').first().evaluate(row => {
+          const stock = row.querySelector('.stock-pill').getBoundingClientRect();
+          const price = row.querySelector('.product-price').getBoundingClientRect();
+          return { rowWidth: row.clientWidth, scrollWidth: row.scrollWidth, stockRight: stock.right, priceLeft: price.left, priceRight: price.right, rowRight: row.getBoundingClientRect().right };
+        });
+        assert.ok(recentProductLayout.scrollWidth <= recentProductLayout.rowWidth + 1, `${viewport.name}: recent inventory row does not horizontally overflow`);
+        assert.ok(recentProductLayout.stockRight <= recentProductLayout.priceLeft + 1, `${viewport.name}: stock quantity and sale price are visually separated`);
+        assert.ok(recentProductLayout.priceRight <= recentProductLayout.rowRight + 1, `${viewport.name}: sale price stays inside the recent-products card`);
+      }
       await merchantPage.waitForFunction(() => document.querySelector('#merchantPassword')?.value === '');
       const savedOfflineAuth = await merchantPage.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
