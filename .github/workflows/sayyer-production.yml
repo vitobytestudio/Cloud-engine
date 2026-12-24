@@ -585,18 +585,31 @@ jobs:
           async function check(url, options, expectedStatus, expectedField, expectedValue, label) {
             const response = await fetch(url, options);
             const payload = await response.json().catch(() => ({}));
+            const actual = String(payload[expectedField] || 'no expected field').replace(/[^a-z0-9_-]/giu, '').slice(0, 48);
+            console.log(`::notice title=Production login route check::${label}: HTTP ${response.status}, code=${actual}.`);
             if (response.status !== expectedStatus || payload[expectedField] !== expectedValue) {
-              throw new Error(`${label} returned HTTP ${response.status} (${String(payload[expectedField] || 'no expected field')}); expected HTTP ${expectedStatus} (${expectedValue}).`);
+              console.log(`::error title=Production login route check failed::${label}: received HTTP ${response.status}, code=${actual}; expected HTTP ${expectedStatus}, code=${expectedValue}.`);
+              process.exitCode = 1;
+              return false;
             }
-            console.log(`${label} passed with the expected safe response HTTP ${response.status}.`);
+            return true;
+          }
+          function report(label, ok, detail) {
+            console.log(`::notice title=Pages admin/merchant route check::${label}: ${detail}.`);
+            if (!ok) {
+              console.log(`::error title=Pages admin/merchant route check failed::${label}: ${detail}.`);
+              process.exitCode = 1;
+            }
           }
           const loginPage = await fetch(`${pages}/login`, { redirect: 'manual' });
-          if (loginPage.status !== 200 || !(await loginPage.text()).includes('id="workspaceLoginForm"')) throw new Error('The production merchant login form is not available on Pages.');
+          const loginHtml = await loginPage.text();
+          report('Merchant login form', loginPage.status === 200 && loginHtml.includes('id="workspaceLoginForm"'), `HTTP ${loginPage.status}`);
           const adminJs = await fetch(`${pages}/app.js`, { redirect: 'manual' });
           const adminCss = await fetch(`${pages}/styles.css`, { redirect: 'manual' });
-          if (adminJs.status !== 200 || adminCss.status !== 200) throw new Error('The migrated admin UI assets are not available on Pages.');
+          report('Migrated admin JavaScript', adminJs.status === 200, `HTTP ${adminJs.status}`);
+          report('Migrated admin stylesheet', adminCss.status === 200, `HTTP ${adminCss.status}`);
           const hiddenHtml = await fetch(`${pages}/admin.html`, { redirect: 'manual' });
-          if (hiddenHtml.status !== 404) throw new Error(`The private admin HTML direct path returned HTTP ${hiddenHtml.status}, not 404.`);
+          report('Private admin direct-file denial', hiddenHtml.status === 404, `HTTP ${hiddenHtml.status}`);
           await check(`${pages}/api/health`, {}, 200, 'status', 'ok', 'Pages-to-Worker health');
           await check(`${pages}/api/merchant/login`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{}' }, 401, 'error', 'invalid_credentials', 'Merchant login Origin preflight');
           await check(`${pages}/api/admin/login`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{}' }, 400, 'error', 'invalid_request', 'Admin login Origin preflight');
