@@ -59,8 +59,8 @@ jobs:
         run: |
           set -euo pipefail
           projects=$(../water-shop-template/node_modules/.bin/wrangler pages project list --json)
-          if ! printf '%s' "$projects" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const projects=JSON.parse(input); process.exit(Array.isArray(projects) && projects.some(project=>project?.["Project Name"] === "sayyer-public-site") ? 0 : 1)'; then
-            ../water-shop-template/node_modules/.bin/wrangler pages project create sayyer-public-site --production-branch main
+          if ! printf '%s' "$projects" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const projects=JSON.parse(input); process.exit(Array.isArray(projects) && projects.some(project=>project?.["Project Name"] === "prime-sayyer") ? 0 : 1)'; then
+            ../water-shop-template/node_modules/.bin/wrangler pages project create prime-sayyer --production-branch main
           fi
       - name: Deploy Pages preview without changing the existing Worker site
         id: pages
@@ -69,14 +69,14 @@ jobs:
         run: |
           set -euo pipefail
           deploy_log="$RUNNER_TEMP/sayyer-pages-deploy.log"
-          if ! ../water-shop-template/node_modules/.bin/wrangler pages deploy site --project-name sayyer-public-site --branch "$GITHUB_REF_NAME" >"$deploy_log" 2>&1; then
+          if ! ../water-shop-template/node_modules/.bin/wrangler pages deploy site --project-name prime-sayyer --branch "$GITHUB_REF_NAME" >"$deploy_log" 2>&1; then
             cat "$deploy_log"
             echo '::error::Pages preview deployment failed; the existing Worker site was not changed.'
             exit 1
           fi
           cat "$deploy_log"
           pages_url=$(grep -Eo 'https://[A-Za-z0-9.-]+\.pages\.dev' "$deploy_log" | head -n 1)
-          [[ "$pages_url" == https://*sayyer-public-site.pages.dev ]] || { echo '::error::Pages deployment did not return the expected project preview URL.'; exit 1; }
+          [[ "$pages_url" == https://*prime-sayyer.pages.dev ]] || { echo '::error::Pages deployment did not return the expected project preview URL.'; exit 1; }
           echo "pages_preview_url=$pages_url" >> "$GITHUB_OUTPUT"
       - name: Wait for the unique Pages deployment URL to pass HTTPS and respond
         env:

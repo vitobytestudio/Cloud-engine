@@ -92,9 +92,10 @@ if (typeof tenantCache?.id !== 'string' || !/^[a-f0-9-]{32,36}$/iu.test(tenantCa
   throw new Error('Cloudflare did not return a valid tenant-cache KV namespace id.');
 }
 const origin = `https://${workerName}.${subdomain}.workers.dev`;
-const pagesProject = process.env.SAYYER_PAGES_PROJECT || 'sayyer-public-site';
+const pagesProject = process.env.SAYYER_PAGES_PROJECT || 'prime-sayyer';
 if (!/^[a-z0-9][a-z0-9-]{0,55}[a-z0-9]$/u.test(pagesProject)) throw new Error('Configured Pages project name is invalid.');
 const pagesOrigin = `https://${pagesProject}.pages.dev`;
+const legacyPagesOrigin = 'https://sayyer-public-site.pages.dev';
 const config = `name = "${workerName}"
 main = "worker.js"
 compatibility_date = "2026-11-29"
@@ -103,7 +104,7 @@ workers_dev = true
 
 [vars]
 ADMIN_ORIGIN = "${pagesOrigin}"
-ADMIN_ORIGINS = "${pagesOrigin},${origin}"
+ADMIN_ORIGINS = "${pagesOrigin},${legacyPagesOrigin},${origin}"
 CLOUDFLARE_ACCOUNT_ID = "${accountId}"
 INITIAL_TENANT_SHARD_KEY = "${initialShardKey}"
 FIELD_ENCRYPTION_ACTIVE_VERSION = "1"

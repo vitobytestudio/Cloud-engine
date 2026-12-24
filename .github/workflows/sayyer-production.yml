@@ -184,7 +184,7 @@ jobs:
         working-directory: platform-core
         shell: bash
         env:
-          SAYYER_URL: https://sayyer-public-site.pages.dev
+          SAYYER_URL: https://prime-sayyer.pages.dev
           PROBE_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -460,8 +460,8 @@ jobs:
           set -euo pipefail
           [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Cloudflare deployment credentials are not configured.'; exit 1; }
           projects=$(npx --yes wrangler@4.173.1 pages project list --json)
-          if ! printf '%s' "$projects" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const projects=JSON.parse(input); process.exit(Array.isArray(projects) && projects.some(project=>project?.["Project Name"] === "sayyer-public-site") ? 0 : 1)'; then
-            npx --yes wrangler@4.173.1 pages project create sayyer-public-site --production-branch main
+          if ! printf '%s' "$projects" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const projects=JSON.parse(input); process.exit(Array.isArray(projects) && projects.some(project=>project?.["Project Name"] === "prime-sayyer") ? 0 : 1)'; then
+            npx --yes wrangler@4.173.1 pages project create prime-sayyer --production-branch main
           fi
       - name: Deploy only the Pages UI; leave the Worker, D1, and secrets untouched
         id: pages
@@ -470,15 +470,15 @@ jobs:
         run: |
           set -euo pipefail
           deploy_log="$RUNNER_TEMP/sayyer-pages-deploy.log"
-          if ! npx --yes wrangler@4.173.1 pages deploy site --project-name sayyer-public-site --branch "$GITHUB_REF_NAME" >"$deploy_log" 2>&1; then
+          if ! npx --yes wrangler@4.173.1 pages deploy site --project-name prime-sayyer --branch "$GITHUB_REF_NAME" >"$deploy_log" 2>&1; then
             cat "$deploy_log"
             echo '::error::Pages deployment failed; no Worker deployment or database changes were performed.'
             exit 1
           fi
           cat "$deploy_log"
           pages_url=$(grep -Eo 'https://[A-Za-z0-9.-]+\.pages\.dev' "$deploy_log" | head -n 1)
-          [[ "$pages_url" == *sayyer-public-site.pages.dev ]] || { echo '::error::Pages deploy did not return the expected free Pages URL.'; exit 1; }
-          if [[ "$GITHUB_REF_NAME" == main ]]; then pages_url=https://sayyer-public-site.pages.dev; fi
+          [[ "$pages_url" == *prime-sayyer.pages.dev ]] || { echo '::error::Pages deploy did not return the expected free Pages URL.'; exit 1; }
+          if [[ "$GITHUB_REF_NAME" == main ]]; then pages_url=https://prime-sayyer.pages.dev; fi
           echo "pages_url=$pages_url" >> "$GITHUB_OUTPUT"
       - name: Wait for Pages HTTPS before route checks
         env:
@@ -565,7 +565,7 @@ jobs:
             https://api.cloudflare.com/client/v4/user/tokens/verify >/dev/null
       - name: Require the production Pages UI and API binding before any backend migration or Worker deploy
         env:
-          SAYYER_URL: https://sayyer-public-site.pages.dev
+          SAYYER_URL: https://prime-sayyer.pages.dev
         run: |
           set -euo pipefail
           login_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-pages-login-preflight.html" -w '%{http_code}' "$SAYYER_URL/login")
@@ -711,7 +711,7 @@ jobs:
       - name: Verify public signup and private dashboard routes on Pages
         shell: bash
         env:
-          SAYYER_URL: https://sayyer-public-site.pages.dev
+          SAYYER_URL: https://prime-sayyer.pages.dev
         run: |
           set -euo pipefail
           signup_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-signup.html" -w '%{http_code}' "$SAYYER_URL/join")
@@ -740,4 +740,4 @@ jobs:
           [[ "$session_status" == 401 ]] || { echo "::error::Unauthenticated merchant API returned HTTP $session_status"; exit 1; }
           echo 'Production signup, private dashboard shell, direct-asset denial, and unauthenticated API checks passed.'
       - name: Report production endpoints
-        run: echo "Sayyer Pages UI is https://sayyer-public-site.pages.dev; API Worker is ${{ steps.prepare.outputs.public_url }}"
+        run: echo "Sayyer Pages UI is https://prime-sayyer.pages.dev; API Worker is ${{ steps.prepare.outputs.public_url }}"

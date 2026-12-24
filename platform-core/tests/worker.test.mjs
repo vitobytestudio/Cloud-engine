@@ -179,10 +179,11 @@ test('requires the admin secret and a valid TOTP, then issues a secure signed se
   db.close();
 });
 
-test('accepts the exact Pages origin through the backend allowlist while rejecting origin spoofing', async () => {
-  const pagesOrigin = 'https://sayyer-public-site.pages.dev';
+test('accepts the new and legacy Pages origins through the backend allowlist while rejecting origin spoofing', async () => {
+  const pagesOrigin = 'https://prime-sayyer.pages.dev';
+  const legacyPagesOrigin = 'https://sayyer-public-site.pages.dev';
   const { db } = makeDatabase();
-  const env = makeEnv(db, { ADMIN_ORIGIN: pagesOrigin, ADMIN_ORIGINS: `${pagesOrigin},${origin}` });
+  const env = makeEnv(db, { ADMIN_ORIGIN: pagesOrigin, ADMIN_ORIGINS: `${pagesOrigin},${legacyPagesOrigin},${origin}` });
   const adminLogin = await worker.fetch(new Request(`${pagesOrigin}/api/admin/login`, {
     method: 'POST', headers: { Origin: pagesOrigin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ password: 'not-the-admin-password', totp: '' }),
@@ -196,7 +197,11 @@ test('accepts the exact Pages origin through the backend allowlist while rejecti
   const merchantRegistration = await worker.fetch(new Request(`${pagesOrigin}/api/merchant/register`, {
     method: 'POST', headers: { Origin: pagesOrigin, 'Content-Type': 'application/json' }, body: '{}',
   }), env);
-  assert.equal(merchantRegistration.status, 400, 'merchant registration accepts only the configured Pages origin before validating input');
+  assert.equal(merchantRegistration.status, 400, 'merchant registration accepts the new configured Pages origin before validating input');
+  const legacyRegistration = await worker.fetch(new Request(`${legacyPagesOrigin}/api/merchant/register`, {
+    method: 'POST', headers: { Origin: legacyPagesOrigin, 'Content-Type': 'application/json' }, body: '{}',
+  }), env);
+  assert.equal(legacyRegistration.status, 400, 'the previous Pages hostname remains temporarily valid during migration');
   const spoofedRegistration = await worker.fetch(new Request(`${pagesOrigin}/api/merchant/register`, {
     method: 'POST', headers: { Origin: 'https://attacker.test', 'Content-Type': 'application/json' }, body: '{}',
   }), env);

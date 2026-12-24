@@ -59,11 +59,11 @@ assert.match(publicJs, /يفهم سياق تجارتك[\s\S]*أنت توافق �
 assert.match(publicJs, /Algerian Darija[\s\S]*by voice/u, 'English AI-agent copy explains dialect and voice support');
 assert.match(publicJs, /البيانات افتراضية|sample data|données fictives/u, 'the sample agent conversation is clearly identified as illustrative');
 assert.match(publicHtml, /assets\/js\/landing\.js/, 'the browser loads the small local landing entry bundle');
-assert.match(publicHtml, /rel="canonical" href="https:\/\/sayyer-public-site\.pages\.dev\/"/, 'the home page declares the Pages canonical URL');
+assert.match(publicHtml, /rel="canonical" href="https:\/\/prime-sayyer\.pages\.dev\/"/, 'the home page declares the Pages canonical URL');
 assert.match(publicHtml, /عمارة محمد زين الدين[\s\S]*قائد فريق AS2/, 'the public page credits the requested AS2 team lead');
 assert.match(publicHtml, /application\/ld\+json[\s\S]*schema\.org[\s\S]*Organization[\s\S]*Person[\s\S]*SoftwareApplication/, 'the public home page exposes structured site, studio, person, and software metadata');
-assert.match(robotsTxt, /Sitemap: https:\/\/sayyer-public-site\.pages\.dev\/sitemap\.xml/, 'robots.txt advertises the Pages XML sitemap');
-for (const publicPath of ['/', '/about', '/terms', '/privacy']) assert.ok(sitemapXml.includes(`https://sayyer-public-site.pages.dev${publicPath}`), `sitemap includes ${publicPath}`);
+assert.match(robotsTxt, /Sitemap: https:\/\/prime-sayyer\.pages\.dev\/sitemap\.xml/, 'robots.txt advertises the Pages XML sitemap');
+for (const publicPath of ['/', '/about', '/terms', '/privacy']) assert.ok(sitemapXml.includes(`https://prime-sayyer.pages.dev${publicPath}`), `sitemap includes ${publicPath}`);
 assert.match(publicJs, /import\('three'\)/, 'Three.js is loaded lazily for the optional hero scene');
 assert.match(publicJs, /import\('motion'\)/, 'Motion is loaded lazily for optional section animations');
 assert.match(publicJs, /hasConstrainedConnection\(\)/, 'optional effects are skipped on data-saver and 2G connections');
@@ -219,7 +219,7 @@ assert.match(merchantJs, /if \(navigator\.onLine && !explicitOfflineUnlock\)[\s\
 assert.match(merchantHtml, /id="offlineFallbackButton"[^>]*hidden/, 'local access is offered as a separate action rather than replacing online login');
 assert.match(merchantServiceWorker, /\/assets\/producer-company-mark\.jpg/, 'the small merchant identity mark is included in the offline shell');
 assert.match(publicHtml, /<img src="\/assets\/producer-company-mark\.jpg"/, 'the home page uses the optimized small identity mark');
-assert.match(publicHtml, /og:image" content="https:\/\/sayyer-public-site\.pages\.dev\/assets\/producer-company-logo\.jpg/, 'social previews use the Pages canonical image URL');
+assert.match(publicHtml, /og:image" content="https:\/\/prime-sayyer\.pages\.dev\/assets\/producer-company-logo\.jpg/, 'social previews use the Pages canonical image URL');
 assert.match(merchantServiceWorker, /merchant-offline\.css/, 'offline merchant shell includes its offline-specific interface styles');
 assert.match(merchantCss, /\.stock-estimate-tag[\s\S]*\.stock-pill\.is-estimated/, 'the local merchant UI visibly distinguishes estimated stock');
 assert.match(merchantOfflineCss, /\.offline-session-banner[\s\S]*#offlineUnlockForm/, 'offline login and local-session controls receive dedicated styling');
@@ -241,14 +241,14 @@ assert.match(headers, /X-Frame-Options: DENY/, 'the interface cannot be framed')
 assert.match(wrangler, /name\s*=\s*"platform-admin-review-0c157bc6"/, 'the review site uses its isolated Worker');
 assert.match(wrangler, /directory\s*=\s*"\.\/site"/, 'only the site directory is deployed');
 assert.match(wrangler, /run_worker_first\s*=\s*true/, 'the isolated review Worker still protects its static asset routes');
-assert.match(pagesWrangler, /name\s*=\s*"sayyer-public-site"/, 'Pages uses the free project hostname for the public UI');
+assert.match(pagesWrangler, /name\s*=\s*"prime-sayyer"/, 'Pages uses the free project hostname for the public UI');
 assert.match(pagesWrangler, /pages_build_output_dir\s*=\s*"\.\/site"/, 'Pages deploys the public UI output directory');
 assert.match(pagesWrangler, /binding\s*=\s*"SAYYER_API"[\s\S]*service\s*=\s*"sayyer"/, 'Pages proxies same-origin API requests to the existing Worker service');
 assert.match(pagesRouter, /env\.SAYYER_API\.fetch\(request\)/, 'browser API calls are proxied without exposing a cross-origin API URL');
 assert.match(pagesRouter, /X-Robots-Tag/);
 const productionBootstrap = await readFile(path.join(root, '..', 'platform-core', 'scripts', 'prepare-cloudflare-production.mjs'), 'utf8');
 assert.match(productionBootstrap, /ADMIN_ORIGIN = "\$\{pagesOrigin\}"/, 'production origin validation uses the Pages site as the public origin');
-assert.match(productionBootstrap, /ADMIN_ORIGINS = "\$\{pagesOrigin\},\$\{origin\}"/, 'the transition temporarily accepts only the Pages and existing Worker origins');
+assert.match(productionBootstrap, /ADMIN_ORIGINS = "\$\{pagesOrigin\},\$\{legacyPagesOrigin\},\$\{origin\}"/, 'the Worker accepts the new Pages origin, the previous Pages origin, and its own origin during the hostname transition');
 assert.doesNotMatch(productionBootstrap, /\[assets\][\s\S]*?binding = "ASSETS"/u, 'production Worker config contains no frontend assets');
 
 const allSource = `${publicHtml}\n${publicCss}\n${publicJs}\n${adminHtml}\n${adminCss}\n${adminJs}`;

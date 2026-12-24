@@ -48,7 +48,7 @@ function withHeaders(response, additions) {
 
 export async function onRequest({ request, env, next }) {
   const url = new URL(request.url);
-  const isPreviewHost = url.hostname !== 'sayyer-public-site.pages.dev';
+  const isPreviewHost = url.hostname !== 'prime-sayyer.pages.dev';
   const markPreview = response => isPreviewHost
     ? withHeaders(response, { 'X-Robots-Tag': 'noindex, nofollow, noarchive' })
     : response;

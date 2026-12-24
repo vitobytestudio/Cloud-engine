@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { onRequest } from '../functions/[[path]].js';
 
-const request = (path, init = {}) => new Request(`https://sayyer-public-site.pages.dev${path}`, init);
+const request = (path, init = {}) => new Request(`https://prime-sayyer.pages.dev${path}`, init);
 const staticNext = async incoming => new Response(`asset:${new URL(incoming.url).pathname}`, {
   headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=60' },
 });
@@ -46,7 +46,7 @@ test('Pages preserves private merchant and manager route protections while rewri
 
 test('Pages proxies API requests to the Worker binding unchanged and fails closed if binding is absent', async () => {
   const incoming = request('/api/merchant/session?source=pages', { headers: {
-    Origin: 'https://sayyer-public-site.pages.dev', Cookie: '__Host-platform_admin=fixture',
+    Origin: 'https://prime-sayyer.pages.dev', Cookie: '__Host-platform_admin=fixture',
   } });
   let forwarded;
   const env = { SAYYER_API: { fetch: async value => {
@@ -55,9 +55,9 @@ test('Pages proxies API requests to the Worker binding unchanged and fails close
   } } };
   const response = await onRequest({ request: incoming, env, next: staticNext });
   assert.equal(response.status, 401);
-  assert.equal(new URL(forwarded.url).origin, 'https://sayyer-public-site.pages.dev');
+  assert.equal(new URL(forwarded.url).origin, 'https://prime-sayyer.pages.dev');
   assert.equal(new URL(forwarded.url).pathname, '/api/merchant/session');
-  assert.equal(forwarded.headers.get('Origin'), 'https://sayyer-public-site.pages.dev');
+  assert.equal(forwarded.headers.get('Origin'), 'https://prime-sayyer.pages.dev');
   assert.equal(forwarded.headers.get('Cookie'), '__Host-platform_admin=fixture');
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), null, 'same-origin proxy does not add permissive CORS headers');
   const missing = await onRequest({ request: request('/api/health'), env: {}, next: staticNext });
@@ -66,7 +66,7 @@ test('Pages proxies API requests to the Worker binding unchanged and fails close
 });
 
 test('Pages preview host is marked noindex while the production Pages host remains indexable', async () => {
-  const previewRequest = new Request('https://branch-name.sayyer-public-site.pages.dev/');
+  const previewRequest = new Request('https://branch-name.prime-sayyer.pages.dev/');
   const preview = await onRequest({ request: previewRequest, env: {}, next: req => staticNext(req || previewRequest) });
   assert.equal(preview.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
   const productionRequest = request('/');
