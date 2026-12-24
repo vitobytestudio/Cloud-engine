@@ -28,7 +28,12 @@ try {
     });
 
     const response = await page.goto(previewUrl, { waitUntil: 'networkidle', timeout: 45000 });
-    assert.equal(response?.status(), 200, `${viewport.name}: public landing page returns HTTP 200`);
+    let landingDiagnostic = '';
+    if (response?.status() !== 200) {
+      const responseBody = await response?.text().catch(() => '') || '';
+      landingDiagnostic = `; finalUrl=${response?.url()}; contentType=${response?.headers()['content-type'] || 'unknown'}; body=${responseBody.slice(0, 700).replace(/\\s+/gu, ' ')}`;
+    }
+    assert.equal(response?.status(), 200, `${viewport.name}: public landing page returns HTTP 200${landingDiagnostic}`);
     const headerLogin = page.locator('.header-login');
     assert.equal(await headerLogin.isVisible(), true, `${viewport.name}: merchant sign-in remains visible in the public site header`);
     assert.equal(await headerLogin.getAttribute('href'), '/login', `${viewport.name}: header sign-in opens the dedicated merchant login selector`);
