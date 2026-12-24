@@ -45,6 +45,7 @@ const merchantI18nCss = await readFile(path.join(site, 'merchant-i18n.css'), 'ut
 const headers = await readFile(path.join(site, '_headers'), 'utf8');
 const wrangler = await readFile(path.join(root, 'wrangler.review.toml'), 'utf8');
 const pagesWrangler = await readFile(path.join(root, 'wrangler.toml'), 'utf8');
+const pagesRoutes = JSON.parse(await readFile(path.join(site, '_routes.json'), 'utf8'));
 
 assert.match(publicHtml, /<main[\s\S]*id="plans"[\s\S]*id="faq"/, 'public landing page includes useful sections and pricing');
 assert.match(publicHtml, /id="threeWorld"/, 'hero includes a dedicated Three.js scene mount');
@@ -244,6 +245,7 @@ assert.match(wrangler, /run_worker_first\s*=\s*true/, 'the isolated review Worke
 assert.match(pagesWrangler, /name\s*=\s*"prime-sayyer"/, 'Pages uses the free project hostname for the public UI');
 assert.match(pagesWrangler, /pages_build_output_dir\s*=\s*"\.\/site"/, 'Pages deploys the public UI output directory');
 assert.match(pagesWrangler, /binding\s*=\s*"SAYYER_API"[\s\S]*service\s*=\s*"sayyer"/, 'Pages proxies same-origin API requests to the existing Worker service');
+assert.deepEqual(pagesRoutes, { version: 1, include: ['/*'], exclude: ['/assets/*'] }, 'static asset requests bypass the Pages function pipeline while API and private routes stay protected');
 assert.match(pagesRouter, /env\.SAYYER_API\.fetch\(request\)/, 'browser API calls are proxied without exposing a cross-origin API URL');
 assert.match(pagesRouter, /X-Robots-Tag/);
 const productionBootstrap = await readFile(path.join(root, '..', 'platform-core', 'scripts', 'prepare-cloudflare-production.mjs'), 'utf8');
