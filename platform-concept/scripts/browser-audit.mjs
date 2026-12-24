@@ -150,12 +150,13 @@ try {
     }));
     let demoSales = [];
     let demoRevision = 100;
+    let nextInvoiceSequence = 2;
     let offlineCreatedProducts = [];
     let invoiceConflictRemaining = 1;
     const invoiceBatchRequests = [];
     const merchantActionRequests = [];
     const passwordChangeRequests = [];
-    const demoPurchases = [{ purchase_id: 'audit-purchase-2026', supplier_name: 'QA supplier', status: 'received', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: 5000, currency: 'DZD', items: [{ name: 'Coffee beans', quantity: 3 }] }];
+    const demoPurchases = [{ purchase_id: 'audit-purchase-2026', invoice_number: '001/2026', supplier_name: 'QA supplier', status: 'received', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: 5000, currency: 'DZD', items: [{ name: 'Coffee beans', quantity: 3 }] }];
     const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'green' };
     const merchantPage = await context.newPage();
     await merchantPage.addInitScript(() => {
@@ -246,7 +247,8 @@ try {
         const total = (invoice.items || []).reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPriceMinor || 0), 0);
         const isSale = invoice.type === 'sale';
         demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand + (isSale ? -quantity : quantity) };
-        const record = { [isSale ? 'sale_id' : 'purchase_id']: invoice.invoiceId, status: isSale ? 'completed' : 'received',
+        const record = { [isSale ? 'sale_id' : 'purchase_id']: invoice.invoiceId,
+          invoice_number: `${String(nextInvoiceSequence++).padStart(3, '0')}/2026`, status: isSale ? 'completed' : 'received',
           supplier_name: invoice.supplierName || '', occurred_at: isSale ? '2026-02-01T12:34:56.000Z' : invoice.occurredAt, total_minor: total, currency: 'DZD',
           items: (invoice.items || []).map(item => ({ name: demoProduct.name, quantity: item.quantity })) };
         if (isSale) demoSales = [record, ...demoSales]; else demoPurchases.unshift(record);
@@ -648,7 +650,7 @@ try {
     const expectedEditedSaleIso = await merchantPage.evaluate(value => new Date(`${value}:00`).toISOString(), editedSaleDate);
     await merchantPage.locator('#productForm button[type="submit"]').click();
     await merchantPage.locator('#posReceiptSaved').waitFor({ state: 'visible' });
-    assert.match(await merchantPage.locator('#posReceiptId').innerText(), /^[a-f0-9]{8}$/iu, `${viewport.name}: saved invoice reference is shown`);
+    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), '002/2026', `${viewport.name}: saved annual invoice number is shown`);
     assert.match(await merchantPage.locator('#posReceiptTotal').innerText(), /240/, `${viewport.name}: saved invoice displays the confirmed total`);
     assert.equal(await merchantPage.locator('#posReceiptMode').innerText(), 'Wholesale sale', `${viewport.name}: receipt identifies the wholesale sale`);
     assert.equal(invoiceBatchRequests.length, 2, `${viewport.name}: a 409 revision conflict is retried once against the latest revision`);
