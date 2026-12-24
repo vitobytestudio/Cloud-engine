@@ -113,6 +113,8 @@ assert.match(signupJs, /\/api\/merchant\/register/, 'signup posts only to the me
 assert.match(signupJs, /location\.assign[\s\S]*result\.store\.slug/, 'successful signup opens the trader-specific workspace');
 assert.match(merchantLoginHtml, /id="workspaceLoginForm"[\s\S]*id="workspaceSlug"[\s\S]*id="workspacePassword"[^>]*required/, 'existing merchants must provide both their workspace identifier and password');
 assert.match(merchantLoginJs, /fetch\('\/api\/merchant\/login'/, 'workspace login verifies credentials with the authenticated merchant API');
+assert.match(merchantLoginJs, /forbidden_origin:[\s\S]*تعذر التحقق من مصدر تسجيل الدخول[\s\S]*invalid_credentials:[\s\S]*معرّف المساحة أو كلمة المرور غير صحيح/u, 'merchant login distinguishes a source-origin problem from genuinely invalid credentials');
+assert.match(merchantLoginJs, /too_many_attempts:[\s\S]*انتظر 30 دقيقة/u, 'merchant login explains the temporary rate-limit window');
 assert.match(merchantLoginJs, /location\.assign\(`\/s\/\$\{encodeURIComponent\(slug\)\}`\)/, 'successful workspace login routes to the same-origin private workspace');
 assert.match(merchantHtml, /id="authScreen"[\s\S]*id="merchantApp"/, 'merchant dashboard separates authentication from private business data');
 assert.match(merchantJs, /\/api\/merchant\/session[\s\S]*\/api\/merchant\/overview/, 'merchant dashboard restores an authenticated tenant session');

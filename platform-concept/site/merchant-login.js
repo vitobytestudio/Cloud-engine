@@ -24,11 +24,13 @@ form.addEventListener('submit', async event => {
     });
     const result = await response.json();
     if (!response.ok) {
-      errorMessage.textContent = result.error === 'too_many_attempts'
-        ? 'محاولات كثيرة. انتظر قليلاً ثم حاول مجدداً.'
-        : result.error === 'authentication_unavailable'
-          ? 'خدمة تسجيل الدخول غير متاحة مؤقتاً.'
-          : 'معرّف المساحة أو كلمة المرور غير صحيح.';
+      const messages = {
+        too_many_attempts: 'محاولات كثيرة. انتظر 30 دقيقة ثم حاول مجدداً.',
+        authentication_unavailable: 'خدمة تسجيل الدخول غير متاحة مؤقتاً.',
+        forbidden_origin: 'تعذر التحقق من مصدر تسجيل الدخول. حدّث الصفحة وحاول مجدداً.',
+        invalid_credentials: 'معرّف المساحة أو كلمة المرور غير صحيح.',
+      };
+      errorMessage.textContent = messages[result.error] || 'تعذر إكمال تسجيل الدخول. تحقق من الاتصال ثم حاول مجدداً.';
       errorMessage.hidden = false;
       return;
     }

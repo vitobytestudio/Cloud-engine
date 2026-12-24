@@ -404,9 +404,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check the concealed admin route without printing it
+      - name: Check the concealed Pages admin route without printing its path
         env:
-          SAYYER_URL: https://sayyer.vitobytestudio.workers.dev
+          SAYYER_URL: https://prime-sayyer.pages.dev
         run: |
           node --input-type=module <<'NODE'
           const base = process.env.SAYYER_URL;
