@@ -570,8 +570,8 @@ test('enforces an atomic 250-message UTC daily AI cap per store for text and aud
       { role: 'user', content: 'سؤال سابق' }, { role: 'model', content: 'جواب سابق' },
       { role: 'user', content: 'سؤال أخير' },
     ]);
-    const longMessage = 'تقرير شامل عن حركة المبيعات والمشتريات والمخزون '.repeat(120).trimEnd();
-    assert.ok(longMessage.length > 1600 && longMessage.length < 8000);
+    const longMessage = 'تقرير شامل عن حركة المبيعات والمشتريات والمخزون '.repeat(500).trimEnd();
+    assert.ok(longMessage.length > 8000 && longMessage.length < 1_000_000);
     const longMessageResponse = await worker.fetch(merchantRequest('/api/merchant/agent', 'POST', {
       cookie: secondCookie, csrf: secondPayload.csrfToken, body: { message: longMessage },
     }), env);
@@ -581,7 +581,7 @@ test('enforces an atomic 250-message UTC daily AI cap per store for text and aud
     assert.equal(forwardedLongMessage.length, longMessage.length, 'the entire long message length reaches the provider');
     assert.equal(forwardedLongMessage, longMessage, 'long message content is forwarded unchanged');
     const oversizedMessage = await worker.fetch(merchantRequest('/api/merchant/agent', 'POST', {
-      cookie: secondCookie, csrf: secondPayload.csrfToken, body: { message: 'ع'.repeat(8001) },
+      cookie: secondCookie, csrf: secondPayload.csrfToken, body: { message: 'ع'.repeat(1_000_001) },
     }), env);
     assert.equal(oversizedMessage.status, 400);
     assert.deepEqual(await oversizedMessage.json(), { error: 'invalid_message' });
