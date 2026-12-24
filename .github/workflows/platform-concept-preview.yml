@@ -75,7 +75,7 @@ jobs:
             exit 1
           fi
           cat "$deploy_log"
-          pages_url=$(grep -Eo 'https://[A-Za-z0-9.-]+\.pages\.dev' "$deploy_log" | tail -n 1)
+          pages_url=$(grep -Eo 'https://[A-Za-z0-9.-]+\.pages\.dev' "$deploy_log" | head -n 1)
           [[ "$pages_url" == https://*sayyer-public-site.pages.dev ]] || { echo '::error::Pages deployment did not return the expected project preview URL.'; exit 1; }
           echo "pages_preview_url=$pages_url" >> "$GITHUB_OUTPUT"
       - name: Audit deployed Pages UI in Chromium on desktop and phones

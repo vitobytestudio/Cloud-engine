@@ -476,8 +476,9 @@ jobs:
             exit 1
           fi
           cat "$deploy_log"
-          pages_url=$(grep -Eo 'https://[A-Za-z0-9.-]+\.pages\.dev' "$deploy_log" | tail -n 1)
+          pages_url=$(grep -Eo 'https://[A-Za-z0-9.-]+\.pages\.dev' "$deploy_log" | head -n 1)
           [[ "$pages_url" == *sayyer-public-site.pages.dev ]] || { echo '::error::Pages deploy did not return the expected free Pages URL.'; exit 1; }
+          if [[ "$GITHUB_REF_NAME" == main ]]; then pages_url=https://sayyer-public-site.pages.dev; fi
           echo "pages_url=$pages_url" >> "$GITHUB_OUTPUT"
       - name: Verify Pages public routes, private-asset denial, and same-origin Worker API binding
         env:
