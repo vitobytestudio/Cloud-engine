@@ -44,3 +44,6 @@ a,button,summary,[role="button"]{-webkit-tap-highlight-color:transparent;touch-a
 a:focus-visible,button:focus-visible,summary:focus-visible,[role="button"]:focus-visible{outline:3px solid #ff9b66;outline-offset:3px}
 .button,.language-button,.faq-list summary{transition:color .16s ease,background-color .16s ease,border-color .16s ease,box-shadow .16s ease,transform .12s ease}
 .button:active,.language-button:active,.faq-list summary:active{transform:translateY(0) scale(.985)}
+.header-login{border-color:#53504d;background:#1b1a19;color:#fff}
+.header-login:hover{border-color:#ff681d;background:#2a211d;color:#fff}
+@media(max-width:370px){.header-actions>.button-dark{display:none}.header-login{padding-inline:10px;font-size:10px}}

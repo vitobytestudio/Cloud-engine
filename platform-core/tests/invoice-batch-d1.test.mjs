@@ -95,6 +95,8 @@ test('D1 compact invoice batches commit atomically, acknowledge exact retries, a
     assert.equal(trend.length, 1);
     assert.equal(Number(trend[0].sales_count), 1);
     assert.equal(Number(trend[0].total_minor), 1100);
+    assert.equal(Number(trend[0].profit_minor), 700, 'compact sales preserve gross profit from each line’s recorded unit cost');
+    assert.equal(Number(trend[0].missing_cost_count), 0, 'a complete cost snapshot is marked as calculable');
     const oversell = invoice('sale_00000002');
     oversell.items[0].quantity = 100;
     await assert.rejects(recordD1InvoiceBatch(db, tenantId, actorId,

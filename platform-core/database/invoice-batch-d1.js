@@ -238,6 +238,11 @@ export async function trendD1CompactInvoices(db, tenantId, period) {
     SELECT ${key} AS period_key,
       SUM((SELECT COALESCE(SUM(CAST(json_extract(item.value, '$.quantity') AS INTEGER) * CAST(json_extract(item.value, '$.unitPriceMinor') AS INTEGER)), 0)
         FROM json_each(invoices.invoice_json, '$.items') item)) AS total_minor,
+      SUM((SELECT COALESCE(SUM(CASE WHEN json_extract(item.value, '$.unitCostMinor') IS NULL THEN 0
+        ELSE CAST(json_extract(item.value, '$.quantity') AS INTEGER) * (CAST(json_extract(item.value, '$.unitPriceMinor') AS INTEGER) - CAST(json_extract(item.value, '$.unitCostMinor') AS INTEGER)) END), 0)
+        FROM json_each(invoices.invoice_json, '$.items') item)) AS profit_minor,
+      SUM((SELECT COUNT(*) FROM json_each(invoices.invoice_json, '$.items') item
+        WHERE json_extract(item.value, '$.unitCostMinor') IS NULL)) AS missing_cost_count,
       COUNT(*) AS sales_count
     FROM invoices WHERE type = 'sale' AND NOT EXISTS (SELECT 1 FROM tenant_invoice_voids v
       WHERE v.tenant_id = ? AND v.invoice_id = invoices.invoice_id)

@@ -447,6 +447,9 @@ async function loadSalesTrend(env, session, range) {
   const [result, compactPoints] = await Promise.all([
     db.prepare(`SELECT ${period.key} AS period_key,
         COALESCE(SUM(i.quantity * i.unit_price_minor), 0) AS total_minor,
+        COALESCE(SUM(CASE WHEN i.unit_cost_minor IS NULL THEN 0
+          ELSE i.quantity * (i.unit_price_minor - i.unit_cost_minor) END), 0) AS profit_minor,
+        SUM(CASE WHEN i.unit_cost_minor IS NULL THEN 1 ELSE 0 END) AS missing_cost_count,
         COUNT(DISTINCT s.sale_id) AS sales_count
       FROM sales s JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id
       WHERE s.tenant_id = ?1 AND s.status = 'completed'
@@ -458,8 +461,10 @@ async function loadSalesTrend(env, session, range) {
   const merged = new Map();
   for (const point of [...(result.results || []), ...compactPoints]) {
     const key = point.period_key;
-    const current = merged.get(key) || { period_key: key, total_minor: 0, sales_count: 0 };
+    const current = merged.get(key) || { period_key: key, total_minor: 0, profit_minor: 0, missing_cost_count: 0, sales_count: 0 };
     current.total_minor += Number(point.total_minor || 0);
+    current.profit_minor += Number(point.profit_minor || 0);
+    current.missing_cost_count += Number(point.missing_cost_count || 0);
     current.sales_count += Number(point.sales_count || 0);
     merged.set(key, current);
   }
@@ -480,7 +485,7 @@ async function loadWorkspace(env, session) {
     db.prepare(`SELECT s.sale_id, s.status, s.customer_type, s.currency, s.occurred_at,
         COALESCE(SUM(i.quantity * i.unit_price_minor), 0) AS total_minor,
         (SELECT json_group_array(json_object('productId', si.product_id, 'name', si.product_name_snapshot,
-          'quantity', si.quantity, 'unitPriceMinor', si.unit_price_minor)) FROM sale_items si
+          'quantity', si.quantity, 'unitPriceMinor', si.unit_price_minor, 'unitCostMinor', si.unit_cost_minor)) FROM sale_items si
           WHERE si.tenant_id = s.tenant_id AND si.sale_id = s.sale_id) AS items_json
       FROM sales s LEFT JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id
       WHERE s.tenant_id = ?1 GROUP BY s.sale_id ORDER BY s.occurred_at DESC LIMIT 200`).bind(id).all(),
@@ -493,7 +498,7 @@ async function loadWorkspace(env, session) {
       WHERE p.tenant_id = ?1 GROUP BY p.purchase_id ORDER BY p.occurred_at DESC LIMIT 200`).bind(id).all(),
     listD1CompactInvoices(db, id, 200),
   ]);
-  const [legacySummary, compactSummary] = await Promise.all([
+  const [legacySummary, compactSummary, dailyTrend] = await Promise.all([
     db.prepare(`SELECT
         (SELECT COUNT(*) FROM sales WHERE tenant_id = ?1 AND status = 'completed') AS completed_sales,
         (SELECT COALESCE(SUM(i.quantity * i.unit_price_minor), 0) FROM sales s JOIN sale_items i
@@ -504,6 +509,7 @@ async function loadWorkspace(env, session) {
         revision AS current_revision
       FROM tenant_state WHERE tenant_id = ?1`).bind(id).first(),
     summarizeD1CompactInvoices(db, id),
+    loadSalesTrend(env, session, 'day'),
   ]);
   const parseItems = records => (records || []).map(record => {
     let items = [];
@@ -516,6 +522,12 @@ async function loadWorkspace(env, session) {
   const compactPurchases = compactInvoices.filter(record => record.purchase_id).map(({ _compact, ...record }) => record);
   const summary = Object.fromEntries(['completed_sales', 'sales_total_minor', 'completed_purchases', 'purchase_total_minor']
     .map(key => [key, Number(legacySummary?.[key] || 0) + Number(compactSummary?.[key] || 0)]));
+  const todayKey = new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10);
+  const todayPoints = dailyTrend.points.filter(point => point.period_key.startsWith(`${todayKey} `));
+  summary.today_sales_count = todayPoints.reduce((sum, point) => sum + Number(point.sales_count || 0), 0);
+  summary.today_sales_total_minor = todayPoints.reduce((sum, point) => sum + Number(point.total_minor || 0), 0);
+  summary.today_gross_profit_minor = todayPoints.reduce((sum, point) => sum + Number(point.profit_minor || 0), 0);
+  summary.today_missing_cost_count = todayPoints.reduce((sum, point) => sum + Number(point.missing_cost_count || 0), 0);
   return { revision: Number(legacySummary?.current_revision || 0),
     stats: stats || { product_count: 0, total_stock: 0, low_stock_count: 0 },
     products: products.results || [], sales: sortRecent([...parseItems(sales.results), ...compactSales]),
@@ -892,9 +904,10 @@ async function applyAgentAction(request, env, session) {
     for (let index = 0; index < action.items.length; index += 1) {
       const item = action.items[index];
       const product = byId.get(item.productId);
-      statements.push(db.prepare(`INSERT INTO ${itemTable} (tenant_id, ${isSale ? 'sale_id' : 'purchase_id'}, line_number, product_id, product_name_snapshot, quantity, ${priceColumn})
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM ${table} WHERE tenant_id = ?1 AND ${isSale ? 'sale_id' : 'purchase_id'} = ?2)`)
-        .bind(tenantId, recordId, index, item.productId, product.name, item.quantity, item.unitPrice));
+      statements.push(db.prepare(`INSERT INTO ${itemTable} (tenant_id, ${isSale ? 'sale_id' : 'purchase_id'}, line_number, product_id, product_name_snapshot, quantity, ${priceColumn}${isSale ? ', unit_cost_minor' : ''})
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7${isSale ? ', ?8' : ''} WHERE EXISTS (SELECT 1 FROM ${table} WHERE tenant_id = ?1 AND ${isSale ? 'sale_id' : 'purchase_id'} = ?2)`)
+        .bind(tenantId, recordId, index, item.productId, product.name, item.quantity, item.unitPrice,
+          ...(isSale ? [product.cost_price_minor] : [])));
       statements.push(db.prepare(`UPDATE products SET stock_on_hand = stock_on_hand ${isSale ? '-' : '+'} ?1,
         ${!isSale ? 'cost_price_minor = ?2,' : ''} updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         WHERE tenant_id = ?${!isSale ? '3' : '2'} AND product_id = ?${!isSale ? '4' : '3'} AND active = 1
