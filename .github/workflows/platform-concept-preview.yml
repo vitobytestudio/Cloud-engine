@@ -110,10 +110,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          bad_routes=''
           for path in /company-pages.css /landing.css /company-pages.js /assets/js/landing.js /favicon.svg /about; do
             status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$PREVIEW_URL$path")
-            [[ "$status" == 200 ]] || { echo "::error::Pages route $path returned HTTP $status."; exit 1; }
+            echo "Pages smoke $path -> HTTP $status"
+            if [[ "$status" != 200 ]]; then bad_routes+="$path:$status "; fi
           done
+          [[ -z "$bad_routes" ]] || { echo "::error::Pages static route failures: $bad_routes"; exit 1; }
           health_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-pages-health.json" -w '%{http_code}' "$PREVIEW_URL/api/health")
           [[ "$health_status" == 200 ]] || { echo "::error::Pages-to-Worker health returned HTTP $health_status."; exit 1; }
           grep -q '"status":"ok"' "$RUNNER_TEMP/sayyer-pages-health.json"
