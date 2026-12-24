@@ -53,14 +53,85 @@ jobs:
           [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Missing CLOUDFLARE_API_TOKEN Actions secret'; exit 1; }
           [[ -n "$CLOUDFLARE_ACCOUNT_ID" ]] || { echo '::error::Missing Cloudflare account ID'; exit 1; }
           echo 'Deployment credentials are present; secret values were not printed.'
-      - name: Deploy static concept to its isolated review Worker
+      - name: Ensure the free Pages project exists with main as its production branch
         working-directory: platform-concept
-        run: ../water-shop-template/node_modules/.bin/wrangler deploy --config wrangler.toml
-      - name: Audit deployed UI in Chromium on desktop and phones
+        shell: bash
+        run: |
+          set -euo pipefail
+          projects=$(../water-shop-template/node_modules/.bin/wrangler pages project list --json)
+          if ! printf '%s' "$projects" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const projects=JSON.parse(input); process.exit(Array.isArray(projects) && projects.some(project=>project?.["Project Name"] === "sayyer-public-site") ? 0 : 1)'; then
+            ../water-shop-template/node_modules/.bin/wrangler pages project create sayyer-public-site --production-branch main
+          fi
+      - name: Deploy Pages preview without changing the existing Worker site
+        id: pages
+        working-directory: platform-concept
+        shell: bash
+        run: |
+          set -euo pipefail
+          deploy_log="$RUNNER_TEMP/sayyer-pages-deploy.log"
+          if ! ../water-shop-template/node_modules/.bin/wrangler pages deploy site --project-name sayyer-public-site --branch "$GITHUB_REF_NAME" >"$deploy_log" 2>&1; then
+            cat "$deploy_log"
+            echo '::error::Pages preview deployment failed; the existing Worker site was not changed.'
+            exit 1
+          fi
+          cat "$deploy_log"
+          pages_url=$(grep -Eo 'https://[A-Za-z0-9.-]+\.pages\.dev' "$deploy_log" | head -n 1)
+          [[ "$pages_url" == https://*sayyer-public-site.pages.dev ]] || { echo '::error::Pages deployment did not return the expected project preview URL.'; exit 1; }
+          echo "pages_preview_url=$pages_url" >> "$GITHUB_OUTPUT"
+      - name: Wait for the unique Pages deployment URL to pass HTTPS and respond
+        env:
+          PREVIEW_URL: ${{ steps.pages.outputs.pages_preview_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Checking unique Pages preview over HTTPS: $PREVIEW_URL"
+          ready=false
+          last_curl='no response yet'
+          for attempt in $(seq 1 18); do
+            if curl_output=$(curl --silent --show-error --fail --connect-timeout 8 --max-time 15 "$PREVIEW_URL/" -o /dev/null 2>&1); then
+              ready=true
+              break
+            else
+              last_curl=$(printf '%s' "$curl_output" | tr '\n' ' ' | head -c 240)
+            fi
+            echo "Pages deployment is not HTTPS-ready yet (attempt $attempt/18); retrying."
+            sleep 5
+          done
+          if [[ "$ready" != true ]]; then
+            host=${PREVIEW_URL#https://}; host=${host%%/*}
+            dns=$(getent ahostsv4 "$host" | awk '{print $1}' | sort -u | head -n 3 | paste -sd, - || true)
+            tls=$(timeout 12 openssl s_client -connect "$host:443" -servername "$host" -brief </dev/null 2>&1 | head -n 3 | tr '\n' ' ' || true)
+            echo "::error::Unique Pages URL did not become HTTPS-ready. curl=$last_curl dns=${dns:-none} tls=${tls:-no-response}; no Worker or production deployment was attempted."
+            exit 1
+          fi
+      - name: Smoke-test deployed Pages assets and same-origin API binding
+        env:
+          PREVIEW_URL: ${{ steps.pages.outputs.pages_preview_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bad_routes=''
+          for path in /company-pages.css /landing.css /company-pages.js /assets/js/landing.js /favicon.svg /about; do
+            status=000
+            for attempt in 1 2 3 4 5; do
+              status=$(curl --location --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' "$PREVIEW_URL$path" || true)
+              echo "Pages smoke $path attempt $attempt -> HTTP $status"
+              [[ "$status" == 200 ]] && break
+              sleep 3
+            done
+            if [[ "$status" != 200 ]]; then bad_routes+="$path:$status "; fi
+          done
+          [[ -z "$bad_routes" ]] || { echo "::error::Pages static route failures after retries: $bad_routes"; exit 1; }
+          health_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-pages-health.json" -w '%{http_code}' "$PREVIEW_URL/api/health")
+          [[ "$health_status" == 200 ]] || { echo "::error::Pages-to-Worker health returned HTTP $health_status."; exit 1; }
+          grep -q '"status":"ok"' "$RUNNER_TEMP/sayyer-pages-health.json"
+          session_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$PREVIEW_URL/api/merchant/session")
+          [[ "$session_status" == 401 ]] || { echo "::error::Pages-to-Worker unauthenticated session returned HTTP $session_status."; exit 1; }
+      - name: Audit deployed Pages UI in Chromium on desktop and phones
         env:
           PW_DIR: ${{ runner.temp }}/platform-browser
           SCREENSHOT_DIR: ${{ runner.temp }}
-          PREVIEW_URL: https://platform-admin-review-0c157bc6.vitobytestudio.workers.dev
+          PREVIEW_URL: ${{ steps.pages.outputs.pages_preview_url }}
           OFFLINE_PIN_FALLBACK_AUDIT: 'true'
         run: node platform-concept/scripts/browser-audit.mjs
       - name: Audit production public and signup flows in Chromium

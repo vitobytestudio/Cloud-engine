@@ -4,7 +4,7 @@
 .agent-page-heading{min-width:0;display:flex;align-items:flex-start;gap:14px}
 .agent-page-copy{min-width:0}
 .agent-company-mark{width:48px;height:48px;flex:none;display:block;object-fit:cover;border:1px solid #383632;border-radius:14px;background:#171717;box-shadow:0 4px 14px #17171718}
-.agent-page-head h1{margin:7px 0 5px;font:600 clamp(27px,3vw,38px)/1.35 ReemKufi,IBMPlexArabic,sans-serif;letter-spacing:0}
+.agent-page-head h1{margin:7px 0 5px;font:600 clamp(27px,3vw,38px)/1.35 IBMPlexArabic,Arial,sans-serif;letter-spacing:0}
 .agent-page-head h1 em{color:#e65d1f;font-style:normal}
 .agent-page-head p{max-width:680px;margin:0;color:#77716b;font-size:12px;line-height:1.9}
 .agent-page-actions{display:flex;align-items:center;gap:10px;flex:none}
@@ -36,7 +36,7 @@
 .agent-welcome[hidden]{display:none}
 .agent-welcome-icon{width:50px;height:50px;margin:0 auto 13px;display:grid;place-items:center;border:1px solid #ffdfce;border-radius:17px;background:linear-gradient(145deg,#fff1e8,#fff9f5);color:#ed5f22;font-size:24px;box-shadow:0 7px 24px #ff681d12}
 .agent-welcome-kicker,.agent-guide-eyebrow{color:#c05a2c;font-size:9px;font-weight:700;letter-spacing:.07em}
-.agent-welcome h2{margin:5px 0 6px;color:#211d1a;font:600 clamp(20px,2vw,25px)/1.5 ReemKufi,IBMPlexArabic,sans-serif}
+.agent-welcome h2{margin:5px 0 6px;color:#211d1a;font:600 clamp(20px,2vw,25px)/1.5 IBMPlexArabic,Arial,sans-serif}
 .agent-welcome>p:not(.agent-welcome-kicker){max-width:480px;margin:0 auto;color:#817972;font-size:10px;line-height:1.9}
 .agent-suggestions{margin:21px auto 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;text-align:right}
 .agent-suggestions button{min-height:43px;padding:9px 12px;display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #eee8e2;border-radius:12px;background:#fff;color:#514941;text-align:right;font:500 10px/1.6 IBMPlexArabic,Arial,sans-serif;box-shadow:0 3px 12px #2a160b04;transition:transform .16s,border-color .16s,background .16s,color .16s}
@@ -72,7 +72,7 @@
 .agent-guide{display:flex;flex-direction:column;gap:13px}
 .agent-guide-card{padding:17px;border:1px solid #ebe5df;border-radius:19px;background:#fff;box-shadow:0 8px 28px #24180e06}
 .agent-flow-card{background:linear-gradient(145deg,#fff,#fffaf6)}
-.agent-guide-card h2{margin:5px 0 17px;color:#29231f;font:600 16px/1.55 ReemKufi,IBMPlexArabic,sans-serif}
+.agent-guide-card h2{margin:5px 0 17px;color:#29231f;font:600 16px/1.55 IBMPlexArabic,Arial,sans-serif}
 .agent-flow-list{margin:0;padding:0;list-style:none;display:grid;gap:14px}
 .agent-flow-list li{display:flex;align-items:flex-start;gap:10px}
 .agent-flow-list li>span{width:27px;height:27px;display:grid;place-items:center;flex:none;border:1px solid #f1dfd4;border-radius:9px;background:#fff4ec;color:#b75b2d;font:600 9px IBMPlexLatin,Arial,sans-serif}

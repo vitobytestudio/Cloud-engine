@@ -17,7 +17,6 @@ let explicitOfflineUnlock = false;
 let workspaceServerProducts = [];
 let workspaceServerSales = [];
 let workspaceServerPurchases = [];
-let workspaceSalesCount = 0;
 let workspaceProductBaseLoaded = false;
 let workspaceProductsFromCache = false;
 let workspaceProductCacheAt = null;
@@ -455,13 +454,14 @@ async function enterOfflineWorkspace(snapshot) {
   $('#offlineSessionMessage').textContent = 'وضع محلي محدود حتى 72 ساعة من آخر تحقق سحابي. بيانات مساحة النشاط والعمليات المحلية مشفرة في التخزين باستخدام كلمة مرور الحساب؛ لا يحمي ذلك من برمجية خبيثة أو XSS أثناء فتح الجلسة. حالة الاشتراك قديمة، والمساعد والدفع غير متاحين.';
   showApp(snapshot.store);
   workspaceServerStats = snapshot.stats || null;
+  workspaceTodaySummary = snapshot.summary || {};
+  setTodaySummary(workspaceTodaySummary);
   workspaceServerProducts = sanitizeCachedProducts(snapshot.products || []);
   workspaceProductBaseLoaded = true; workspaceProductsFromCache = true;
   workspaceProductCacheAt = snapshot.savedAt || null;
   workspaceRevision = snapshot.revision; workspaceBaseRevision = snapshot.revision;
   workspaceSales = snapshot.sales || [];
   workspaceServerSales = snapshot.sales || []; workspaceServerPurchases = snapshot.purchases || [];
-  workspaceSalesCount = Number(snapshot.summary?.completed_sales || 0);
   tableRecords.sales = [...(snapshot.sales || [])].sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
   tableRecords.purchases = snapshot.purchases || [];
   $('#salesEmpty').hidden = tableRecords.sales.length > 0; $('#purchaseEmpty').hidden = tableRecords.purchases.length > 0;
@@ -490,7 +490,7 @@ async function mergePendingInvoiceRecords() {
     const items = (invoice.items || []).map(item => {
       const product = workspaceServerProducts.find(value => value.product_id === item.productId);
       return { product_id: item.productId, name: product?.name || 'منتج محلي', quantity: Number(item.quantity || 0),
-        unit_price_minor: Number(item.unitPriceMinor || 0) };
+        unit_price_minor: Number(item.unitPriceMinor || 0), unit_cost_minor: product?.cost_price_minor ?? null };
     });
     const record = { ...(isSale ? { sale_id: entry.invoiceId, status: 'pending' }
       : { purchase_id: entry.invoiceId, status: 'pending', supplier_name: invoice.supplierName || '—' }),
@@ -514,8 +514,20 @@ async function mergePendingInvoiceRecords() {
   tableRecords.purchases = [...basePurchases.filter(record => !pendingPurchases.some(pending => pending.localPendingVoid && pending.purchase_id === record.purchase_id)), ...pendingPurchases]
     .sort((a, b) => String(b.occurred_at).localeCompare(String(a.occurred_at)));
   $('#salesEmpty').hidden = tableRecords.sales.length > 0; $('#purchaseEmpty').hidden = tableRecords.purchases.length > 0;
-  const pendingSaleVoids = (row.pendingActions || []).filter(entry => entry.action?.type === 'void_sale').length;
-  $('#metricSales').textContent = `${pendingSales.length || pendingSaleVoids ? '≈ ' : ''}${Math.max(0, workspaceSalesCount + pendingSales.filter(record => record.localPending).length - pendingSaleVoids)}`;
+  const todayNewSales = pendingSales.filter(record => record.localPending && isTodayInOran(record.occurred_at));
+  const todayVoidedSales = pendingSales.filter(record => record.localPendingVoid && isTodayInOran(record.occurred_at));
+  const salesDelta = records => records.reduce((sum, record) => sum + Number(record.total_minor || 0), 0);
+  const profitDelta = records => records.reduce((sum, record) => sum + (record.items || []).reduce((profit, item) => {
+    const cost = item.unit_cost_minor ?? item.unitCostMinor;
+    return cost == null ? profit : profit + Number(item.quantity || 0) * (Number(item.unit_price_minor ?? item.unitPriceMinor ?? 0) - Number(cost));
+  }, 0), 0);
+  const hasTodayChanges = todayNewSales.length + todayVoidedSales.length > 0;
+  setTodaySummary(workspaceTodaySummary, hasTodayChanges ? {
+    today_sales_count: todayNewSales.length - todayVoidedSales.length,
+    today_sales_total_minor: salesDelta(todayNewSales) - salesDelta(todayVoidedSales),
+    today_gross_profit_minor: profitDelta(todayNewSales) - profitDelta(todayVoidedSales),
+    approximate: true,
+  } : {});
   renderTablePage('sales'); renderTablePage('purchases');
 }
 function ensureOutboxSequence(row) {
@@ -628,20 +640,15 @@ function renderEstimatedInventoryStats(outboxRow) {
   const projected = projectPendingInventory(workspaceServerProducts, outboxRow);
   const beforeProducts = new Map(workspaceServerProducts.map(product => [product.product_id, product]));
   const afterProducts = new Map(projected.map(product => [product.product_id, product]));
-  let productCountDelta = 0, stockDelta = 0, lowStockDelta = 0, hasPendingProductAction = false;
+  let lowStockDelta = 0;
   const ids = new Set([...beforeProducts.keys(), ...afterProducts.keys()]);
   for (const id of ids) {
     const before = beforeProducts.get(id), after = afterProducts.get(id);
     const beforeActive = Boolean(before && Number(before.active ?? 1) === 1), afterActive = Boolean(after);
-    if (beforeActive !== afterActive) { productCountDelta += Number(afterActive) - Number(beforeActive); hasPendingProductAction = true; }
-    if (beforeActive || afterActive) stockDelta += (afterActive ? Number(after.stock_on_hand || 0) : 0) - (beforeActive ? Number(before.stock_on_hand || 0) : 0);
     if (beforeActive !== afterActive || (beforeActive && afterActive && Number(before.stock_on_hand || 0) !== Number(after.stock_on_hand || 0))) {
       lowStockDelta += (afterActive && Number(after.stock_on_hand || 0) <= 5 ? 1 : 0) - (beforeActive && Number(before.stock_on_hand || 0) <= 5 ? 1 : 0);
     }
   }
-  hasPendingProductAction ||= Boolean(outboxRow?.pendingActions?.some(entry => ['create_product', 'create_product_and_purchase', 'update_product', 'archive_product'].includes(entry.action?.type)));
-  $('#metricProducts').textContent = `${hasPendingProductAction ? '≈ ' : ''}${Math.max(0, Number(workspaceServerStats.product_count || 0) + productCountDelta)}`;
-  $('#metricStock').textContent = `${stockDelta ? '≈ ' : ''}${new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 0 }).format(Number(workspaceServerStats.total_stock || 0) + stockDelta)}`;
   $('#metricLowStock').textContent = `${lowStockDelta ? '≈ ' : ''}${Math.max(0, Number(workspaceServerStats.low_stock_count || 0) + lowStockDelta)}`;
 }
 async function enqueueInvoiceForSync(action, invoiceId) {
@@ -1190,7 +1197,10 @@ function productRow(product) {
   identity.append(name, sku);
   if (product.pending_edit) { const pending = document.createElement('small'); pending.className = 'stock-estimate-tag'; pending.textContent = 'تعديل محلي · بانتظار المزامنة'; identity.append(pending); }
   const stock = document.createElement('span'); stock.className = `stock-pill${product.stock_on_hand <= 5 ? ' low' : ''}${product.stock_estimated ? ' is-estimated' : ''}`; stock.textContent = `${product.stock_estimated ? '≈ ' : ''}${formatQuantity(product.stock_on_hand)} ${productUnitLabel(product.unit_code)}${product.stock_estimated ? ' · تقديري' : ''}`;
-  const price = document.createElement('small'); price.textContent = money(product.wholesale_price_minor ?? product.retail_price_minor, product.currency);
+  const price = document.createElement('span'); price.className = 'product-price';
+  const priceLabel = document.createElement('small'); priceLabel.textContent = 'سعر البيع';
+  const priceValue = document.createElement('b'); priceValue.textContent = money(product.retail_price_minor, product.currency);
+  price.append(priceLabel, priceValue);
   row.append(identity, stock, price);
   return row;
 }
@@ -1224,6 +1234,53 @@ function operationTimeCell(value) {
   cell.append(time);
   return cell;
 }
+function createInventoryActionButtons(record) {
+  const edit = document.createElement('button'); edit.className = 'row-action'; edit.type = 'button'; edit.textContent = 'تعديل';
+  edit.addEventListener('click', () => openActionDialog({ type: 'update_product', productId: record.product_id,
+    name: record.name, description: record.description || '', sku: record.sku || '', unitCode: record.unit_code || 'unit',
+    retailPriceMinor: record.retail_price_minor, wholesalePriceMinor: record.wholesale_price_minor,
+    costPriceMinor: record.cost_price_minor }));
+  const adjust = document.createElement('button'); adjust.className = 'row-action'; adjust.type = 'button'; adjust.textContent = 'تعديل المخزون';
+  adjust.addEventListener('click', () => openActionDialog({ type: 'adjust_stock', productId: record.product_id, delta: 0, note: '' }));
+  const archive = document.createElement('button'); archive.className = 'row-action'; archive.type = 'button'; archive.textContent = 'أرشفة';
+  archive.addEventListener('click', () => openActionDialog({ type: 'archive_product', productId: record.product_id }));
+  return [edit, adjust, archive];
+}
+function createInventoryCard(record) {
+  const card = document.createElement('article'); card.className = 'inventory-card';
+  const head = document.createElement('div'); head.className = 'inventory-card-head';
+  const identity = document.createElement('div'); identity.className = 'inventory-card-name';
+  const name = document.createElement('strong'); name.textContent = record.name;
+  const sku = document.createElement('small'); sku.textContent = record.sku ? `المعرّف: ${record.sku}` : 'بدون معرّف';
+  identity.append(name, sku);
+  const stock = document.createElement('span'); stock.className = `stock-pill${Number(record.stock_on_hand) <= 5 ? ' low' : ''}${record.stock_estimated ? ' is-estimated' : ''}`;
+  stock.textContent = `${record.stock_estimated ? '≈ ' : ''}${formatQuantity(record.stock_on_hand)} ${productUnitLabel(record.unit_code)}${record.stock_estimated ? ' · تقديري' : ''}`;
+  head.append(identity, stock);
+  const price = document.createElement('div'); price.className = 'inventory-card-price';
+  const priceLabel = document.createElement('span'); priceLabel.textContent = 'سعر البيع';
+  const priceValue = document.createElement('strong'); priceValue.textContent = money(record.retail_price_minor, record.currency);
+  price.append(priceLabel, priceValue);
+  const details = document.createElement('details'); details.className = 'inventory-card-details';
+  const summary = document.createElement('summary'); summary.textContent = 'التكلفة والربح والتفاصيل';
+  const facts = document.createElement('div'); facts.className = 'inventory-card-facts';
+  const addFact = (label, value) => {
+    const fact = document.createElement('div'); fact.className = 'inventory-card-fact';
+    const key = document.createElement('small'); key.textContent = label;
+    const content = document.createElement('b'); content.textContent = value;
+    fact.append(key, content); facts.append(fact);
+  };
+  const unitCost = record.cost_price_minor == null ? null : Number(record.cost_price_minor);
+  addFact('تكلفة الشراء', unitCost == null ? 'غير مسجلة' : money(unitCost, record.currency));
+  addFact('ربح الوحدة المتوقع', unitCost == null ? 'سجّل التكلفة أولًا' : money(Number(record.retail_price_minor || 0) - unitCost, record.currency));
+  addFact('سعر الجملة', record.wholesale_price_minor == null ? 'غير محدد' : money(record.wholesale_price_minor, record.currency));
+  addFact('الوحدة', productUnitLabel(record.unit_code));
+  if (record.description) addFact('الوصف', record.description);
+  details.append(summary, facts);
+  const actions = document.createElement('div'); actions.className = 'inventory-card-actions';
+  actions.append(...createInventoryActionButtons(record));
+  card.append(head, price, details, actions);
+  return card;
+}
 function createTableRow(table, record) {
   const row = document.createElement('tr');
   const addTextCell = value => { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); };
@@ -1234,18 +1291,9 @@ function createTableRow(table, record) {
       record.cost_price_minor == null ? '—' : money(record.cost_price_minor, record.currency)]) addTextCell(value);
     const status = document.createElement('td'); status.innerHTML = record.pending_edit ? '<span class="status-dot">تعديل محلي · بانتظار المزامنة</span>' : '<span class="status-dot">نشط</span>'; row.append(status);
     const actions = document.createElement('td');
-    const edit = document.createElement('button'); edit.className = 'row-action'; edit.type = 'button'; edit.textContent = 'تعديل';
-    edit.addEventListener('click', () => openActionDialog({ type: 'update_product', productId: record.product_id,
-      name: record.name, description: record.description || '', sku: record.sku || '', unitCode: record.unit_code || 'unit',
-      retailPriceMinor: record.retail_price_minor, wholesalePriceMinor: record.wholesale_price_minor,
-      costPriceMinor: record.cost_price_minor }));
-    const adjust = document.createElement('button'); adjust.className = 'row-action'; adjust.type = 'button'; adjust.textContent = 'تعديل المخزون';
-    adjust.addEventListener('click', () => openActionDialog({ type: 'adjust_stock', productId: record.product_id, delta: 0, note: '' }));
-    const archive = document.createElement('button'); archive.className = 'row-action'; archive.type = 'button'; archive.textContent = 'أرشفة';
-    archive.addEventListener('click', () => openActionDialog({ type: 'archive_product', productId: record.product_id }));
-    actions.append(edit, adjust, archive); row.append(actions);
+    actions.append(...createInventoryActionButtons(record)); row.append(actions);
   } else if (table === 'sales') {
-    addTextCell(String(record.sale_id || '').slice(0, 8));
+    addTextCell(record.localPending ? 'بعد المزامنة' : record.invoice_number || '—');
     row.append(operationItemsCell(record));
     addTextCell(record.localPending ? 'محفوظة محلياً · تنتظر المزامنة' : record.localPendingVoid ? 'الإلغاء محفوظ محلياً · ينتظر المزامنة' : record.status === 'completed' ? 'مكتملة' : 'ملغاة');
     addTextCell(money(record.total_minor, record.currency));
@@ -1258,7 +1306,7 @@ function createTableRow(table, record) {
     } else actionCell.textContent = '—';
     row.append(actionCell);
   } else if (table === 'purchases') {
-    addTextCell(String(record.purchase_id || '').slice(0, 8)); addTextCell(record.supplier_name || '—');
+    addTextCell(record.localPending ? 'بعد المزامنة' : record.invoice_number || '—'); addTextCell(record.supplier_name || '—');
     row.append(operationItemsCell(record));
     addTextCell(record.localPending ? 'محفوظة محلياً · تنتظر المزامنة' : record.localPendingVoid ? 'الإلغاء محفوظ محلياً · ينتظر المزامنة' : record.status === 'received' ? 'مستلمة' : 'ملغاة');
     addTextCell(money(record.total_minor, record.currency));
@@ -1283,7 +1331,12 @@ function renderTablePage(table) {
   const start = tablePages[table] * tablePageSize;
   const bodyIds = { inventory: 'inventoryRows', sales: 'salesRows', purchases: 'purchaseRows', stock: 'purchaseStockRows' };
   const tableBody = document.getElementById(bodyIds[table]);
-  tableBody.replaceChildren(...records.slice(start, start + tablePageSize).map(record => createTableRow(table, record)));
+  const pageRecords = records.slice(start, start + tablePageSize);
+  tableBody.replaceChildren(...pageRecords.map(record => createTableRow(table, record)));
+  if (table === 'inventory') {
+    const cards = document.getElementById('inventoryCards');
+    cards?.replaceChildren(...pageRecords.map(createInventoryCard));
+  }
   const pager = document.getElementById(`${table}Pager`);
   pager.hidden = pages <= 1;
   const locale = window.MerchantI18n?.locale || 'ar';
@@ -1346,6 +1399,7 @@ function analyticsBuckets(range, pointMap) {
   } else {
     const currentYear = todayParts[0], previousYear = currentYear - 1;
     const current = Array(12).fill(0), previous = Array(12).fill(0);
+    const currentProfit = Array(12).fill(0), previousProfit = Array(12).fill(0);
     const today = Date.UTC(todayParts[0], todayParts[1] - 1, todayParts[2]);
     const firstDay = Date.UTC(currentYear, 0, 1);
     const daysElapsed = Math.floor((today - firstDay) / 86400000) + 1;
@@ -1354,19 +1408,25 @@ function analyticsBuckets(range, pointMap) {
       const month = currentDate.getUTCMonth();
       const currentKey = currentDate.toISOString().slice(0, 10);
       current[month] += Number(pointMap.get(currentKey)?.total_minor || 0);
+      currentProfit[month] += Number(pointMap.get(currentKey)?.profit_minor || 0);
       const previousDate = new Date(Date.UTC(previousYear, month, currentDate.getUTCDate()));
       if (previousDate.getUTCMonth() === month && previousDate.getUTCDate() === currentDate.getUTCDate()) {
         const previousKey = previousDate.toISOString().slice(0, 10);
         previous[month] += Number(pointMap.get(previousKey)?.total_minor || 0);
+        previousProfit[month] += Number(pointMap.get(previousKey)?.profit_minor || 0);
       }
     }
     labels = Array.from({ length: 12 }, (_, index) => new Intl.DateTimeFormat(dashboardLocale(), { month: 'short', timeZone: 'UTC' })
       .format(new Date(Date.UTC(currentYear, index, 15))));
     tickIndices = [0, 2, 4, 6, 8, 10];
-    return { current, previous, labels, tickIndices };
+    return { current, previous, currentProfit, previousProfit, labels, tickIndices };
   }
-  const values = keys => keys.map(key => Number(pointMap.get(key)?.total_minor || 0));
-  return { current: values(currentKeys), previous: values(previousKeys), labels, tickIndices };
+  const values = (keys, field) => keys.map(key => Number(pointMap.get(key)?.[field] || 0));
+  return {
+    current: values(currentKeys, 'total_minor'), previous: values(previousKeys, 'total_minor'),
+    currentProfit: values(currentKeys, 'profit_minor'), previousProfit: values(previousKeys, 'profit_minor'),
+    labels, tickIndices,
+  };
 }
 function drawMerchantChart(report = analyticsReport) {
   const canvas = $('#merchantSalesChart');
@@ -1375,8 +1435,12 @@ function drawMerchantChart(report = analyticsReport) {
   const series = analyticsBuckets(report.range || selectedAnalyticsRange, points);
   const currentTotal = series.current.reduce((sum, value) => sum + value, 0);
   const previousTotal = series.previous.reduce((sum, value) => sum + value, 0);
+  const currentProfit = series.currentProfit.reduce((sum, value) => sum + value, 0);
+  const previousProfit = series.previousProfit.reduce((sum, value) => sum + value, 0);
   $('#analyticsCurrentTotal').textContent = money(currentTotal);
   $('#analyticsPreviousTotal').textContent = money(previousTotal);
+  $('#analyticsCurrentProfit').textContent = money(currentProfit);
+  $('#analyticsPreviousProfit').textContent = money(previousProfit);
   const difference = previousTotal ? ((currentTotal - previousTotal) / previousTotal) * 100 : null;
   $('#analyticsDelta').textContent = difference == null ? (currentTotal ? '—' : '0%')
     : `${difference > 0 ? '+' : ''}${new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 1 }).format(difference)}%`;
@@ -1394,7 +1458,7 @@ function drawMerchantChart(report = analyticsReport) {
   const width = bounds.width, height = bounds.height;
   const left = 54, right = 14, top = 18, bottom = 34;
   const plotWidth = Math.max(1, width - left - right), plotHeight = Math.max(1, height - top - bottom);
-  const maxValue = Math.max(1, ...series.current, ...series.previous);
+  const maxValue = Math.max(1, ...series.current, ...series.previous, ...series.currentProfit, ...series.previousProfit);
   context.clearRect(0, 0, width, height);
   context.font = '10px IBMPlexLatin, IBMPlexArabic, sans-serif';
   context.textBaseline = 'middle';
@@ -1408,7 +1472,7 @@ function drawMerchantChart(report = analyticsReport) {
   }
   const xAt = index => left + plotWidth * index / Math.max(1, series.labels.length - 1);
   const yAt = value => top + plotHeight * (1 - value / maxValue);
-  const drawLine = (values, color) => {
+  const drawLine = (values, color, dashed = false) => {
     const coords = values.map((value, index) => ({ x: xAt(index), y: yAt(value) }));
     if (!coords.length) return;
     context.beginPath(); context.moveTo(coords[0].x, coords[0].y);
@@ -1418,13 +1482,16 @@ function drawMerchantChart(report = analyticsReport) {
       context.quadraticCurveTo(previous.x, previous.y, middleX, (previous.y + current.y) / 2);
       if (index === coords.length - 1) context.lineTo(current.x, current.y);
     }
-    context.strokeStyle = color; context.lineWidth = 2.8; context.lineJoin = 'round'; context.lineCap = 'round'; context.stroke();
+    context.strokeStyle = color; context.lineWidth = dashed ? 1.8 : 2.6; context.lineJoin = 'round'; context.lineCap = 'round';
+    context.setLineDash(dashed ? [5, 4] : []); context.stroke(); context.setLineDash([]);
     for (const point of coords) {
       context.beginPath(); context.arc(point.x, point.y, 3.2, 0, Math.PI * 2);
       context.fillStyle = '#fff'; context.fill(); context.lineWidth = 2; context.strokeStyle = color; context.stroke();
     }
   };
-  drawLine(series.previous, '#e99a73');
+  drawLine(series.previous, '#71a99b', true);
+  drawLine(series.previousProfit, '#e9a77f', true);
+  drawLine(series.currentProfit, '#d7652f');
   drawLine(series.current, '#16745d');
   context.fillStyle = '#817970'; context.textAlign = 'center'; context.textBaseline = 'alphabetic';
   for (const index of series.tickIndices) {
@@ -1633,7 +1700,8 @@ function setPosReceiptSyncState(pending, blocked = false) {
     : (locale === 'en' ? 'Inventory was updated after the server confirmed the invoice.' : locale === 'fr' ? 'Le stock a été mis à jour après confirmation du serveur.' : 'تم تحديث المخزون بعد تأكيد التسجيل.');
 }
 function renderPosSavedReceipt(action, result, pending = Boolean(result.queued)) {
-  $('#posReceiptId').textContent = String(result.recordId || '').slice(0, 8) || '—';
+  const savedSale = (tableRecords.sales || []).find(record => record.sale_id === result.recordId);
+  $('#posReceiptId').textContent = pending ? 'بعد المزامنة' : savedSale?.invoice_number || '—';
   setPosReceiptSyncState(pending, result.blocked);
   posPendingReceipt = pending ? { invoiceId: result.recordId, action } : null;
   $('#posReceiptDate').textContent = formatPosDate(new Date(action.occurredAt));
@@ -1721,6 +1789,20 @@ function selectView(view) {
   if (view === 'purchases' && !$('#posPurchaseMode').hidden) setOperationType();
 }
 let workspaceSales = [];
+let workspaceTodaySummary = {};
+function isTodayInOran(value) {
+  const time = Date.parse(value || '');
+  return Number.isFinite(time) && new Date(time + 60 * 60 * 1000).toISOString().slice(0, 10)
+    === new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+function setTodaySummary(summary = {}, delta = {}) {
+  const value = key => Number(summary[key] || 0) + Number(delta[key] || 0);
+  const approximate = Boolean(delta.approximate);
+  $('#metricTodaySales').textContent = `${approximate ? '≈ ' : ''}${money(value('today_sales_total_minor'))}`;
+  $('#metricTodayCount').textContent = `${approximate ? '≈ ' : ''}${new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 0 }).format(value('today_sales_count'))}`;
+  $('#metricTodayProfit').textContent = `${approximate ? '≈ ' : ''}${money(value('today_gross_profit_minor'))}`;
+  $('#metricLowStock').textContent = String(workspaceServerStats?.low_stock_count || 0);
+}
 async function loadOverview() {
   try {
     const response = await request('/api/merchant/overview');
@@ -1730,14 +1812,11 @@ async function loadOverview() {
     if (data.revision != null && Number.isSafeInteger(Number(data.revision))) { workspaceRevision = Number(data.revision); workspaceBaseRevision = Number(data.revision); }
     workspaceSales = data.sales || [];
     workspaceServerSales = data.sales || []; workspaceServerPurchases = data.purchases || [];
-    workspaceSalesCount = Number(data.summary?.completed_sales || 0);
     setStore(data.store);
     workspaceServerStats = { product_count: Number(data.stats.product_count || 0),
       total_stock: Number(data.stats.total_stock || 0), low_stock_count: Number(data.stats.low_stock_count || 0) };
-    $('#metricProducts').textContent = String(data.stats.product_count || 0);
-    $('#metricStock').textContent = new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 0 }).format(data.stats.total_stock || 0);
-    $('#metricLowStock').textContent = String(data.stats.low_stock_count || 0);
-    $('#metricSales').textContent = String(data.summary.completed_sales || 0);
+    workspaceTodaySummary = data.summary || {};
+    setTodaySummary(workspaceTodaySummary);
     const products = sanitizeCachedProducts(data.products || []);
     workspaceServerProducts = products;
     workspaceProductBaseLoaded = true;
@@ -1965,11 +2044,19 @@ async function askAgent(message) {
     removeThinkingMessage(pending);
     setAgentUsage(result.aiUsage);
     if (response.status === 429 && result.error === 'daily_message_limit_reached') return addChatMessage(dailyLimitMessage(result.aiUsage), 'assistant');
-    if (!response.ok) return addChatMessage(result.error === 'agent_unavailable' ? 'الوكيل غير مهيأ حالياً. لم تُرسل رسالتك إلى أي مزوّد.' : 'لم يكتمل الرد هذه المرة. لم ينفّذ الوكيل أي تغيير؛ أعد المحاولة بعد لحظات.', 'assistant');
+    if (!response.ok) return addChatMessage(result.error === 'agent_unavailable'
+      ? 'الوكيل غير مهيأ حالياً. لم تُرسل رسالتك إلى أي مزوّد.'
+      : result.error === 'agent_temporarily_unavailable'
+        ? 'تعذّر إكمال الرد من خدمة الذكاء هذه المرة. لم يُنفّذ أي إجراء أو تغيير؛ أعد المحاولة بعد لحظات.'
+        : result.error === 'invalid_message'
+          ? 'تعذّر استلام الرسالة كاملة. أعد الإرسال، وإذا تكرر ذلك فأرسلها على أجزاء متتابعة داخل المحادثة.'
+          : 'لم يكتمل الرد هذه المرة. لم ينفّذ الوكيل أي تغيير؛ أعد المحاولة بعد لحظات.', 'assistant');
     const assistantText = result.message || 'تمت مراجعة طلبك.';
     const messageNode = addChatMessage(assistantText, 'assistant');
-    rememberTurn(message, result.proposedAction ? `${assistantText} ${actionLabel(result.proposedAction)} ${actionDetails(result.proposedAction)}` : assistantText);
-    if (result.proposedAction) showActionCard(messageNode, result.proposedAction);
+    const proposedActions = result.proposedActions || (result.proposedAction ? [result.proposedAction] : []);
+    rememberTurn(message, proposedActions.length
+      ? `${assistantText} ${proposedActions.map(action => `${actionLabel(action)} ${actionDetails(action)}`).join('؛ ')}` : assistantText);
+    proposedActions.forEach((action, index) => showActionCard(messageNode, action, proposedActions.length > 1 ? { index, total: proposedActions.length } : null));
   } catch {
     removeThinkingMessage(pending);
     addChatMessage('تعذّر الاتصال بالوكيل. لم يصل تأكيد تنفيذ أي تغيير؛ يمكنك إعادة المحاولة.', 'assistant');
@@ -1981,10 +2068,10 @@ async function askAgent(message) {
     document.querySelectorAll('[data-agent-prompt]').forEach(button => { button.disabled = false; });
   }
 }
-function showActionCard(messageNode, action) {
+function showActionCard(messageNode, action, step = null) {
   const card = document.createElement('div'); card.className = 'action-card is-pending';
   const status = document.createElement('span'); status.className = 'action-card-status'; status.textContent = 'بانتظار مراجعتك';
-  const title = document.createElement('b'); title.textContent = actionLabel(action);
+  const title = document.createElement('b'); title.textContent = `${step ? `الخطوة ${step.index + 1} من ${step.total} · ` : ''}${actionLabel(action)}`;
   const description = document.createElement('p'); description.textContent = actionDetails(action);
   const button = document.createElement('button'); button.type = 'button'; button.textContent = 'راجع التفاصيل ونفّذ';
   button.addEventListener('click', () => openActionDialog({ ...action, source: 'agent' }, card));
@@ -2352,8 +2439,10 @@ async function sendAudio(draft) {
     const assistantText = result.message || 'تمت مراجعة سؤالك.';
     const responseNode = addChatMessage(assistantText, 'assistant');
     const userText = result.transcript || 'رسالة صوتية';
-    rememberTurn(userText, result.proposedAction ? `${assistantText} ${actionLabel(result.proposedAction)} ${actionDetails(result.proposedAction)}` : assistantText);
-    if (result.proposedAction) showActionCard(responseNode, result.proposedAction);
+    const proposedActions = result.proposedActions || (result.proposedAction ? [result.proposedAction] : []);
+    rememberTurn(userText, proposedActions.length
+      ? `${assistantText} ${proposedActions.map(action => `${actionLabel(action)} ${actionDetails(action)}`).join('؛ ')}` : assistantText);
+    proposedActions.forEach((action, index) => showActionCard(responseNode, action, proposedActions.length > 1 ? { index, total: proposedActions.length } : null));
     $('#voiceStatus').textContent = 'انتهت معالجة الرسالة.';
   } catch {
     removeThinkingMessage(pending); addChatMessage('تعذّر الاتصال بخدمة الصوت.', 'assistant');

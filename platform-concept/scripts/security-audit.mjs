@@ -5,6 +5,10 @@ import { webcrypto } from 'node:crypto';
 
 const source = await readFile(new URL('../site/merchant.js', import.meta.url), 'utf8');
 const browserAuditSource = await readFile(new URL('./browser-audit.mjs', import.meta.url), 'utf8');
+const merchantStyles = (await Promise.all(['merchant.css', 'merchant-agent-ui.css', 'merchant-pos.css', 'merchant-analytics.css']
+  .map(file => readFile(new URL(`../site/${file}`, import.meta.url), 'utf8')))).join('\n');
+const publicLanding = await readFile(new URL('../site/index.html', import.meta.url), 'utf8');
+const landingScript = await readFile(new URL('../site/landing.js', import.meta.url), 'utf8');
 const constantsStart = source.indexOf('const OUTBOX_CRYPTO_VERSION');
 const rawReadStart = source.indexOf('function readRawOutbox', constantsStart);
 const deriveStart = source.indexOf('async function deriveOfflineDataKey');
@@ -72,4 +76,12 @@ assert.match(browserAuditSource, /two users retain separate IndexedDB records in
   'browser audit checks distinct account records and cross-user encryption isolation in a shared profile');
 assert.match(source, /local_encryption_locked', 'local_encryption_migration_required'[\s\S]*لم يُؤكَّد هذا التغيير/,
   'an action blocked by missing local encryption prompts password sign-in and explicitly warns it was not confirmed');
+assert.doesNotMatch(merchantStyles, /ReemKufi|reem-kufi/u,
+  'merchant dashboard headings and cards no longer depend on the bulky Reem Kufi face');
+assert.match(publicLanding, /class="button button-small button-outline header-login" href="\/login" data-i18n="navLogin"/,
+  'the platform homepage exposes a dedicated sign-in link in the header');
+assert.match(landingScript, /navLogin:'تسجيل الدخول'[\s\S]*navLogin:'Sign in'[\s\S]*navLogin:'Se connecter'/,
+  'header login label is localized in Arabic, English, and French');
+assert.match(browserAuditSource, /inventoryCards[\s\S]*phone inventory uses uncluttered product cards[\s\S]*cost and profit details are collapsed until requested/,
+  'browser audit validates mobile product cards and collapsible unit-cost and profit details');
 console.log('Security audit passed: encrypted-at-rest envelope, per-write IV, password derivation, wrong-key rejection, tamper detection, workspace binding, and legacy plaintext guards.');

@@ -1,1 +1,23 @@
 .offline-session-banner{margin:12px 0;padding:12px 16px;border:1px solid #e7b76c;background:#fff7e8;color:#68430a;border-radius:12px}.offline-session-banner p{margin:0;line-height:1.7}.auth-card form[hidden]{display:none!important}#offlineUnlockForm .auth-foot{margin-bottom:12px}#offlineFallbackButton{width:100%;min-height:42px;margin-top:12px;justify-content:center}#lockOfflineButton{margin-block:4px}
+.product-price{min-width:0;display:grid;gap:2px;text-align:start}
+.product-price small{font-size:8px;color:#827a72}
+.product-price b{white-space:nowrap;color:#29231f;font-size:10px;font-variant-numeric:tabular-nums}
+.inventory-mobile-cards{display:none}
+.inventory-card{padding:15px;border:1px solid #ebe5df;border-radius:14px;background:#fff}
+.inventory-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.inventory-card-name{min-width:0;display:grid;gap:3px}
+.inventory-card-name strong{overflow-wrap:anywhere;font-size:13px}
+.inventory-card-name small{color:#827a72;font-size:10px}
+.inventory-card-price{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:13px;padding-top:11px;border-top:1px solid #f0ece8}
+.inventory-card-price span{color:#77716b;font-size:10px}
+.inventory-card-price strong{color:#29231f;font-size:14px;font-variant-numeric:tabular-nums}
+.inventory-card-details{margin-top:11px;border-top:1px solid #f0ece8}
+.inventory-card-details summary{padding:10px 0 4px;color:#a94316;font-size:11px;font-weight:600;cursor:pointer}
+.inventory-card-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding-top:8px}
+.inventory-card-fact{min-width:0;padding:9px;border-radius:10px;background:#f8f6f4}
+.inventory-card-fact small,.inventory-card-fact b{display:block;overflow-wrap:anywhere}
+.inventory-card-fact small{color:#827a72;font-size:9px}
+.inventory-card-fact b{margin-top:4px;color:#302923;font-size:11px}
+.inventory-card-actions{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}
+.inventory-card-actions .row-action{min-height:36px;flex:1 1 76px;margin:0}
+@media(max-width:700px){.product-row{min-height:76px;padding:9px 2px;grid-template-columns:minmax(0,1fr) minmax(100px,max-content);grid-template-areas:'identity identity' 'stock price';gap:5px 12px}.product-row>.product-name{grid-area:identity}.product-row>.stock-pill{grid-area:stock;align-self:center}.product-row>.product-price{grid-area:price;justify-self:end;min-width:100px;text-align:end}.product-price small{font-size:9px}.product-price b{font-size:11px}.inventory-desktop-table{display:none}.inventory-mobile-cards{display:grid;gap:10px;padding:12px}.inventory-panel:has(.inventory-mobile-cards:not(:empty)) .empty-dashboard{margin:0 12px 12px}}

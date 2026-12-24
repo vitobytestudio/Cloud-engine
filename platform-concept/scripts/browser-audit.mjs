@@ -29,6 +29,17 @@ try {
 
     const response = await page.goto(previewUrl, { waitUntil: 'networkidle', timeout: 45000 });
     assert.equal(response?.status(), 200, `${viewport.name}: public landing page returns HTTP 200`);
+    const headerLogin = page.locator('.header-login');
+    assert.equal(await headerLogin.isVisible(), true, `${viewport.name}: merchant sign-in remains visible in the public site header`);
+    assert.equal(await headerLogin.getAttribute('href'), '/login', `${viewport.name}: header sign-in opens the dedicated merchant login selector`);
+    assert.equal(await headerLogin.innerText(), 'تسجيل الدخول', `${viewport.name}: Arabic header login label is clear`);
+    if (viewport.name === 'desktop') {
+      const loginPage = await context.newPage();
+      await loginPage.goto(new URL(await headerLogin.getAttribute('href'), previewUrl).href, { waitUntil: 'domcontentloaded' });
+      assert.equal(await loginPage.locator('#workspaceLoginForm').count(), 1, 'homepage sign-in link reaches the dedicated merchant workspace login form');
+      assert.match(await loginPage.locator('h1').innerText(), /تسجيل الدخول/u, 'merchant login route offers the expected Arabic sign-in entry');
+      await loginPage.close();
+    }
     const existingMerchantPage = await context.newPage();
     const signupResponse = await existingMerchantPage.goto(new URL('/join', previewUrl).href, { waitUntil: 'networkidle' });
     assert.equal(signupResponse?.status(), 200, `${viewport.name}: merchant signup page loads`);
@@ -91,6 +102,7 @@ try {
         };
       });
       assert.equal(localizedLayout.lang, locale, `${viewport.name}: language switch reaches ${locale}`);
+      assert.equal(await headerLogin.innerText(), { en: 'Sign in', fr: 'Se connecter', ar: 'تسجيل الدخول' }[locale], `${viewport.name}: merchant login remains clearly labeled in ${locale}`);
       assert.equal(localizedLayout.dir, locale === 'ar' ? 'rtl' : 'ltr', `${viewport.name}: ${locale} uses its correct reading direction`);
       assert.ok(localizedLayout.width <= viewport.width, `${viewport.name}/${locale}: no horizontal overflow (${localizedLayout.width}px > ${viewport.width}px)`);
       if (locale !== 'ar') {
@@ -138,12 +150,13 @@ try {
     }));
     let demoSales = [];
     let demoRevision = 100;
+    let nextInvoiceSequence = 2;
     let offlineCreatedProducts = [];
     let invoiceConflictRemaining = 1;
     const invoiceBatchRequests = [];
     const merchantActionRequests = [];
     const passwordChangeRequests = [];
-    const demoPurchases = [{ purchase_id: 'audit-purchase-2026', supplier_name: 'QA supplier', status: 'received', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: 5000, currency: 'DZD', items: [{ name: 'Coffee beans', quantity: 3 }] }];
+    const demoPurchases = [{ purchase_id: 'audit-purchase-2026', invoice_number: '001/2026', supplier_name: 'QA supplier', status: 'received', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: 5000, currency: 'DZD', items: [{ name: 'Coffee beans', quantity: 3 }] }];
     const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'green' };
     const merchantPage = await context.newPage();
     await merchantPage.addInitScript(() => {
@@ -216,7 +229,7 @@ try {
         stats: { product_count: 1 + offlineCreatedProducts.filter(product => Number(product.active ?? 1) === 1).length,
           total_stock: demoProduct.stock_on_hand + offlineCreatedProducts.filter(product => Number(product.active ?? 1) === 1).reduce((sum, product) => sum + Number(product.stock_on_hand || 0), 0),
           low_stock_count: 0 },
-        summary: { sales_total_minor: demoSales.reduce((sum, sale) => sum + sale.total_minor, 0), purchase_total_minor: demoPurchases.reduce((sum, purchase) => sum + purchase.total_minor, 0), completed_sales: demoSales.filter(sale => sale.status === 'completed').length },
+        summary: { sales_total_minor: demoSales.reduce((sum, sale) => sum + sale.total_minor, 0), purchase_total_minor: demoPurchases.reduce((sum, purchase) => sum + purchase.total_minor, 0), completed_sales: demoSales.filter(sale => sale.status === 'completed').length, today_sales_total_minor: 12500, today_sales_count: 1, today_gross_profit_minor: 7500, today_missing_cost_count: 0 },
         products, sales: demoSales, purchases: demoPurchases,
       }) });
     });
@@ -234,7 +247,8 @@ try {
         const total = (invoice.items || []).reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPriceMinor || 0), 0);
         const isSale = invoice.type === 'sale';
         demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand + (isSale ? -quantity : quantity) };
-        const record = { [isSale ? 'sale_id' : 'purchase_id']: invoice.invoiceId, status: isSale ? 'completed' : 'received',
+        const record = { [isSale ? 'sale_id' : 'purchase_id']: invoice.invoiceId,
+          invoice_number: `${String(nextInvoiceSequence++).padStart(3, '0')}/2026`, status: isSale ? 'completed' : 'received',
           supplier_name: invoice.supplierName || '', occurred_at: isSale ? '2026-02-01T12:34:56.000Z' : invoice.occurredAt, total_minor: total, currency: 'DZD',
           items: (invoice.items || []).map(item => ({ name: demoProduct.name, quantity: item.quantity })) };
         if (isSale) demoSales = [record, ...demoSales]; else demoPurchases.unshift(record);
@@ -342,6 +356,16 @@ try {
     if (samePasswordOfflineAuth) {
       assert.equal(await merchantPage.locator('#offlineSetupBanner').count(), 0, `${viewport.name}: no separate local PIN setup is required`);
       await merchantPage.locator('#productList').getByText('Coffee', { exact: true }).waitFor({ state: 'visible' });
+      if (viewport.width <= 390) {
+        const recentProductLayout = await merchantPage.locator('#productList .product-row').first().evaluate(row => {
+          const stock = row.querySelector('.stock-pill').getBoundingClientRect();
+          const price = row.querySelector('.product-price').getBoundingClientRect();
+          return { rowWidth: row.clientWidth, scrollWidth: row.scrollWidth, stockRight: stock.right, priceLeft: price.left, priceRight: price.right, rowRight: row.getBoundingClientRect().right };
+        });
+        assert.ok(recentProductLayout.scrollWidth <= recentProductLayout.rowWidth + 1, `${viewport.name}: recent inventory row does not horizontally overflow`);
+        assert.ok(recentProductLayout.stockRight <= recentProductLayout.priceLeft + 1, `${viewport.name}: stock quantity and sale price are visually separated`);
+        assert.ok(recentProductLayout.priceRight <= recentProductLayout.rowRight + 1, `${viewport.name}: sale price stays inside the recent-products card`);
+      }
       await merchantPage.waitForFunction(() => document.querySelector('#merchantPassword')?.value === '');
       const savedOfflineAuth = await merchantPage.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
@@ -548,13 +572,17 @@ try {
     assert.equal(agentCardLayout.actionBackground, 'rgb(255, 104, 29)', `${viewport.name}: assistant call-to-action uses the Sayyer orange`);
     assert.ok(agentCardLayout.actionWidth >= agentCardLayout.cardWidth - 48, `${viewport.name}: assistant call-to-action fills the card content width`);
     assert.ok(agentCardLayout.actionMinHeight >= 44, `${viewport.name}: assistant call-to-action remains comfortably tappable`);
+    assert.match(await merchantPage.locator('#metricTodaySales').innerText(), /DZD|دج/iu, `${viewport.name}: overview leads with today’s recorded sales`);
+    assert.match(await merchantPage.locator('#metricTodayCount').innerText(), /1/u, `${viewport.name}: overview shows completed sales count for today`);
+    assert.match(await merchantPage.locator('#metricTodayProfit').innerText(), /DZD|دج/iu, `${viewport.name}: overview labels gross profit separately from sales`);
+    assert.equal(await merchantPage.locator('#metricLowStock').innerText(), '0', `${viewport.name}: overview highlights the low-stock alert count`);
     const overviewScreenshot = path.join(screenshotDir, `sayyer-merchant-overview-${viewport.name}.png`);
     await merchantPage.screenshot({ path: overviewScreenshot, fullPage: true });
     screenshots.push(overviewScreenshot);
     const typography = await merchantPage.evaluate(() => ({
       bodyFont: getComputedStyle(document.body).fontFamily,
       headingFont: getComputedStyle(document.querySelector('#historyView h1')).fontFamily,
-      metricNumerals: getComputedStyle(document.querySelector('#metricStock')).fontVariantNumeric,
+      metricNumerals: getComputedStyle(document.querySelector('#metricTodayCount')).fontVariantNumeric,
       numberingSystem: new Intl.NumberFormat(window.MerchantI18n.tag()).resolvedOptions().numberingSystem,
     }));
     assert.match(typography.bodyFont, /IBMPlexLatin/, `${viewport.name}: English interface uses the local Latin UI font`);
@@ -567,16 +595,16 @@ try {
     await merchantPage.locator('#dashboardLanguage').selectOption('ar');
     const arabicNumerals = await merchantPage.evaluate(() => ({
       direction: document.documentElement.dir,
-      metricFont: getComputedStyle(document.querySelector('#metricStock')).fontFamily,
-      metricNumerals: getComputedStyle(document.querySelector('#metricStock')).fontVariantNumeric,
+      metricFont: getComputedStyle(document.querySelector('#metricTodayCount')).fontFamily,
+      metricNumerals: getComputedStyle(document.querySelector('#metricTodayCount')).fontVariantNumeric,
       numberingSystem: new Intl.NumberFormat(window.MerchantI18n.tag()).resolvedOptions().numberingSystem,
-      stockDisplay: document.querySelector('#metricStock').textContent,
+      todayCountDisplay: document.querySelector('#metricTodayCount').textContent,
     }));
     assert.equal(arabicNumerals.direction, 'rtl', `${viewport.name}: Arabic dashboard keeps RTL layout`);
     assert.match(arabicNumerals.metricFont, /IBMPlexLatin/, `${viewport.name}: Arabic dashboard uses the polished Latin face for figures`);
     assert.match(arabicNumerals.metricNumerals, /tabular-nums/, `${viewport.name}: Arabic dashboard figures use aligned tabular numerals`);
     assert.equal(arabicNumerals.numberingSystem, 'latn', `${viewport.name}: Arabic figures keep consistent Latin digits`);
-    assert.match(arabicNumerals.stockDisplay, /20/, `${viewport.name}: Arabic stock figure remains readable`);
+    assert.match(arabicNumerals.todayCountDisplay, /1/u, `${viewport.name}: Arabic dashboard keeps the daily sales count readable`);
     await merchantPage.locator('#dashboardLanguage').selectOption('en');
     const merchantLayout = await merchantPage.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
     assert.ok(merchantLayout.content <= merchantLayout.viewport, `${viewport.name}: translated merchant dashboard overflows (${merchantLayout.content}px > ${merchantLayout.viewport}px)`);
@@ -622,7 +650,7 @@ try {
     const expectedEditedSaleIso = await merchantPage.evaluate(value => new Date(`${value}:00`).toISOString(), editedSaleDate);
     await merchantPage.locator('#productForm button[type="submit"]').click();
     await merchantPage.locator('#posReceiptSaved').waitFor({ state: 'visible' });
-    assert.match(await merchantPage.locator('#posReceiptId').innerText(), /^[a-f0-9]{8}$/iu, `${viewport.name}: saved invoice reference is shown`);
+    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), '002/2026', `${viewport.name}: saved annual invoice number is shown`);
     assert.match(await merchantPage.locator('#posReceiptTotal').innerText(), /240/, `${viewport.name}: saved invoice displays the confirmed total`);
     assert.equal(await merchantPage.locator('#posReceiptMode').innerText(), 'Wholesale sale', `${viewport.name}: receipt identifies the wholesale sale`);
     assert.equal(invoiceBatchRequests.length, 2, `${viewport.name}: a 409 revision conflict is retried once against the latest revision`);
@@ -680,13 +708,23 @@ try {
     await merchantPage.waitForFunction(() => document.querySelector('#purchaseStockRows .stock-quantity-unit')?.textContent === 'وحدة');
     assert.equal(await purchaseStockQuantity.locator('.stock-quantity-unit').innerText(), 'وحدة', `${viewport.name}: Arabic purchases localize the unit label`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="products"]').click());
-    assert.equal(await merchantPage.locator('#inventoryRows tr').count(), 50, `${viewport.name}: inventory renders only one light page of products at a time`);
+    const inventoryPageItems = viewport.name === 'desktop' ? merchantPage.locator('#inventoryRows tr') : merchantPage.locator('#inventoryCards .inventory-card');
+    assert.equal(await inventoryPageItems.count(), 50, `${viewport.name}: inventory renders only one light page of products at a time`);
+    if (viewport.name !== 'desktop') assert.equal(await merchantPage.locator('#inventoryCards').isVisible(), true, `${viewport.name}: phone inventory uses uncluttered product cards`);
     await merchantPage.locator('#inventoryPager [data-page-direction="next"]').click();
-    assert.equal(await merchantPage.locator('#inventoryRows tr').count(), 11, `${viewport.name}: inventory pagination renders remaining products on demand`);
+    assert.equal(await inventoryPageItems.count(), 11, `${viewport.name}: inventory pagination renders remaining products on demand`);
     await merchantPage.locator('#inventoryPager [data-page-direction="previous"]').click();
-    const inventoryQuantity = merchantPage.locator('#inventoryRows tr').first().locator('.stock-quantity-cell');
-    assert.equal(await inventoryQuantity.locator('.stock-quantity-value').innerText(), String(demoProduct.stock_on_hand), `${viewport.name}: inventory shows the available count as a quantity, not a code`);
-    assert.equal(await merchantPage.locator('#inventoryRows tr').first().locator('td').nth(3).innerText(), 'وحدة', `${viewport.name}: inventory shows a readable unit name`);
+    if (viewport.name === 'desktop') {
+      const inventoryQuantity = merchantPage.locator('#inventoryRows tr').first().locator('.stock-quantity-cell');
+      assert.equal(await inventoryQuantity.locator('.stock-quantity-value').innerText(), String(demoProduct.stock_on_hand), `${viewport.name}: inventory shows the available count as a quantity, not a code`);
+      assert.equal(await merchantPage.locator('#inventoryRows tr').first().locator('td').nth(3).innerText(), 'وحدة', `${viewport.name}: inventory shows a readable unit name`);
+    } else {
+      assert.match(await merchantPage.locator('#inventoryCards .inventory-card').first().innerText(), /Coffee/u, `${viewport.name}: product card names the product clearly`);
+      assert.match(await merchantPage.locator('#inventoryCards .inventory-card').first().innerText(), /سعر البيع/u, `${viewport.name}: product card labels the sale price instead of implying a wholesale price`);
+      assert.equal(await merchantPage.locator('#inventoryCards .inventory-card-details').first().evaluate(details => details.open), false, `${viewport.name}: cost and profit details are collapsed until requested`);
+      await merchantPage.locator('#inventoryCards .inventory-card-details summary').first().click();
+      assert.match(await merchantPage.locator('#inventoryCards .inventory-card-details').first().innerText(), /ربح الوحدة المتوقع/u, `${viewport.name}: product card exposes clearly labeled expected unit profit in details`);
+    }
     const scrollStart = await merchantPage.evaluate(() => window.scrollY);
     await merchantPage.mouse.wheel(0, Math.max(900, viewport.height));
     await merchantPage.waitForFunction(start => window.scrollY > start + 100, scrollStart, { timeout: 5000 });
@@ -697,11 +735,14 @@ try {
     const salesChart = merchantPage.locator('#merchantSalesChart');
     await salesChart.waitFor({ state: 'visible' });
     assert.match(await merchantPage.locator('#analyticsCurrentTotal').innerText(), /DZD|دج/iu, `${viewport.name}: comparison report displays the current-period sales total`);
-    assert.match(await merchantPage.locator('#analyticsPreviousTotal').innerText(), /DZD|دج/iu, `${viewport.name}: comparison report displays the previous-period total`);
+    assert.match(await merchantPage.locator('#analyticsPreviousTotal').innerText(), /DZD|دج/iu, `${viewport.name}: comparison report displays the previous-period sales total`);
+    assert.match(await merchantPage.locator('#analyticsCurrentProfit').innerText(), /DZD|دج/iu, `${viewport.name}: report displays gross profit for the selected period`);
+    assert.match(await merchantPage.locator('#analyticsPreviousProfit').innerText(), /DZD|دج/iu, `${viewport.name}: report compares previous-period gross profit`);
+    assert.equal(await merchantPage.locator('.analytics-legend span').count(), 4, `${viewport.name}: chart distinguishes sales and gross profit across both periods`);
     const analyticsScreenshot = path.join(screenshotDir, `sayyer-merchant-analytics-${viewport.name}.png`);
     await merchantPage.screenshot({ path: analyticsScreenshot, fullPage: true });
     screenshots.push(analyticsScreenshot);
-    for (const range of ['day', 'week', 'month', 'year']) {
+    for (const range of ['day', 'week', 'month']) {
       const button = merchantPage.locator(`[data-analytics-range="${range}"]`);
       await button.click();
       await salesChart.waitFor({ state: 'visible' });

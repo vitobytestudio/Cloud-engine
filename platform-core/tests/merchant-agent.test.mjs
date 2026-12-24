@@ -52,8 +52,10 @@ test('tries every Gemini model before moving to Groq and keeps credentials out o
     ]);
     assert.equal(requests[0].headers['x-goog-api-key'], 'gemini-secret-value');
     assert.equal(requests[0].body.generationConfig.thinkingConfig.thinkingLevel, 'low');
+    assert.equal(requests[0].body.generationConfig.maxOutputTokens, 1800);
     assert.match(requests.at(-1).headers.Authorization, /^Bearer groq-secret-value$/u);
     assert.equal(requests.at(-1).body.model, 'openai/gpt-oss-20b');
+    assert.equal(requests.at(-1).body.max_tokens, 1800);
     assert.equal(requests.at(-1).body.reasoning_effort, 'low');
     assert.equal(requests.at(-1).body.reasoning_format, 'hidden');
     assert.equal(JSON.stringify(result).includes('secret-value'), false);
@@ -125,6 +127,45 @@ test('proposes one atomic create-and-purchase action for an explicitly priced pr
   assert.match(systemPrompt, /create_product_and_purchase/u);
   assert.match(systemPrompt, /catalog creation and the purchase are applied atomically/u);
   assert.match(systemPrompt, /1–3 complete, concise sentences/u);
+});
+
+test('returns four individually confirmable exact sale cancellations with grounded reporting context', async () => {
+  let systemPrompt = '';
+  const actions = [
+    { type: 'void_sale', recordId: 'sale-record-0001' },
+    { type: 'void_sale', recordId: 'sale-record-0002' },
+    { type: 'void_sale', recordId: 'sale-record-0003' },
+    { type: 'void_sale', recordId: 'sale-record-0004' },
+  ];
+  const result = await merchantAgentReply({ AI: { run: async (_model, input) => {
+    systemPrompt = input.messages.find(message => message.role === 'system').content;
+    return { response: JSON.stringify({ type: 'plan', message: 'هذه أربع عمليات مقترحة للإلغاء؛ راجع كل سجل ووافق عليه منفرداً.', actions }) };
+  } } }, {
+    store: { display_name: 'متجر' }, summary: { recentSales: [{ id: 'sale-1', total_minor: 1200 }] },
+    stats: { revenue_minor: 1200 }, products: [{ product_id: 'product-1', name: 'قميص', stock_on_hand: 3 }],
+  }, 'راجع أربع عمليات بيع زائدة وأظهر لكل واحدة معرّفها قبل اقتراح الإلغاء');
+  assert.equal(result.proposedActions.length, 4);
+  assert.deepEqual(result.proposedActions, actions);
+  assert.equal(result.proposedActions.every(action => action.type === 'void_sale'), true);
+  assert.match(systemPrompt, /Dashboard metrics:/u);
+  assert.match(systemPrompt, /capped at 30 each/u);
+  assert.match(systemPrompt, /confirm each action separately/u);
+  assert.match(systemPrompt, /do not fabricate IDs/u);
+});
+
+test('rejects malformed or oversized multi-step plans instead of exposing unconfirmed actions', async () => {
+  const result = await merchantAgentReply({ AI: { run: async () => ({ response: JSON.stringify({
+    type: 'plan', message: 'خطة غير سليمة', actions: [
+      { type: 'adjust_stock', productId: 'product-1', delta: 1 },
+      { type: 'void_sale', recordId: 'sale-123' },
+      { type: 'update_product', productId: 'product-1', retailPriceMinor: 250 },
+      { type: 'archive_product', productId: 'product-1' },
+      { type: 'record_sale', items: [{ productId: 'product-1', quantity: 1, unitPriceMinor: 500 }] },
+    ],
+  }) }) } }, { store: { display_name: 'متجر' }, summary: {}, stats: {}, products: [] }, 'نفذ الخطة');
+  assert.equal(result.proposedActions, undefined);
+  assert.equal(result.proposedAction, undefined);
+  assert.match(result.message, /خطة غير سليمة/u);
 });
 
 test('uses the current Algiers time when the user supplies only a historical calendar date', async () => {
