@@ -323,7 +323,12 @@ try {
       await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(result) });
     });
     const merchantResponse = await merchantPage.goto(new URL('/s/qa-store', previewUrl).href, { waitUntil: 'networkidle', timeout: 45000 });
-    assert.equal(merchantResponse?.status(), 200, `${viewport.name}: private merchant workspace route loads`);
+    let merchantRouteDiagnostic = '';
+    if (merchantResponse?.status() !== 200) {
+      const responseBody = await merchantResponse?.text().catch(() => '') || '';
+      merchantRouteDiagnostic = `; finalUrl=${merchantResponse?.url()}; contentType=${merchantResponse?.headers()['content-type'] || 'unknown'}; body=${responseBody.slice(0, 500).replace(/\\s+/gu, ' ')}`;
+    }
+    assert.equal(merchantResponse?.status(), 200, `${viewport.name}: private merchant workspace route loads${merchantRouteDiagnostic}`);
     await merchantPage.locator('#authScreen').waitFor({ state: 'visible' });
     await merchantPage.locator('#authLanguage').selectOption('fr');
     await merchantPage.getByRole('heading', { name: 'Ravi de vous revoir' }).waitFor();
