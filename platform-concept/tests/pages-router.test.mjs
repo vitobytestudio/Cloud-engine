@@ -8,7 +8,7 @@ const staticNext = async incoming => new Response(`asset:${new URL(incoming.url)
 });
 
 test('Pages routes clean public paths to their existing static documents without private cache rules', async () => {
-  for (const [path, expected] of [['/about', '/about'], ['/terms/', '/terms'], ['/privacy', '/privacy']]) {
+  for (const [path, expected] of [['/about', '/about.html'], ['/terms/', '/terms.html'], ['/privacy', '/privacy.html']]) {
     let rewritten;
     const response = await onRequest({ request: request(path), env: {}, next: async req => {
       rewritten = new URL(req.url).pathname;
@@ -22,7 +22,7 @@ test('Pages routes clean public paths to their existing static documents without
 });
 
 test('Pages preserves private merchant and manager route protections while rewriting only safe reads', async () => {
-  for (const [path, expected] of [['/login', '/merchant-login'], ['/join/', '/merchant-signup'], ['/s/store-123/', '/merchant']]) {
+  for (const [path, expected] of [['/login', '/merchant-login.html'], ['/join/', '/merchant-signup.html'], ['/s/store-123/', '/merchant.html']]) {
     let rewritten;
     const response = await onRequest({ request: request(path), env: {}, next: async req => {
       rewritten = new URL(req.url).pathname;
