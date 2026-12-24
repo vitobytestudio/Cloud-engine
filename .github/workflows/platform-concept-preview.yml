@@ -112,7 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           bad_routes=''
-          for path in /company-pages.css /landing.css /company-pages.js /assets/js/landing.js /favicon.svg /about; do
+          for path in /company-pages.css /landing.css /company-pages.js /assets/js/landing.js /assets/producer-company-logo.jpg /assets/producer-company-mark.jpg /favicon.svg /about; do
             status=000
             for attempt in 1 2 3 4 5; do
               status=$(curl --location --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' "$PREVIEW_URL$path" || true)
@@ -123,6 +123,13 @@ jobs:
             if [[ "$status" != 200 ]]; then bad_routes+="$path:$status "; fi
           done
           [[ -z "$bad_routes" ]] || { echo "::error::Pages static route failures after retries: $bad_routes"; exit 1; }
+          for image in producer-company-logo producer-company-mark; do
+            image_path="/assets/${image}.jpg"
+            image_file="$RUNNER_TEMP/${image}.jpg"
+            image_type=$(curl --location --silent --show-error -o "$image_file" -w '%{content_type}' "$PREVIEW_URL$image_path")
+            image_bytes=$(wc -c < "$image_file")
+            [[ "$image_type" == image/jpeg && "$image_bytes" -gt 1024 ]] || { echo "::error::Pages image $image_path returned content-type $image_type and $image_bytes bytes; expected a JPEG asset."; exit 1; }
+          done
           health_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-pages-health.json" -w '%{http_code}' "$PREVIEW_URL/api/health")
           [[ "$health_status" == 200 ]] || { echo "::error::Pages-to-Worker health returned HTTP $health_status."; exit 1; }
           grep -q '"status":"ok"' "$RUNNER_TEMP/sayyer-pages-health.json"
