@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           projects=$(../water-shop-template/node_modules/.bin/wrangler pages project list --json)
-          if ! printf '%s' "$projects" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const projects=JSON.parse(input); process.exit(Array.isArray(projects) && projects.some(project=>project?.name === "sayyer-public-site") ? 0 : 1)'; then
+          if ! printf '%s' "$projects" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const projects=JSON.parse(input); process.exit(Array.isArray(projects) && projects.some(project=>project?.["Project Name"] === "sayyer-public-site") ? 0 : 1)'; then
             ../water-shop-template/node_modules/.bin/wrangler pages project create sayyer-public-site --production-branch main
           fi
       - name: Deploy Pages preview without changing the existing Worker site

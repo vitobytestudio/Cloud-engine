@@ -460,7 +460,7 @@ jobs:
           set -euo pipefail
           [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo '::error::Cloudflare deployment credentials are not configured.'; exit 1; }
           projects=$(npx --yes wrangler@4.173.1 pages project list --json)
-          if ! printf '%s' "$projects" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const projects=JSON.parse(input); process.exit(Array.isArray(projects) && projects.some(project=>project?.name === "sayyer-public-site") ? 0 : 1)'; then
+          if ! printf '%s' "$projects" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const projects=JSON.parse(input); process.exit(Array.isArray(projects) && projects.some(project=>project?.["Project Name"] === "sayyer-public-site") ? 0 : 1)'; then
             npx --yes wrangler@4.173.1 pages project create sayyer-public-site --production-branch main
           fi
       - name: Deploy only the Pages UI; leave the Worker, D1, and secrets untouched
