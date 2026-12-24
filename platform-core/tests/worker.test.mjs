@@ -570,6 +570,21 @@ test('enforces an atomic 250-message UTC daily AI cap per store for text and aud
       { role: 'user', content: 'سؤال سابق' }, { role: 'model', content: 'جواب سابق' },
       { role: 'user', content: 'سؤال أخير' },
     ]);
+    const longMessage = 'تقرير شامل عن حركة المبيعات والمشتريات والمخزون '.repeat(120).trimEnd();
+    assert.ok(longMessage.length > 1600 && longMessage.length < 8000);
+    const longMessageResponse = await worker.fetch(merchantRequest('/api/merchant/agent', 'POST', {
+      cookie: secondCookie, csrf: secondPayload.csrfToken, body: { message: longMessage },
+    }), env);
+    assert.equal(longMessageResponse.status, 200, await longMessageResponse.clone().text());
+    assert.equal((await longMessageResponse.json()).aiUsage.used, 2);
+    const forwardedLongMessage = providerBodies.at(-1).contents.at(-1).parts[0].text;
+    assert.equal(forwardedLongMessage.length, longMessage.length, 'the entire long message length reaches the provider');
+    assert.equal(forwardedLongMessage, longMessage, 'long message content is forwarded unchanged');
+    const oversizedMessage = await worker.fetch(merchantRequest('/api/merchant/agent', 'POST', {
+      cookie: secondCookie, csrf: secondPayload.csrfToken, body: { message: 'ع'.repeat(8001) },
+    }), env);
+    assert.equal(oversizedMessage.status, 400);
+    assert.deepEqual(await oversizedMessage.json(), { error: 'invalid_message' });
     const audioHistory = Buffer.from(JSON.stringify([
       { role: 'user', content: 'متى اشتريت القميص؟' },
       { role: 'assistant', content: 'ذكرت أن الشراء كان أمس.' },
@@ -581,14 +596,14 @@ test('enforces an atomic 250-message UTC daily AI cap per store for text and aud
     audioHeaders.set('X-Agent-History', audioHistory);
     const audioResponse = await worker.fetch(new Request(audioRequest, { headers: audioHeaders }), env);
     assert.equal(audioResponse.status, 200, await audioResponse.clone().text());
-    assert.equal((await audioResponse.json()).aiUsage.used, 2);
+    assert.equal((await audioResponse.json()).aiUsage.used, 3);
     assert.deepEqual(providerBodies.at(-1).contents.slice(0, 2).map(message => ({ role: message.role, content: message.parts[0].text })), [
       { role: 'user', content: 'متى اشتريت القميص؟' }, { role: 'model', content: 'ذكرت أن الشراء كان أمس.' },
     ]);
     assert.equal(sqlite.prepare('SELECT messages_used FROM merchant_ai_daily_usage WHERE store_id = ? AND usage_date = ?')
       .get(firstStoreId, usageDate).messages_used, 250);
     assert.equal(sqlite.prepare('SELECT messages_used FROM merchant_ai_daily_usage WHERE store_id = ? AND usage_date = ?')
-      .get(secondStoreId, usageDate).messages_used, 2);
+      .get(secondStoreId, usageDate).messages_used, 3);
   } finally {
     globalThis.fetch = originalFetch;
     db.close();

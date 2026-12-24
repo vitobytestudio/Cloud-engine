@@ -1040,8 +1040,8 @@ async function api(request, env, pathname) {
   }
   if (pathname === '/api/merchant/agent' && request.method === 'POST') {
     if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
-    const body = await readJson(request, 16_000);
-    const question = cleanText(body?.message, 1, 1600);
+    const body = await readJson(request, 64_000);
+    const question = cleanText(body?.message, 1, 8000);
     if (!question) return json({ error: 'invalid_message' }, 400);
     const history = safeAgentHistory(body.history);
     try {
