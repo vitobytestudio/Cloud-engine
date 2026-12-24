@@ -155,11 +155,13 @@ export async function recordD1InvoiceBatch(db, tenantId, actorId, input) {
 
 export async function listD1CompactInvoices(db, tenantId, limit = 200) {
   const batches = await db.prepare(`SELECT json_extract(i.value, '$.invoiceId') AS invoice_id,
-      json_extract(i.value, '$.type') AS type, i.value AS invoice_json, b.created_at,
+      json_extract(i.value, '$.type') AS type, i.value AS invoice_json, b.created_at, n.invoice_number,
       CASE WHEN v.invoice_id IS NULL THEN 0 ELSE 1 END AS is_voided
     FROM tenant_invoice_batches b, json_each(b.payload_json, '$.invoices') i
     LEFT JOIN tenant_invoice_voids v ON v.tenant_id = b.tenant_id
       AND v.invoice_id = json_extract(i.value, '$.invoiceId')
+    LEFT JOIN tenant_invoice_numbers n ON n.tenant_id = b.tenant_id
+      AND n.invoice_id = json_extract(i.value, '$.invoiceId')
     WHERE b.tenant_id = ? ORDER BY b.created_at DESC, CAST(i.key AS INTEGER) DESC LIMIT ?`)
     .bind(tenantId, limit).all();
   return (batches.results || []).map(row => {
@@ -174,7 +176,7 @@ export async function listD1CompactInvoices(db, tenantId, limit = 200) {
     return { ...(isSale ? { sale_id: invoice.invoiceId, customer_type: invoice.customerType || 'retail' }
       : { purchase_id: invoice.invoiceId, supplier_name: invoice.supplierName }),
       status: row.is_voided ? 'voided' : (isSale ? 'completed' : 'received'), currency: invoice.currency || 'DZD',
-      occurred_at: invoice.occurredAt, total_minor: total, items, _compact: true };
+      occurred_at: invoice.occurredAt, invoice_number: row.invoice_number || null, total_minor: total, items, _compact: true };
   });
 }
 

@@ -482,19 +482,21 @@ async function loadWorkspace(env, session) {
     db.prepare(`SELECT product_id, sku, name, description, unit_code, currency,
         retail_price_minor, wholesale_price_minor, cost_price_minor, stock_on_hand, active, updated_at
       FROM products WHERE tenant_id = ?1 AND active = 1 ORDER BY updated_at DESC LIMIT 1000`).bind(id).all(),
-    db.prepare(`SELECT s.sale_id, s.status, s.customer_type, s.currency, s.occurred_at,
+    db.prepare(`SELECT s.sale_id, n.invoice_number, s.status, s.customer_type, s.currency, s.occurred_at,
         COALESCE(SUM(i.quantity * i.unit_price_minor), 0) AS total_minor,
         (SELECT json_group_array(json_object('productId', si.product_id, 'name', si.product_name_snapshot,
           'quantity', si.quantity, 'unitPriceMinor', si.unit_price_minor, 'unitCostMinor', si.unit_cost_minor)) FROM sale_items si
           WHERE si.tenant_id = s.tenant_id AND si.sale_id = s.sale_id) AS items_json
       FROM sales s LEFT JOIN sale_items i ON i.tenant_id = s.tenant_id AND i.sale_id = s.sale_id
+      LEFT JOIN tenant_invoice_numbers n ON n.tenant_id = s.tenant_id AND n.invoice_id = s.sale_id
       WHERE s.tenant_id = ?1 GROUP BY s.sale_id ORDER BY s.occurred_at DESC LIMIT 200`).bind(id).all(),
-    db.prepare(`SELECT p.purchase_id, p.supplier_name, p.status, p.currency, p.occurred_at,
+    db.prepare(`SELECT p.purchase_id, n.invoice_number, p.supplier_name, p.status, p.currency, p.occurred_at,
         COALESCE(SUM(i.quantity * i.unit_cost_minor), 0) AS total_minor,
         (SELECT json_group_array(json_object('productId', pi.product_id, 'name', pi.product_name_snapshot,
           'quantity', pi.quantity, 'unitCostMinor', pi.unit_cost_minor)) FROM purchase_items pi
           WHERE pi.tenant_id = p.tenant_id AND pi.purchase_id = p.purchase_id) AS items_json
       FROM purchases p LEFT JOIN purchase_items i ON i.tenant_id = p.tenant_id AND i.purchase_id = p.purchase_id
+      LEFT JOIN tenant_invoice_numbers n ON n.tenant_id = p.tenant_id AND n.invoice_id = p.purchase_id
       WHERE p.tenant_id = ?1 GROUP BY p.purchase_id ORDER BY p.occurred_at DESC LIMIT 200`).bind(id).all(),
     listD1CompactInvoices(db, id, 200),
   ]);

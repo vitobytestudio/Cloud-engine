@@ -67,6 +67,11 @@ test('D1 compact invoice batches commit atomically, acknowledge exact retries, a
     assert.match(sqlite.prepare('SELECT batch_write_token FROM tenant_state WHERE tenant_id = ?').get(tenantId).batch_write_token, /^[0-9a-f-]{36}$/u);
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM tenant_batch_write_guards WHERE tenant_id = ?').get(tenantId).n, 0);
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM tenant_invoice_batches WHERE tenant_id = ?').get(tenantId).n, 1);
+    assert.equal(sqlite.prepare('SELECT invoice_number FROM tenant_invoice_numbers WHERE tenant_id = ? AND invoice_id = ?')
+      .get(tenantId, 'sale_00000001').invoice_number, '001/2026',
+    'the first compact sale receives a tenant-wide annual invoice number');
+    assert.equal((await listD1CompactInvoices(db, tenantId))[0].invoice_number, '001/2026',
+      'invoice list responses expose the assigned number without changing the internal ID');
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM sales WHERE tenant_id = ?').get(tenantId).n, 0,
       'new invoice headers are not duplicated into legacy normalized tables');
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM sale_items WHERE tenant_id = ?').get(tenantId).n, 0,
@@ -117,6 +122,9 @@ test('D1 compact invoice batches commit atomically, acknowledge exact retries, a
     purchase.items[0].unitPriceMinor = 250;
     const purchaseResult = await recordD1InvoiceBatch(db, tenantId, actorId, input(2, 'purchaseone', [purchase]));
     assert.equal(purchaseResult.revision, 3);
+    assert.equal(sqlite.prepare('SELECT invoice_number FROM tenant_invoice_numbers WHERE tenant_id = ? AND invoice_id = ?')
+      .get(tenantId, 'purchase_000001').invoice_number, '002/2026',
+    'compact purchases share the sales sequence for the invoice year');
     const purchasedProduct = sqlite.prepare('SELECT stock_on_hand, cost_price_minor FROM products WHERE tenant_id = ? AND product_id = ?')
       .get(tenantId, 'product_0001');
     assert.equal(purchasedProduct.stock_on_hand, 12);

@@ -1293,7 +1293,7 @@ function createTableRow(table, record) {
     const actions = document.createElement('td');
     actions.append(...createInventoryActionButtons(record)); row.append(actions);
   } else if (table === 'sales') {
-    addTextCell(String(record.sale_id || '').slice(0, 8));
+    addTextCell(record.localPending ? 'بعد المزامنة' : record.invoice_number || '—');
     row.append(operationItemsCell(record));
     addTextCell(record.localPending ? 'محفوظة محلياً · تنتظر المزامنة' : record.localPendingVoid ? 'الإلغاء محفوظ محلياً · ينتظر المزامنة' : record.status === 'completed' ? 'مكتملة' : 'ملغاة');
     addTextCell(money(record.total_minor, record.currency));
@@ -1306,7 +1306,7 @@ function createTableRow(table, record) {
     } else actionCell.textContent = '—';
     row.append(actionCell);
   } else if (table === 'purchases') {
-    addTextCell(String(record.purchase_id || '').slice(0, 8)); addTextCell(record.supplier_name || '—');
+    addTextCell(record.localPending ? 'بعد المزامنة' : record.invoice_number || '—'); addTextCell(record.supplier_name || '—');
     row.append(operationItemsCell(record));
     addTextCell(record.localPending ? 'محفوظة محلياً · تنتظر المزامنة' : record.localPendingVoid ? 'الإلغاء محفوظ محلياً · ينتظر المزامنة' : record.status === 'received' ? 'مستلمة' : 'ملغاة');
     addTextCell(money(record.total_minor, record.currency));
@@ -1700,7 +1700,8 @@ function setPosReceiptSyncState(pending, blocked = false) {
     : (locale === 'en' ? 'Inventory was updated after the server confirmed the invoice.' : locale === 'fr' ? 'Le stock a été mis à jour après confirmation du serveur.' : 'تم تحديث المخزون بعد تأكيد التسجيل.');
 }
 function renderPosSavedReceipt(action, result, pending = Boolean(result.queued)) {
-  $('#posReceiptId').textContent = String(result.recordId || '').slice(0, 8) || '—';
+  const savedSale = (tableRecords.sales || []).find(record => record.sale_id === result.recordId);
+  $('#posReceiptId').textContent = pending ? 'بعد المزامنة' : savedSale?.invoice_number || '—';
   setPosReceiptSyncState(pending, result.blocked);
   posPendingReceipt = pending ? { invoiceId: result.recordId, action } : null;
   $('#posReceiptDate').textContent = formatPosDate(new Date(action.occurredAt));

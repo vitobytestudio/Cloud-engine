@@ -19,6 +19,7 @@ const tenantMigration3 = await readFile(new URL('../database/tenant-shard-migrat
 const tenantMigration4 = await readFile(new URL('../database/tenant-shard-migrations/0004_batch_write_fence_on_tenant_state.sql', import.meta.url), 'utf8');
 const tenantMigration5 = await readFile(new URL('../database/tenant-shard-migrations/0005_remove_unused_void_time_index.sql', import.meta.url), 'utf8');
 const tenantMigration6 = await readFile(new URL('../database/tenant-shard-migrations/0006_merchant_action_idempotency.sql', import.meta.url), 'utf8');
+const tenantMigration7 = await readFile(new URL('../database/tenant-shard-migrations/0007_annual_invoice_numbers.sql', import.meta.url), 'utf8');
 const control = new DatabaseSync(':memory:');
 const data = new DatabaseSync(':memory:');
 const tenantSnapshot = new DatabaseSync(':memory:');
@@ -46,6 +47,7 @@ data.exec(tenantMigration3);
 data.exec(tenantMigration4);
 data.exec(tenantMigration5);
 data.exec(tenantMigration6);
+data.exec(tenantMigration7);
 tenantSnapshot.exec(tenantSql);
 legacyTenant.exec(tenantMigration);
 legacyTenant.prepare('INSERT INTO tenant_state (tenant_id) VALUES (?)').run('legacy-tenant-0001');
@@ -60,13 +62,20 @@ legacyTenant.exec(tenantMigration3);
 legacyTenant.exec(tenantMigration4);
 legacyTenant.exec(tenantMigration5);
 legacyTenant.exec(tenantMigration6);
+const historicalBatch = JSON.stringify({ version: 1, tenantId: 'legacy-tenant-0001', invoices: [
+  { invoiceId: 'legacy-batch-sale-0001', type: 'sale', occurredAt: '2026-11-28T12:00:00.000Z' },
+] });
+legacyTenant.prepare(`INSERT INTO tenant_invoice_batches
+  (tenant_id, batch_id, request_id, request_hash, base_revision, invoice_count, payload_json, payload_bytes)
+  VALUES (?, ?, ?, ?, 0, 1, ?, ?)`).run('legacy-tenant-0001', 'legacy-batch-0001', 'legacy-request-batch-0001', 'b'.repeat(64), historicalBatch, Buffer.byteLength(historicalBatch));
+legacyTenant.exec(tenantMigration7);
 
 assert.deepEqual(control.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
   ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008', 'control-plane-0009']);
 assert.deepEqual(migratedControl.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
   ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008', 'control-plane-0009']);
 assert.deepEqual(data.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version),
-  ['tenant-shard-0001', 'tenant-shard-0002', 'tenant-shard-0003', 'tenant-shard-0004', 'tenant-shard-0005', 'tenant-shard-0006']);
+  ['tenant-shard-0001', 'tenant-shard-0002', 'tenant-shard-0003', 'tenant-shard-0004', 'tenant-shard-0005', 'tenant-shard-0006', 'tenant-shard-0007']);
 assert.deepEqual(
   data.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != 'tenant_state' ORDER BY type, name").all(),
   tenantSnapshot.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != 'tenant_state' ORDER BY type, name").all(),
@@ -81,8 +90,14 @@ assert.equal(legacyTenant.prepare('SELECT COUNT(*) AS n FROM sales WHERE tenant_
   'the invoice-batch migration preserves legacy sales');
 assert.equal(legacyTenant.prepare('SELECT stock_on_hand FROM products WHERE tenant_id = ? AND product_id = ?').get('legacy-tenant-0001', 'legacy-product-01').stock_on_hand, 9,
   'the invoice-batch migration preserves legacy product stock');
-assert.equal(legacyTenant.prepare('SELECT COUNT(*) AS n FROM tenant_invoice_batches').get().n, 0,
-  'the additive migration does not rewrite legacy invoices into batch storage');
+assert.equal(legacyTenant.prepare('SELECT COUNT(*) AS n FROM tenant_invoice_batches').get().n, 1,
+  'the additive migration preserves the original compact invoice batch');
+assert.equal(legacyTenant.prepare('SELECT invoice_number FROM tenant_invoice_numbers WHERE tenant_id = ? AND invoice_id = ?')
+  .get('legacy-tenant-0001', 'legacy-batch-sale-0001').invoice_number, '001/2026',
+  'the numbering migration assigns numbers to historical invoices in compact JSON batches');
+assert.equal(legacyTenant.prepare('SELECT invoice_number FROM tenant_invoice_numbers WHERE tenant_id = ? AND invoice_id = ?')
+  .get('legacy-tenant-0001', 'legacy-sale-0001').invoice_number, '002/2026',
+  'historical relational invoices share the same date-ordered annual sequence');
 assert.equal(control.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 15, 'control-plane creates the expected fifteen tables');
 assert.deepEqual(
   migratedControl.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all(),
@@ -94,7 +109,7 @@ assert.equal(migratedControl.prepare("SELECT dflt_value FROM pragma_table_info('
 assert.equal(migratedControl.prepare('SELECT backend FROM data_shards WHERE shard_key = ?').get('legacy-shard').backend, 'd1', 'existing shards stay on D1 after migration');
 assert.equal(migratedControl.prepare('SELECT binding_name FROM data_shards WHERE shard_key = ?').get('legacy-shard').binding_name, 'TENANT_DATA_DB', 'existing D1 shard assignments keep the primary binding');
 assert.equal(migratedControl.prepare('PRAGMA foreign_key_check').all().length, 0);
-assert.equal(data.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 14, 'tenant shard creates the expected fourteen tables');
+assert.equal(data.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 16, 'tenant shard creates the expected sixteen tables');
 assert.equal(control.prepare('SELECT role FROM admin_accounts WHERE admin_id = ?').get('platform-owner').role, 'owner');
 control.prepare('INSERT INTO data_shards (shard_key, state) VALUES (?, ?)').run('tenant-shard-01', 'ready');
 control.prepare('INSERT INTO data_shards (shard_key, state, backend) VALUES (?, ?, ?)').run('postgres-shard-01', 'ready', 'postgres');
@@ -141,6 +156,14 @@ assert.equal(data.prepare('SELECT name FROM products WHERE tenant_id = ? AND pro
 const insertSale = data.prepare(`INSERT INTO sales (tenant_id, sale_id, occurred_at, idempotency_key)
   VALUES (?, ?, '2026-11-29T12:00:00.000Z', ?)`);
 insertSale.run('tenant_alpha_0001', 'sale-1', 'request-alpha-00000001');
+const invoiceNumber = (id) => data.prepare('SELECT invoice_number FROM tenant_invoice_numbers WHERE tenant_id = ? AND invoice_id = ?').get('tenant_alpha_0001', id)?.invoice_number;
+assert.equal(invoiceNumber('sale-1'), '001/2026', 'new relational invoices get the next annual sequence automatically');
+data.prepare(`INSERT INTO sales (tenant_id, sale_id, occurred_at, idempotency_key)
+  VALUES (?, ?, ?, ?)`).run('tenant_alpha_0001', 'annual-sale-2027', '2026-12-31T23:30:00.000Z', 'request-annual-sale-2027');
+data.prepare(`INSERT INTO purchases (tenant_id, purchase_id, supplier_name, occurred_at, idempotency_key)
+  VALUES (?, ?, ?, ?, ?)`).run('tenant_alpha_0001', 'annual-purchase-2027', 'Supplier', '2027-01-01T00:30:00+01:00', 'request-annual-purchase-2027');
+assert.equal(invoiceNumber('annual-sale-2027'), '001/2027', 'annual sequence resets using the Algiers-local year boundary');
+assert.equal(invoiceNumber('annual-purchase-2027'), '002/2027', 'sales and purchases share one annual sequence');
 const insertSaleItem = data.prepare(`INSERT INTO sale_items
   (tenant_id, sale_id, line_number, product_id, product_name_snapshot, quantity, unit_price_minor)
   VALUES (?, ?, ?, ?, ?, 2, 8000)`);
