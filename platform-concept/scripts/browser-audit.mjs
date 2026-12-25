@@ -432,6 +432,10 @@ try {
     assert.equal(auditDebts[0].payments.length, 2, `${viewport.name}: both partial payments remain in the history`);
     assert.equal(await merchantPage.locator('#debtsView .debt-payment-button').count(), 0,
       `${viewport.name}: fully settled debts no longer offer payment collection`);
+    if (viewport.width <= 700) {
+      await merchantPage.locator('#menuButton').click();
+      await merchantPage.locator('#merchantSidebar.open').waitFor({ state: 'visible' });
+    }
     await merchantPage.locator('.nav-item[data-view="overview"]').click();
     const samePasswordOfflineAuth = await merchantPage.locator('#offlinePassword').count() > 0;
     if (samePasswordOfflineAuth) {
