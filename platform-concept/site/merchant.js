@@ -10,6 +10,7 @@ let mediaRecorder = null;
 let stopVoiceRecording = null;
 let pendingAudioDraft = null;
 let currentView = 'overview';
+let merchantDebts = [];
 let workspaceProducts = [];
 let offlineMode = false;
 let explicitLoginPending = false;
@@ -1775,17 +1776,161 @@ function setOperationType() {
     input.closest('label').firstChild.textContent = purchase ? 'تكلفة الوحدة بالدينار' : 'سعر الوحدة بالدينار';
   });
 }
+function debtText(key) {
+  const locale = window.MerchantI18n?.locale || 'ar';
+  const copy = {
+    ar: { loading: 'جارٍ تحميل الديون…', empty: 'لا توجد ديون مسجلة. أضف أول مستحق من النموذج أعلاه.', offline: 'تحتاج متابعة الديون إلى اتصال بالإنترنت؛ لم يتغير أي سجل.', loadError: 'تعذّر تحميل الديون. حاول التحديث.', saved: 'تم حفظ الدين بأمان.', paymentSaved: 'تم تسجيل الدفعة وتحديث الرصيد.', saving: 'جارٍ الحفظ…', paying: 'جارٍ تسجيل الدفعة…', paid: 'مسدّد', overdue: 'متأخر', open: 'مفتوح', due: 'يستحق', noDue: 'بلا تاريخ استحقاق', payments: 'سجل الدفعات', payment: 'تسجيل دفعة', cancel: 'إلغاء', requestError: 'تعذّر حفظ العملية. تحقق من الاتصال وحاول مجدداً.', invalidAmount: 'أدخل مبلغاً صحيحاً أكبر من صفر.', paymentConflict: 'المبلغ أكبر من الرصيد المتبقي أو تم تحديث الدين؛ حدّث القائمة.', idempotency: 'لم تُكرر العملية؛ حدّث القائمة للتحقق من نتيجتها.' },
+    en: { loading: 'Loading debts…', empty: 'No debts yet. Add the first receivable above.', offline: 'Debt tracking requires an internet connection; no record was changed.', loadError: 'Could not load debts. Try refreshing.', saved: 'Debt saved securely.', paymentSaved: 'Payment recorded and balance updated.', saving: 'Saving…', paying: 'Recording payment…', paid: 'Paid', overdue: 'Overdue', open: 'Open', due: 'Due', noDue: 'No due date', payments: 'Payment history', payment: 'Record payment', cancel: 'Cancel', requestError: 'Could not save. Check your connection and try again.', invalidAmount: 'Enter a valid amount greater than zero.', paymentConflict: 'Amount exceeds the remaining balance or the debt changed; refresh the list.', idempotency: 'The operation was not duplicated; refresh to check its result.' },
+    fr: { loading: 'Chargement des dettes…', empty: 'Aucune dette. Ajoutez la première créance ci-dessus.', offline: 'Le suivi des dettes nécessite une connexion ; aucun enregistrement n’a changé.', loadError: 'Impossible de charger les dettes. Actualisez.', saved: 'Dette enregistrée en toute sécurité.', paymentSaved: 'Paiement enregistré et solde mis à jour.', saving: 'Enregistrement…', paying: 'Enregistrement du paiement…', paid: 'Réglée', overdue: 'En retard', open: 'Ouverte', due: 'Échéance', noDue: 'Sans échéance', payments: 'Historique des paiements', payment: 'Enregistrer un paiement', cancel: 'Annuler', requestError: 'Impossible d’enregistrer. Vérifiez la connexion et réessayez.', invalidAmount: 'Saisissez un montant valide supérieur à zéro.', paymentConflict: 'Le montant dépasse le solde ou la dette a changé ; actualisez la liste.', idempotency: 'L’opération n’a pas été dupliquée ; actualisez pour vérifier.' },
+  };
+  return copy[locale]?.[key] || copy.ar[key];
+}
+function parseDzdInput(value) {
+  const normalized = String(value || '').trim().replace(',', '.');
+  if (!/^\d{1,10}(?:\.\d{1,2})?$/u.test(normalized)) return null;
+  const amount = Number(normalized);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) return null;
+  return Math.round(amount * 100);
+}
+function formatDebtDate(value) {
+  if (!value) return '';
+  const date = new Date(value.length === 10 ? `${value}T12:00:00` : value);
+  if (!Number.isFinite(date.getTime())) return '';
+  return new Intl.DateTimeFormat(dashboardLocale(), { dateStyle: 'medium' }).format(date);
+}
+function debtIsOverdue(debt) {
+  if (!debt.dueAt || debt.remainingMinor <= 0) return false;
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  return debt.dueAt < today;
+}
+function debtStatus(debt) {
+  const status = document.createElement('span');
+  const overdue = debtIsOverdue(debt);
+  status.className = `debt-status${debt.status === 'paid' ? ' is-paid' : overdue ? ' is-overdue' : ''}`;
+  status.textContent = debt.status === 'paid' ? debtText('paid') : overdue ? debtText('overdue') : debtText('open');
+  return status;
+}
+function openDebtPayment(debt) {
+  if (offlineMode || !navigator.onLine) return toast(debtText('offline'), true);
+  const dialog = $('#debtPaymentDialog');
+  const form = $('#debtPaymentForm');
+  form.elements.debtId.value = debt.debtId;
+  form.elements.amountDzd.max = String((debt.remainingMinor / 100).toFixed(2));
+  form.elements.amountDzd.value = '';
+  $('#debtPaymentContext').textContent = `${debt.debtorName} · ${debtText('open')}: ${money(debt.remainingMinor)}`;
+  $('#debtPaymentError').hidden = true;
+  dialog.showModal();
+  form.elements.amountDzd.focus();
+}
+function debtPaymentHistory(debt) {
+  const details = document.createElement('details');
+  details.className = 'debt-history';
+  const summary = document.createElement('summary');
+  summary.textContent = `${debtText('payments')} (${debt.payments.length})`;
+  details.append(summary);
+  if (debt.payments.length) {
+    const list = document.createElement('ul');
+    for (const payment of debt.payments) {
+      const item = document.createElement('li');
+      item.textContent = `${formatDebtDate(payment.receivedAt)} · ${money(payment.amountMinor)}`;
+      list.append(item);
+    }
+    details.append(list);
+  }
+  return details;
+}
+function makeDebtCell(text, className = '') {
+  const cell = document.createElement('td');
+  if (className) cell.className = className;
+  cell.textContent = text;
+  return cell;
+}
+function debtActionControls(debt) {
+  const controls = document.createElement('div');
+  controls.className = 'debt-actions';
+  if (debt.remainingMinor > 0) {
+    const paymentButton = document.createElement('button');
+    paymentButton.type = 'button'; paymentButton.className = 'debt-payment-button';
+    paymentButton.textContent = debtText('payment');
+    paymentButton.addEventListener('click', () => openDebtPayment(debt));
+    controls.append(paymentButton);
+  }
+  controls.append(debtPaymentHistory(debt));
+  return controls;
+}
+function renderMerchantDebts() {
+  const rows = $('#debtsRows'), cards = $('#debtsMobileList');
+  if (!rows || !cards) return;
+  rows.replaceChildren(); cards.replaceChildren();
+  const open = merchantDebts.filter(debt => debt.remainingMinor > 0);
+  $('#debtsOutstanding').textContent = money(open.reduce((sum, debt) => sum + debt.remainingMinor, 0));
+  $('#debtsOpenCount').textContent = new Intl.NumberFormat(dashboardLocale()).format(open.length);
+  $('#debtsOverdueCount').textContent = new Intl.NumberFormat(dashboardLocale()).format(open.filter(debtIsOverdue).length);
+  $('#debtsEmpty').hidden = merchantDebts.length > 0;
+  for (const debt of merchantDebts) {
+    const person = document.createElement('div'); person.className = 'debt-person';
+    const name = document.createElement('strong'); name.textContent = debt.debtorName;
+    person.append(name);
+    if (debt.debtorPhone) { const phone = document.createElement('small'); phone.textContent = debt.debtorPhone; person.append(phone); }
+    if (debt.note) { const note = document.createElement('small'); note.className = 'debt-secondary'; note.textContent = debt.note; person.append(note); }
+    const due = document.createElement('div'); due.className = 'debt-person';
+    due.append(debtStatus(debt));
+    const dueDate = document.createElement('small'); dueDate.className = 'debt-secondary';
+    dueDate.textContent = debt.dueAt ? `${debtText('due')}: ${formatDebtDate(debt.dueAt)}` : debtText('noDue'); due.append(dueDate);
+    const row = document.createElement('tr');
+    const personCell = document.createElement('td'); personCell.append(person);
+    const originalCell = makeDebtCell(money(debt.amountMinor), 'debt-amount');
+    const paidCell = makeDebtCell(money(debt.paidMinor), 'debt-amount debt-paid');
+    const remainingCell = makeDebtCell(money(debt.remainingMinor), 'debt-amount remaining');
+    const dueCell = document.createElement('td'); dueCell.append(due);
+    const actionsCell = document.createElement('td'); actionsCell.append(debtActionControls(debt));
+    row.append(personCell, originalCell, paidCell, remainingCell, dueCell, actionsCell); rows.append(row);
+
+    const card = document.createElement('article'); card.className = 'debt-mobile-card';
+    const cardHead = document.createElement('div'); cardHead.className = 'debt-mobile-card-head';
+    cardHead.append(person.cloneNode(true), debtStatus(debt));
+    const values = document.createElement('div'); values.className = 'debt-mobile-card-grid';
+    for (const [label, value, extraClass] of [
+      [dashboardLocale() === 'en' ? 'Original' : dashboardLocale() === 'fr' ? 'Montant initial' : 'الأصل', money(debt.amountMinor), ''],
+      [dashboardLocale() === 'en' ? 'Paid' : dashboardLocale() === 'fr' ? 'Payé' : 'المسدّد', money(debt.paidMinor), 'debt-paid'],
+      [dashboardLocale() === 'en' ? 'Remaining' : dashboardLocale() === 'fr' ? 'Restant' : 'المتبقي', money(debt.remainingMinor), 'remaining'],
+      [debtText('due'), debt.dueAt ? formatDebtDate(debt.dueAt) : debtText('noDue'), ''],
+    ]) {
+      const entry = document.createElement('div'), caption = document.createElement('span'), amount = document.createElement('strong');
+      caption.textContent = label; amount.textContent = value; if (extraClass) amount.className = extraClass; entry.append(caption, amount); values.append(entry);
+    }
+    card.append(cardHead, values, debtActionControls(debt)); cards.append(card);
+  }
+}
+async function loadMerchantDebts() {
+  $('#debtsListStatus').textContent = debtText('loading');
+  if (offlineMode || !navigator.onLine) {
+    $('#debtsListStatus').textContent = debtText('offline');
+    return;
+  }
+  try {
+    const response = await request('/api/merchant/debts');
+    if (!response.ok) throw new Error('debts_unavailable');
+    const result = await response.json();
+    merchantDebts = Array.isArray(result.debts) ? result.debts : [];
+    renderMerchantDebts();
+    $('#debtsListStatus').textContent = '';
+  } catch {
+    $('#debtsListStatus').textContent = debtText('loadError');
+  }
+}
 function selectView(view) {
   currentView = view;
   window.scrollTo(0, 0);
   const sectionView = view === 'products' ? 'inventory' : view;
   for (const section of document.querySelectorAll('.view-section')) section.hidden = section.id !== `${sectionView}View`;
   for (const button of document.querySelectorAll('.nav-item')) button.classList.toggle('active', button.dataset.view === view);
-  const labels = { overview: 'نظرة عامة', sale: 'تسجيل عملية', history: 'سجل المبيعات', analytics: 'التقارير والتحليلات', products: 'المنتجات والأسعار', purchases: 'المشتريات والمخزون', agent: 'وكيل سير' };
+  const labels = { overview: 'نظرة عامة', sale: 'تسجيل عملية', history: 'سجل المبيعات', debts: 'الديون المستحقة', analytics: 'التقارير والتحليلات', products: 'المنتجات والأسعار', purchases: 'المشتريات والمخزون', agent: 'وكيل سير' };
   $('#crumbView').textContent = labels[view] || labels.overview;
   $('#merchantSidebar').classList.remove('open'); $('#mobileBackdrop').hidden = true;
   if (view === 'agent') $('#agentMessage').focus();
   if (view === 'analytics') void loadAnalyticsRange(selectedAnalyticsRange);
+  if (view === 'debts') void loadMerchantDebts();
   if (view === 'purchases' && !$('#posPurchaseMode').hidden) setOperationType();
 }
 let workspaceSales = [];
@@ -2594,6 +2739,59 @@ $('#logoutButton').addEventListener('click', async () => {
   csrfToken = ''; location.reload();
 });
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => selectView(button.dataset.view)));
+$('#debtsRefreshButton').addEventListener('click', () => void loadMerchantDebts());
+$('#debtCreateForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector('button[type="submit"]');
+  const amountMinor = parseDzdInput(form.elements.amountDzd.value);
+  if (!amountMinor) return toast(debtText('invalidAmount'), true);
+  if (offlineMode || !navigator.onLine) return toast(debtText('offline'), true);
+  submit.disabled = true;
+  $('#debtFormStatus').textContent = debtText('saving');
+  try {
+    const response = await request('/api/merchant/debts', { method: 'POST', body: {
+      requestId: crypto.randomUUID(), debtorName: form.elements.debtorName.value.trim(),
+      debtorPhone: form.elements.debtorPhone.value.trim(), amountMinor,
+      dueAt: form.elements.dueAt.value || '', note: form.elements.note.value.trim(),
+    } });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'debt_create_failed');
+    form.reset();
+    $('#debtFormStatus').textContent = debtText('saved');
+    await loadMerchantDebts();
+  } catch (error) {
+    $('#debtFormStatus').textContent = error.message === 'idempotency_key_reused' ? debtText('idempotency') : debtText('requestError');
+  } finally { submit.disabled = false; }
+});
+$('#debtPaymentForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector('button[type="submit"]');
+  const amountMinor = parseDzdInput(form.elements.amountDzd.value);
+  if (!amountMinor) { $('#debtPaymentError').textContent = debtText('invalidAmount'); $('#debtPaymentError').hidden = false; return; }
+  if (offlineMode || !navigator.onLine) { $('#debtPaymentError').textContent = debtText('offline'); $('#debtPaymentError').hidden = false; return; }
+  const debtId = form.elements.debtId.value;
+  submit.disabled = true;
+  $('#debtPaymentError').hidden = true;
+  try {
+    const response = await request(`/api/merchant/debts/${encodeURIComponent(debtId)}/payments`, { method: 'POST', body: {
+      requestId: crypto.randomUUID(), amountMinor,
+    } });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'debt_payment_failed');
+    $('#debtPaymentDialog').close();
+    form.reset();
+    await loadMerchantDebts();
+    toast(debtText('paymentSaved'));
+  } catch (error) {
+    $('#debtPaymentError').textContent = error.message === 'payment_exceeds_balance' ? debtText('paymentConflict')
+      : error.message === 'idempotency_key_reused' ? debtText('idempotency') : debtText('requestError');
+    $('#debtPaymentError').hidden = false;
+  } finally { submit.disabled = false; }
+});
+$('#debtPaymentClose').addEventListener('click', () => $('#debtPaymentDialog').close());
+$('#debtPaymentCancel').addEventListener('click', () => $('#debtPaymentDialog').close());
 document.querySelectorAll('.record-pager [data-page-direction]').forEach(button => button.addEventListener('click', () => {
   const pager = button.closest('.record-pager');
   const table = pager.dataset.table;
@@ -2603,6 +2801,7 @@ document.querySelectorAll('.record-pager [data-page-direction]').forEach(button 
 }));
 window.addEventListener('merchant:languagechange', () => {
   if (!$('#merchantApp').hidden) void loadOverview();
+  if (currentView === 'debts') renderMerchantDebts();
   void updateInvoiceOutboxStatus();
 });
 document.querySelectorAll('[data-analytics-range]').forEach(button => button.addEventListener('click', () => void loadAnalyticsRange(button.dataset.analyticsRange)));

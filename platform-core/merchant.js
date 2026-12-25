@@ -4,6 +4,7 @@ import { D1InvoiceBatchError, listD1CompactInvoices, recordD1InvoiceBatch, summa
   trendD1CompactInvoices, voidD1CompactInvoice } from './database/invoice-batch-d1.js';
 import { MAX_DISTINCT_PRODUCTS_PER_BATCH, MAX_INVOICES_PER_BATCH } from './database/invoice-batch.js';
 import { d1TenantWritesAllowed } from './database/d1-write-budget.js';
+import { createD1MerchantDebt, listD1MerchantDebts, recordD1MerchantDebtPayment } from './database/debts-d1.js';
 import { getPromotionEndTime, resolveMerchantAccess } from './subscription-access.js';
 import { applyD1MerchantAction, MerchantActionError } from './database/merchant-action-d1.js';
 import {
@@ -958,6 +959,70 @@ async function applyAgentAction(request, env, session) {
   return json({ ok: true, action: 'inventory.adjusted', stock: prior.stock_on_hand + action.delta });
 }
 
+async function listMerchantDebts(env, session) {
+  try {
+    const keyring = fieldKeyringFromEnv(env);
+    const result = await listD1MerchantDebts(await tenantD1DatabaseForStore(env, session.store), session.store, keyring);
+    return json(result);
+  } catch { return json({ error: 'debts_unavailable' }, 503); }
+}
+
+function validDebtDueDate(value) {
+  if (value === null) return true;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+async function createMerchantDebt(request, env, session) {
+  if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
+  const body = await readJson(request, 4096);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'invalid_debt' }, 400);
+  const debtorName = cleanText(body.debtorName, 2, 120);
+  const debtorPhone = body.debtorPhone === undefined || body.debtorPhone === '' ? null : cleanText(body.debtorPhone, 6, 32);
+  const phoneDigits = debtorPhone?.replace(/\D/gu, '') || '';
+  const note = body.note === undefined || body.note === '' ? null : cleanText(body.note, 1, 500);
+  const dueAt = body.dueAt === undefined || body.dueAt === '' ? null : body.dueAt;
+  const amountMinor = body.amountMinor;
+  const requestId = body.requestId;
+  const validDueAt = validDebtDueDate(dueAt);
+  if (!debtorName || (body.debtorPhone && (!debtorPhone || !/^[+0-9(). -]+$/u.test(debtorPhone) || phoneDigits.length < 6))
+    || (body.note && !note) || !validDueAt || !Number.isSafeInteger(amountMinor) || amountMinor < 1
+    || amountMinor > 100_000_000_000 || typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/u.test(requestId)) {
+    return json({ error: 'invalid_debt' }, 400);
+  }
+  try {
+    const budget = await d1TenantWritesAllowed(env.CONTROL_PLANE_DB);
+    if (!budget.allowed) return json({ error: 'd1_write_budget_paused', retryable: true }, 503);
+    const activeVersion = Number(env.FIELD_ENCRYPTION_ACTIVE_VERSION);
+    const result = await createD1MerchantDebt(await tenantD1DatabaseForStore(env, session.store),
+      session.store, session.sub, { debtorName, debtorPhone, note, dueAt, amountMinor, requestId,
+        occurredAt: new Date().toISOString() }, { activeVersion, keyring: fieldKeyringFromEnv(env) });
+    if (result.error) return json({ error: result.error }, 409);
+    return json({ ok: true, debtId: result.debtId, idempotent: result.idempotent }, result.idempotent ? 200 : 201);
+  } catch { return json({ error: 'debt_create_unavailable', retryable: true }, 503); }
+}
+
+async function recordMerchantDebtPayment(request, env, session, debtId) {
+  if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
+  const body = await readJson(request, 2048);
+  const amountMinor = body?.amountMinor;
+  const requestId = body?.requestId;
+  if (!body || !Number.isSafeInteger(amountMinor) || amountMinor < 1 || amountMinor > 100_000_000_000
+    || typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/u.test(requestId)) {
+    return json({ error: 'invalid_debt_payment' }, 400);
+  }
+  try {
+    const budget = await d1TenantWritesAllowed(env.CONTROL_PLANE_DB);
+    if (!budget.allowed) return json({ error: 'd1_write_budget_paused', retryable: true }, 503);
+    const result = await recordD1MerchantDebtPayment(await tenantD1DatabaseForStore(env, session.store),
+      session.store, session.sub, { debtId, amountMinor, requestId });
+    if (result.error === 'debt_not_found') return json({ error: result.error }, 404);
+    if (result.error === 'payment_exceeds_balance' || result.error === 'idempotency_key_reused') return json({ error: result.error }, 409);
+    return json({ ok: true, ...result }, result.idempotent ? 200 : 201);
+  } catch { return json({ error: 'debt_payment_unavailable', retryable: true }, 503); }
+}
+
 function dailyAiUsageRecord(usageDate, used) {
   const resetsAt = new Date(Date.parse(`${usageDate}T00:00:00.000Z`) + DAY_MS).toISOString();
   return { used, limit: DAILY_AI_MESSAGE_LIMIT, remaining: Math.max(0, DAILY_AI_MESSAGE_LIMIT - used), resetsAt };
@@ -1083,6 +1148,10 @@ async function api(request, env, pathname) {
       : json({ ...result, aiUsage: reservation.usage });
   }
   if (pathname === '/api/merchant/agent/action' && request.method === 'POST') return applyAgentAction(request, env, session);
+  if (pathname === '/api/merchant/debts' && request.method === 'GET') return listMerchantDebts(env, session);
+  if (pathname === '/api/merchant/debts' && request.method === 'POST') return createMerchantDebt(request, env, session);
+  const debtPaymentMatch = /^\/api\/merchant\/debts\/([A-Za-z0-9_-]{16,64})\/payments$/u.exec(pathname);
+  if (debtPaymentMatch && request.method === 'POST') return recordMerchantDebtPayment(request, env, session, debtPaymentMatch[1]);
   if (pathname.startsWith('/api/merchant/settings')) return json({ error: 'not_found' }, 404);
   return json({ error: 'not_found' }, 404);
 }

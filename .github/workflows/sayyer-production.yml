@@ -35,7 +35,7 @@ on:
           - retire-legacy-worker
           - admin-route-check
       confirm_invoice_batch_migrations:
-        description: Explicitly approve production D1 schema migrations plus Worker deploy after validation and backup review
+        description: Explicitly approve production D1 schema migrations (invoices, returns, and debt tracking) plus Worker deploy after validation and backup review
         type: boolean
         required: false
         default: false
@@ -114,26 +114,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('tenant-shard-0001','tenant-shard-0002','tenant-shard-0003','tenant-shard-0004','tenant-shard-0005','tenant-shard-0006','tenant-shard-0007')) AS expected_migrations, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','sync_receipts','tenant_audit_events','tenant_invoice_batches','tenant_invoice_voids','tenant_batch_write_guards','merchant_action_receipts','tenant_invoice_numbers','tenant_invoice_number_counters')) AS required_tables;" --json)
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-primary --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('tenant-shard-0001','tenant-shard-0002','tenant-shard-0003','tenant-shard-0004','tenant-shard-0005','tenant-shard-0006','tenant-shard-0007','tenant-shard-0008')) AS expected_migrations, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','sync_receipts','tenant_audit_events','tenant_invoice_batches','tenant_invoice_voids','tenant_batch_write_guards','merchant_action_receipts','tenant_invoice_numbers','tenant_invoice_number_counters','merchant_debts','merchant_debt_payments')) AS required_tables;" --json)
           printf '%s' "$result" | node --input-type=module -e '
             let input = ""; for await (const chunk of process.stdin) input += chunk;
             const row = JSON.parse(input)?.[0]?.results?.[0];
             if (!row) throw new Error("Tenant-shard diagnostic returned no row.");
             console.log(`::notice title=Production tenant shard::${JSON.stringify(row)}`);
-            if (row.expected_migrations !== 7 || row.required_tables !== 15) process.exit(1);
+            if (row.expected_migrations !== 8 || row.required_tables !== 17) process.exit(1);
           '
       - name: Check secondary production tenant-shard schema
         working-directory: platform-core
         shell: bash
         run: |
           set -euo pipefail
-          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-02 --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('tenant-shard-0001','tenant-shard-0002','tenant-shard-0003','tenant-shard-0004','tenant-shard-0005','tenant-shard-0006','tenant-shard-0007')) AS expected_migrations, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','sync_receipts','tenant_audit_events','tenant_invoice_batches','tenant_invoice_voids','tenant_batch_write_guards','merchant_action_receipts','tenant_invoice_numbers','tenant_invoice_number_counters')) AS required_tables;" --json)
+          result=$(npx --yes wrangler@4.173.1 d1 execute sayyer-tenant-shard-02 --remote --config wrangler.production.generated.toml --command "SELECT (SELECT COUNT(*) FROM schema_migrations WHERE version IN ('tenant-shard-0001','tenant-shard-0002','tenant-shard-0003','tenant-shard-0004','tenant-shard-0005','tenant-shard-0006','tenant-shard-0007','tenant-shard-0008')) AS expected_migrations, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('tenant_state','products','sales','sale_items','purchases','purchase_items','inventory_movements','sync_receipts','tenant_audit_events','tenant_invoice_batches','tenant_invoice_voids','tenant_batch_write_guards','merchant_action_receipts','tenant_invoice_numbers','tenant_invoice_number_counters','merchant_debts','merchant_debt_payments')) AS required_tables;" --json)
           printf '%s' "$result" | node --input-type=module -e '
             let input = ""; for await (const chunk of process.stdin) input += chunk;
             const row = JSON.parse(input)?.[0]?.results?.[0];
             if (!row) throw new Error("Secondary tenant-shard diagnostic returned no row.");
             console.log(`::notice title=Production secondary tenant shard::${JSON.stringify(row)}`);
-            if (row.expected_migrations !== 7 || row.required_tables !== 15) process.exit(1);
+            if (row.expected_migrations !== 8 || row.required_tables !== 17) process.exit(1);
           '
       - name: Check production signup throttling table
         working-directory: platform-core
@@ -630,10 +630,10 @@ jobs:
       PLATFORM_FIELD_ENCRYPTION_KEY_V1: ${{ secrets.PLATFORM_FIELD_ENCRYPTION_KEY_V1 }}
     steps:
       - uses: actions/checkout@v4
-      - name: Require explicit approval before production invoice-batch migration
+      - name: Require explicit approval before production tenant-schema migrations
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.confirm_invoice_batch_migrations != true }}
         run: |
-          echo '::error::Production deploy blocked: this branch adds tenant D1 invoice-batch and return migrations. Complete the local validation/backup review, then manually dispatch deploy with confirm_invoice_batch_migrations=true.'
+          echo '::error::Production deploy blocked: this branch adds tenant D1 invoice, return, and debt-tracking migrations. Complete the local validation/backup review, then manually dispatch deploy with confirm_invoice_batch_migrations=true.'
           exit 1
       - uses: actions/setup-node@v4
         with:

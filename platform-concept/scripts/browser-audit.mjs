@@ -155,6 +155,7 @@ try {
       wholesale_price_minor: 2000, cost_price_minor: 1500, currency: 'DZD', description: 'Pagination fixture',
     }));
     let demoSales = [];
+    let auditDebts = [];
     let demoRevision = 100;
     let nextInvoiceSequence = 2;
     let offlineCreatedProducts = [];
@@ -238,6 +239,39 @@ try {
         summary: { sales_total_minor: demoSales.reduce((sum, sale) => sum + sale.total_minor, 0), purchase_total_minor: demoPurchases.reduce((sum, purchase) => sum + purchase.total_minor, 0), completed_sales: demoSales.filter(sale => sale.status === 'completed').length, today_sales_total_minor: 12500, today_sales_count: 1, today_gross_profit_minor: 7500, today_missing_cost_count: 0 },
         products, sales: demoSales, purchases: demoPurchases,
       }) });
+    });
+    await merchantPage.route('**/api/merchant/debts', async route => {
+      const request = route.request();
+      if (request.method() === 'GET') {
+        const open = auditDebts.filter(debt => debt.remainingMinor > 0);
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+          debts: auditDebts,
+          summary: { openCount: open.length, overdueCount: 0, outstandingMinor: open.reduce((sum, debt) => sum + debt.remainingMinor, 0) },
+        }) });
+      }
+      assert.equal(request.headers()['x-csrf-token'], 'browser-audit-csrf', `${viewport.name}: debt writes include CSRF protection`);
+      const body = request.postDataJSON();
+      assert.equal(body.debtorName, 'QA Customer');
+      assert.equal(body.amountMinor, 12500, `${viewport.name}: DZD amounts convert to integer centimes`);
+      assert.equal(body.dueAt, '2099-12-31');
+      auditDebts.push({ debtId: 'audit-debt-00000001', debtorName: body.debtorName, debtorPhone: body.debtorPhone,
+        note: body.note, amountMinor: body.amountMinor, paidMinor: 0, remainingMinor: body.amountMinor,
+        dueAt: body.dueAt, occurredAt: '2026-11-29T12:00:00.000Z', status: 'open', payments: [] });
+      return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true, debtId: auditDebts[0].debtId }) });
+    });
+    await merchantPage.route('**/api/merchant/debts/**', async route => {
+      const request = route.request();
+      assert.equal(request.method(), 'POST');
+      assert.equal(request.headers()['x-csrf-token'], 'browser-audit-csrf', `${viewport.name}: payment writes include CSRF protection`);
+      const body = request.postDataJSON();
+      const debt = auditDebts.find(item => request.url().includes(item.debtId));
+      assert.ok(debt, `${viewport.name}: payment is scoped to an existing debt`);
+      assert.ok(body.amountMinor > 0 && body.amountMinor <= debt.remainingMinor);
+      debt.paidMinor += body.amountMinor;
+      debt.remainingMinor -= body.amountMinor;
+      debt.status = debt.remainingMinor === 0 ? 'paid' : 'open';
+      debt.payments.unshift({ paymentId: `audit-payment-${debt.payments.length + 1}`, amountMinor: body.amountMinor, receivedAt: new Date().toISOString() });
+      return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
     });
     await merchantPage.route('**/api/merchant/invoices/batch', async route => {
       const body = route.request().postDataJSON();
@@ -363,6 +397,38 @@ try {
       await legacyPinDialog.waitFor({ state: 'hidden' });
     }
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
+    await merchantPage.locator('.nav-item[data-view="debts"]').click();
+    await merchantPage.locator('#debtsView').waitFor({ state: 'visible' });
+    await merchantPage.locator('#debtsEmpty').waitFor({ state: 'visible' });
+    await merchantPage.locator('#debtCreateForm [name="debtorName"]').fill('QA Customer');
+    await merchantPage.locator('#debtCreateForm [name="debtorPhone"]').fill('+213 550 111 222');
+    await merchantPage.locator('#debtCreateForm [name="amountDzd"]').fill('125');
+    await merchantPage.locator('#debtCreateForm [name="dueAt"]').fill('2099-12-31');
+    await merchantPage.locator('#debtCreateForm [name="note"]').fill('Synthetic follow-up only');
+    await merchantPage.locator('#debtCreateForm button[type="submit"]').click();
+    await merchantPage.locator('#debtsRows tr').waitFor({ state: 'attached' });
+    await merchantPage.waitForFunction(() => document.querySelector('#debtsOpenCount')?.textContent.trim() === '1');
+    assert.equal(auditDebts.length, 1, `${viewport.name}: a customer debt is stored once`);
+    assert.equal(await merchantPage.locator('#debtsView').evaluate(view => view.scrollWidth <= innerWidth), true,
+      `${viewport.name}: the debt view fits without page-width overflow`);
+    await merchantPage.locator('#debtsView .debt-payment-button:visible').first().click();
+    await merchantPage.locator('#debtPaymentDialog[open]').waitFor();
+    await merchantPage.locator('#debtPaymentForm [name="amountDzd"]').fill('25');
+    await merchantPage.locator('#debtPaymentForm button[type="submit"]').click();
+    await merchantPage.locator('#debtPaymentDialog[open]').waitFor({ state: 'hidden' });
+    await merchantPage.waitForFunction(() => document.querySelector('#debtsOutstanding')?.textContent.includes('100'));
+    assert.equal(auditDebts[0].paidMinor, 2500, `${viewport.name}: partial payment reduces the outstanding balance`);
+    await merchantPage.locator('#debtsView .debt-payment-button:visible').first().click();
+    await merchantPage.locator('#debtPaymentDialog[open]').waitFor();
+    await merchantPage.locator('#debtPaymentForm [name="amountDzd"]').fill('100');
+    await merchantPage.locator('#debtPaymentForm button[type="submit"]').click();
+    await merchantPage.locator('#debtPaymentDialog[open]').waitFor({ state: 'hidden' });
+    await merchantPage.waitForFunction(() => document.querySelector('#debtsOpenCount')?.textContent.trim() === '0');
+    assert.equal(auditDebts[0].remainingMinor, 0, `${viewport.name}: final payment settles the debt`);
+    assert.equal(auditDebts[0].payments.length, 2, `${viewport.name}: both partial payments remain in the history`);
+    assert.equal(await merchantPage.locator('#debtsView .debt-payment-button').count(), 0,
+      `${viewport.name}: fully settled debts no longer offer payment collection`);
+    await merchantPage.locator('.nav-item[data-view="overview"]').click();
     const samePasswordOfflineAuth = await merchantPage.locator('#offlinePassword').count() > 0;
     if (samePasswordOfflineAuth) {
       assert.equal(await merchantPage.locator('#offlineSetupBanner').count(), 0, `${viewport.name}: no separate local PIN setup is required`);

@@ -524,9 +524,82 @@ test('creates a private merchant workspace, encrypts contact details, and starts
   assert.equal(sqlite.prepare('SELECT count(*) AS count FROM merchant_login_attempts').get().count, 1,
     'successful sign-in clears its own failed-attempt counter');
   assert.match(loginResponse.headers.get('Set-Cookie'), /^__Host-sayyer_merchant=/u);
+  const merchantCookie = loginResponse.headers.get('Set-Cookie').split(';')[0];
+  const merchantCsrf = (await loginResponse.json()).csrfToken;
+  const debtInput = { requestId: 'synthetic-debt-create-request-001', debtorName: 'زبون اصطناعي',
+    debtorPhone: '+213 550 123 456', amountMinor: 12500, dueAt: '2026-12-10', note: 'متابعة اختبارية' };
+  const debtNoCsrf = await worker.fetch(merchantRequest('/api/merchant/debts', 'POST', {
+    cookie: merchantCookie, body: debtInput,
+  }), env);
+  assert.equal(debtNoCsrf.status, 403, 'debt creation requires the same-origin CSRF token');
+  const invalidDebtDate = await worker.fetch(merchantRequest('/api/merchant/debts', 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf, body: { ...debtInput, requestId: 'synthetic-debt-invalid-date', dueAt: '2026-99-31' },
+  }), env);
+  assert.equal(invalidDebtDate.status, 400, 'invalid calendar dates are rejected without a server error');
+  const debtResponse = await worker.fetch(merchantRequest('/api/merchant/debts', 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf, body: debtInput,
+  }), env);
+  assert.equal(debtResponse.status, 201, await debtResponse.clone().text());
+  const debt = await debtResponse.json();
+  const repeatedDebt = await worker.fetch(merchantRequest('/api/merchant/debts', 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf, body: debtInput,
+  }), env);
+  assert.equal(repeatedDebt.status, 200, 'retrying debt creation does not duplicate the receivable');
+  assert.equal((await repeatedDebt.json()).debtId, debt.debtId);
+  const debtRow = tenantSqlite.prepare(`SELECT debtor_name_ciphertext, debtor_phone_ciphertext, note_ciphertext
+    FROM merchant_debts WHERE tenant_id = ? AND debt_id = ?`).get(payload.store.slug === 'atlas-wholesale'
+    ? sqlite.prepare('SELECT store_id FROM stores WHERE slug = ?').get('atlas-wholesale').store_id : '', debt.debtId);
+  assert.ok(debtRow);
+  assert.doesNotMatch(debtRow.debtor_name_ciphertext, /زبون اصطناعي/u);
+  assert.doesNotMatch(debtRow.debtor_phone_ciphertext, /550 123 456/u);
+  assert.doesNotMatch(debtRow.note_ciphertext, /متابعة اختبارية/u);
+  const firstPaymentInput = { requestId: 'synthetic-debt-payment-request-01', amountMinor: 5000 };
+  const partialPayment = await worker.fetch(merchantRequest(`/api/merchant/debts/${debt.debtId}/payments`, 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf, body: firstPaymentInput,
+  }), env);
+  assert.equal(partialPayment.status, 201);
+  const repeatedPayment = await worker.fetch(merchantRequest(`/api/merchant/debts/${debt.debtId}/payments`, 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf, body: firstPaymentInput,
+  }), env);
+  assert.equal(repeatedPayment.status, 200, 'retrying a payment never adds the same money twice');
+  const overpayment = await worker.fetch(merchantRequest(`/api/merchant/debts/${debt.debtId}/payments`, 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf, body: { requestId: 'synthetic-debt-payment-request-02', amountMinor: 7501 },
+  }), env);
+  assert.equal(overpayment.status, 409, 'partial payments cannot exceed the remaining balance');
+  const finalPayment = await worker.fetch(merchantRequest(`/api/merchant/debts/${debt.debtId}/payments`, 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf, body: { requestId: 'synthetic-debt-payment-request-03', amountMinor: 7500 },
+  }), env);
+  assert.equal(finalPayment.status, 201);
+  const repeatedFinalPayment = await worker.fetch(merchantRequest(`/api/merchant/debts/${debt.debtId}/payments`, 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf,
+    body: { requestId: 'synthetic-debt-payment-request-03', amountMinor: 7500 },
+  }), env);
+  assert.equal(repeatedFinalPayment.status, 200, 'a retry after settling the full balance is still idempotent');
+  const debtList = await worker.fetch(merchantRequest('/api/merchant/debts', 'GET', { cookie: merchantCookie }), env);
+  assert.equal(debtList.status, 200);
+  const debtListResult = await debtList.json();
+  assert.deepEqual(debtListResult.summary, { openCount: 0, overdueCount: 0, outstandingMinor: 0 });
+  assert.equal(debtListResult.debts[0].debtorName, 'زبون اصطناعي');
+  assert.equal(debtListResult.debts[0].debtorPhone, '+213 550 123 456');
+  assert.equal(debtListResult.debts[0].note, 'متابعة اختبارية');
+  assert.equal(debtListResult.debts[0].paidMinor, 12500);
+  assert.equal(debtListResult.debts[0].remainingMinor, 0);
+  assert.equal(debtListResult.debts[0].status, 'paid');
+  assert.equal(debtListResult.debts[0].payments.length, 2);
+  assert.equal(tenantSqlite.prepare('SELECT COUNT(*) AS n FROM merchant_debt_payments WHERE tenant_id = ?').get(
+    sqlite.prepare('SELECT store_id FROM stores WHERE slug = ?').get('atlas-wholesale').store_id).n, 2);
+  const secondSignup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
+    body: { slug: 'atlas-other', displayName: 'متجر آخر', password: 'merchant-test-password-other-123!' },
+  }), env);
+  assert.equal(secondSignup.status, 201);
+  const secondDebts = await worker.fetch(merchantRequest('/api/merchant/debts', 'GET', {
+    cookie: secondSignup.headers.get('Set-Cookie').split(';')[0],
+  }), env);
+  assert.equal(secondDebts.status, 200);
+  assert.deepEqual((await secondDebts.json()).debts, [], 'a second tenant on the same D1 shard cannot see customer debts from the first tenant');
   const logout = await worker.fetch(merchantRequest('/api/merchant/logout', 'POST', {
-    cookie: loginResponse.headers.get('Set-Cookie').split(';')[0],
-    csrf: (await loginResponse.json()).csrfToken, body: {},
+    cookie: merchantCookie,
+    csrf: merchantCsrf, body: {},
   }), env);
   assert.equal(logout.status, 200);
   db.close();

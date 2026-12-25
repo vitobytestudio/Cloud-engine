@@ -34,6 +34,8 @@ const merchantHtml = await readFile(path.join(site, 'merchant.html'), 'utf8');
 const merchantJs = await readFile(path.join(site, 'merchant.js'), 'utf8');
 const merchantServiceWorker = await readFile(path.join(site, 'merchant-sw.js'), 'utf8');
 const merchantOfflineCss = await readFile(path.join(site, 'merchant-offline.css'), 'utf8');
+const merchantDebtsCss = await readFile(path.join(site, 'merchant-debts.css'), 'utf8');
+const merchantDebtsCoreJs = await readFile(path.join(root, '..', 'platform-core', 'database', 'debts-d1.js'), 'utf8');
 const merchantCss = await readFile(path.join(site, 'merchant.css'), 'utf8');
 const merchantTemplateCss = await readFile(path.join(site, 'merchant-template.css'), 'utf8');
 const merchantAgentCss = await readFile(path.join(site, 'merchant-agent-ui.css'), 'utf8');
@@ -172,9 +174,16 @@ for (const [stylesheet, css] of [['merchant.css', merchantCss], ['merchant-templ
     await access(path.join(site, asset.slice(1))).catch(() => assert.fail(`${stylesheet} references missing asset ${asset}`));
   }
 }
-for (const view of ['overview', 'sale', 'history', 'analytics', 'products', 'purchases', 'agent']) {
+for (const view of ['overview', 'sale', 'history', 'debts', 'analytics', 'products', 'purchases', 'agent']) {
   assert.match(merchantHtml, new RegExp(`data-view="${view}"`), `merchant navigation includes the ${view} page`);
 }
+assert.match(merchantHtml, /id="debtsView"[\s\S]*id="debtCreateForm"[\s\S]*id="debtsRows"[\s\S]*id="debtPaymentDialog"/, 'debt tracking includes customer receivables, balance follow-up, and a partial-payment dialog');
+assert.match(merchantJs, /function openDebtPayment[\s\S]*async function loadMerchantDebts\([\s\S]*\/api\/merchant\/debts[\s\S]*payment_exceeds_balance/, 'debt tracking refreshes online balances and handles payment conflicts without silently changing records');
+assert.match(merchantDebtsCoreJs, /encryptField\(payload\.debtorName/, 'customer names are encrypted before being written to D1');
+assert.match(merchantDebtsCoreJs, /decryptField\(row\.debtor_name_ciphertext/, 'customer names are decrypted only for the authenticated tenant view');
+assert.match(merchantDebtsCoreJs, /FROM merchant_debt_payments[\s\S]*WHERE tenant_id = \?1/, 'payment history queries remain tenant-scoped');
+assert.match(merchantDebtsCss, /\.debt-mobile-list\{display:none\}[\s\S]*@media\(max-width:640px\)[\s\S]*\.debt-mobile-list\{display:block\}/, 'debt follow-up switches to responsive customer cards on narrow screens');
+assert.match(merchantHtml, /merchant-debts\.css/, 'the debt view loads its dedicated responsive styles');
 assert.match(merchantHtml, /id="operationForm"[\s\S]*id="operationLines"[\s\S]*id="operationTotal"/, 'merchant dashboard supports multi-item purchase entry');
 assert.match(merchantHtml, /id="posRetailMode"[\s\S]*id="posWholesaleMode"[\s\S]*id="posProductGrid"[\s\S]*id="posCartItems"[\s\S]*id="posCompleteSale"/, 'point of sale supports retail and wholesale modes, tap-to-add catalog, invoice, and checkout');
 assert.match(merchantHtml, /id="posReceiptSaved"[\s\S]*id="posReceiptLines"[\s\S]*id="posNewSale"/, 'successful checkout displays a saved invoice and starts the next sale');
@@ -205,7 +214,8 @@ assert.match(merchantJs, /if \(offlineMode\) \{ addChatMessage\([\s\S]*المس�
 assert.match(merchantJs, /if \(offlineMode\) return toast\('خدمة الصوت تحتاج اتصالاً بالإنترنت\./, 'voice features remain online-only');
 assert.match(merchantJs, /if \(offlineMode && action\.type === 'update_store_settings'/, 'sensitive store settings are never queued while offline');
 assert.match(merchantServiceWorker, /request\.method !== 'GET' \|\| url\.pathname\.startsWith\('\/api\/'\)/, 'service worker never caches API or mutation requests');
-assert.match(merchantServiceWorker, /sayyer-merchant-shell-v16/, 'the merchant shell cache is versioned when app-shell assets change');
+assert.match(merchantServiceWorker, /sayyer-merchant-shell-v17/, 'the merchant shell cache is versioned when app-shell assets change');
+assert.match(merchantServiceWorker, /merchant-debts\.css/, 'the debt-tracking interface is available in the merchant app shell');
 assert.match(merchantServiceWorker, /new Request\(request, \{ cache: 'no-store' \}\)[\s\S]*?await cache\.put\(cacheKey, response\.clone\(\)\);[\s\S]*?cache\.match\(cacheKey\)/, 'online shell requests bypass stale HTTP cache and refresh the offline cache');
 assert.match(merchantHtml, /merchant\.js\?v=merchant-online-retry-1/, 'online-login recovery uses a fresh merchant script URL');
 assert.match(merchantHtml, /id="merchantPassword"[\s\S]*id="offlinePassword"[\s\S]*autocomplete="current-password"/, 'the same account password opens the cloud session and the local cached workspace');
