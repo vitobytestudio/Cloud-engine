@@ -397,6 +397,10 @@ try {
       await legacyPinDialog.waitFor({ state: 'hidden' });
     }
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
+    if (viewport.width <= 700) {
+      await merchantPage.locator('#menuButton').click();
+      await merchantPage.locator('#merchantSidebar.open').waitFor({ state: 'visible' });
+    }
     await merchantPage.locator('.nav-item[data-view="debts"]').click();
     await merchantPage.locator('#debtsView').waitFor({ state: 'visible' });
     await merchantPage.locator('#debtsEmpty').waitFor({ state: 'visible' });
