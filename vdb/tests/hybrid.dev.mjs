@@ -1,9 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════════
-   VDB — بوابة الهجين: أقراص حارة تلتزم لحظياً + أقراص أبدية تُرشح
-   كل جيل إلى المستودع الملكي، بصيغة WAL واحدة فوق الطبقات كلها.
-   خادم GitHub مزيّف حقيقي (node:http) يُختبر عليه كل شيء: الأرشفة،
-   تسامح التكرار، سقوط المرآة بلا مساس للمسار الساخن، إعادة البناء
-   من الأرشيف، وتطابق الصيغة مع أقراص الإمبراطورية الملفية حرفياً.
+   VDB — بوابة الهجين: تُختبر صيغة WAL الموحدة وسلوك طبقات التخزين،
+   تسامح التكرار، وسقوط المرآة دون المساس بمسار الالتزام.
    ═══════════════════════════════════════════════════════════════════ */
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
@@ -13,11 +10,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const esb = ["nexus/node_modules/.bin/esbuild", "naksab/node_modules/.bin/esbuild"]
-  .map((p) => root + p)
-  .find(existsSync);
-if (!esb) {
-  console.error("::error::esbuild غير موجود — ثبت حزم المنصتين أولاً");
+const esb = root + "vdb/node_modules/.bin/esbuild";
+if (!existsSync(esb)) {
+  console.error("::error::esbuild غير موجود — شغّل npm install --prefix vdb");
   process.exit(1);
 }
 execFileSync(
@@ -108,7 +103,7 @@ const ghApi = `http://127.0.0.1:${ghPort}`;
 
 /* ═══ 4) المحرك الهجين: التزام حار + أرشفة أبدية لكل جيل ═══ */
 {
-  const mirror = new V.GitHubWALMirror({ token: "t", repo: "o/r", dir: "nexus", api: ghApi });
+  const mirror = new V.GitHubWALMirror({ token: "t", repo: "o/r", dir: "vdb-test", api: ghApi });
   ok("المرآة الأبدية نشطة بأسرارها", mirror.active);
   const db = await V.VDB.open(new V.MemoryBlockStore(), { journal: true, onCommit: async (info, pages) => { await mirror.archive(info.gen, pages); } });
   await db.put("تاجر", "audit", "و1", { action: "plan" });
@@ -137,7 +132,7 @@ const ghApi = `http://127.0.0.1:${ghPort}`;
 
 /* ═══ 5) تسامح التكرار وسقوط المرآة ═══ */
 {
-  const mirror = new V.GitHubWALMirror({ token: "t", repo: "o/r", dir: "nexus", api: ghApi });
+  const mirror = new V.GitHubWALMirror({ token: "t", repo: "o/r", dir: "vdb-test", api: ghApi });
   const rec = V.walEncode(1, [[9, new Uint8Array([1])]]);
   const first = await mirror.archive(1, [[9, new Uint8Array([1])]]);
   ok("أرشفة جيل موجود سابقاً = false (لا ازدواج)", first === false && files.size === 3, void rec);

@@ -9,11 +9,9 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const esb = ["nexus/node_modules/.bin/esbuild", "naksab/node_modules/.bin/esbuild"]
-  .map((p) => root + p)
-  .find(existsSync);
-if (!esb) {
-  console.error("::error::esbuild غير موجود — ثبت حزم المنصتين أولاً");
+const esb = root + "vdb/node_modules/.bin/esbuild";
+if (!existsSync(esb)) {
+  console.error("::error::esbuild غير موجود — شغّل npm install --prefix vdb");
   process.exit(1);
 }
 const OUT = root + "vdb/tests/.vdb.chaos.mjs";

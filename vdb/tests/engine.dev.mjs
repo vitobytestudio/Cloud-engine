@@ -8,13 +8,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-/* ─── تجميع المحرك (TS → ESM) بأداة المنصتين نفسها ─── */
+/* ─── تجميع المحرك (TS → ESM) باستخدام اعتمادية VDB المحلية ─── */
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const esb = ["nexus/node_modules/.bin/esbuild", "naksab/node_modules/.bin/esbuild"]
-  .map((p) => root + p)
-  .find(existsSync);
-if (!esb) {
-  console.error("::error::esbuild غير موجود — ثبت حزم المنصتين أولاً");
+const esb = root + "vdb/node_modules/.bin/esbuild";
+if (!existsSync(esb)) {
+  console.error("::error::esbuild غير موجود — شغّل npm install --prefix vdb");
   process.exit(1);
 }
 const OUT = root + "vdb/tests/.vdb.gen.mjs";
@@ -150,13 +148,13 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 {
   const st = new V.MemoryBlockStore();
   const db = await V.VDB.open(st);
-  await db.put("نكسوس", "audit", "k", "من نكسوس");
-  await db.put("ناكساب", "audit", "k", "من ناكساب");
-  const a = await db.get("نكسوس", "audit", "k");
-  const b = await db.get("ناكساب", "audit", "k");
-  ok("نفس المفتاح في جارين = قيمتان منفصلتان تماماً", new TextDecoder().decode(a) === "من نكسوس" && new TextDecoder().decode(b) === "من ناكساب");
-  ok("جار محذوف لا يمس جاره", (await db.del("نكسوس", "audit", "k")) !== null && (await db.get("ناكساب", "audit", "k")) !== null);
-  ok("عد الجار المعنيّ حصراً", (await db.count("نكسوس", "audit")) === 0 && (await db.count("ناكساب", "audit")) === 1);
+  await db.put("حي-الشمال", "audit", "k", "سجل الشمال");
+  await db.put("حي-الجنوب", "audit", "k", "سجل الجنوب");
+  const a = await db.get("حي-الشمال", "audit", "k");
+  const b = await db.get("حي-الجنوب", "audit", "k");
+  ok("مفتاح واحد في مستأجرين عربيين = قيمتان منفصلتان", new TextDecoder().decode(a) === "سجل الشمال" && new TextDecoder().decode(b) === "سجل الجنوب");
+  ok("حذف مستأجر لا يمس المستأجر الآخر", (await db.del("حي-الشمال", "audit", "k")) !== null && (await db.get("حي-الجنوب", "audit", "k")) !== null);
+  ok("العد يخص المستأجر المعني فقط", (await db.count("حي-الشمال", "audit")) === 0 && (await db.count("حي-الجنوب", "audit")) === 1);
 }
 
 /* ═════════ 7) الحصص: قانون الجار في باب المحرك ═════════ */

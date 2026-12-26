@@ -1,6 +1,6 @@
 # VDB — قاعدة بيانات فيتو (VITO BYTE DATABASE)
 
-أول قاعدة بيانات تخزين من صنع استوديو VITO BYTE — مبنية من البايتة الأولى داخل المستودع، بلا أي اعتمادية خارجية، بالتايبسكريبت الصارم، وتخدم منصتَي nexus وnaksab كعتاد مشترك.
+محرك تخزين VITO BYTE مستقل — مبني من البايتة الأولى داخل المستودع، بلا أي اعتمادية خارجية، وبـTypeScript صارم.
 
 ## العمارة (مثبتة الصنع لا مُختلَق)
 
@@ -19,12 +19,12 @@
 ```ts
 import { VDB, KVBlockStore, MemoryBlockStore } from "../vdb/src";
 
-const db = await VDB.open(new KVBlockStore(env.CACHE_KV, "vdb:nexus:"), {
+const db = await VDB.open(new MemoryBlockStore(), {
   journal: true,
   maxKeysPerTenant: 5000,
 });
-await db.tenant("nexus").bucket("audit").put("evt-1", { action: "plan_grant", ts: Date.now() });
-const rows = await db.tenant("nexus").bucket("audit").list({ limit: 100 });
+await db.tenant("demo").bucket("audit").put("evt-1", { action: "example", ts: Date.now() });
+const rows = await db.tenant("demo").bucket("audit").list({ limit: 100 });
 ```
 
 ## الحدود الحالية (موثّقة بصدق — لا وهم)
@@ -58,13 +58,8 @@ put/get/list/count/batch/compact + `/vdb/sync` (تغذية النسخ المتم
 - **الأقراص الأبدية (المستودع الملكي)**: كل جيل يُرشح كسجل WAL (`GitHubWALMirror` — خيط `onCommit` في المحرك، فشلها لا يمس المسار الساخن). سرّاها عند المالك: `GH_VDB_TOKEN` + `GH_VDB_REPO` — بلا أسرار تعمل خاملة صمتاً
 - **أقراص الإمبراطورية (WAL الملفي)**: عقدة حية متى جاء جهازها — نفس الصيغة فالأرشيف يفكها مباشرة
 
-**أمين الإمبراطورية** (`.github/workflows/vdb-empire.yml` — كل 6 ساعات): يسحب
-الأجيال من الأقراص الحارة إلى `vdb-wal/<منصة>/gen-*.bin` في هذا المستودع
-ويفتش سلامة الأرشيف كله — الترميم من أي جيل: فك السجل وإعادة التزام ذري.
-
-**بوابة الهجين** `tests/hybrid.dev.mjs` — 10 فحوص: الصيغة الموحدة وتطابقها
-حرفياً مع أقراص الإمبراطورية، الأرشفة لكل جيل، تسامح التكرار، سقوط المرآة
-بلا مساس، إعادة بناء كاملة من الأرشيف الأبدي، والخمول بلا أسرار.
+**بوابة الهجين** `tests/hybrid.dev.mjs` — فحوص للصيغة الموحدة وتطابقها
+حرفياً مع أقراص الإمبراطورية، وسلوك المرآة وإعادة البناء من الأرشيف.
 
 ## الخارطة
 

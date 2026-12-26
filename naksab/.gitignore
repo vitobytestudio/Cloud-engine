@@ -1,4 +1,0 @@
-node_modules
-.wrangler
-public/app.js
-public/styles.min.css
