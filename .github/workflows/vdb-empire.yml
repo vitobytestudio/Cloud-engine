@@ -4,6 +4,19 @@ on:
   schedule:
     - cron: "0 */6 * * *"
   workflow_dispatch:
+    inputs:
+      action:
+        description: Run the scheduled archive or permanently retire Nexus and Naksab
+        type: choice
+        required: true
+        default: archive
+        options:
+          - archive
+          - retire
+      confirm_deletion:
+        description: Exact phrase required only for the irreversible retirement action
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -14,6 +27,7 @@ concurrency:
 
 jobs:
   archive:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.action != 'retire' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -49,3 +63,27 @@ jobs:
 
       - name: دفع الأرشيف الملكي
         run: git push || echo "::notice::لا جديد في الأرشيف"
+
+  retire:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.action == 'retire' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c963e813a0e1a05274746e27c054d782
+      CONFIRM_DELETION: ${{ inputs.confirm_deletion }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Require the exact destructive confirmation
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CONFIRM_DELETION" == 'DELETE NEXUS AND NAKSAB PERMANENTLY' ]] || {
+            echo '::error::Confirmation did not match; no resource was inspected or deleted.'
+            exit 1
+          }
+      - name: Inventory, delete exact Cloudflare resources, and verify public links are down
+        run: node .github/scripts/decommission-nexus-naksab.mjs
