@@ -725,7 +725,7 @@ test('does not serve merchant UI or private workspaces from the API Worker', asy
 
 test('agent actions are tenant-bound, require confirmation and CSRF, and only expose whitelisted basic store settings', async () => {
   const { db, sqlite, tenantDb, tenantSqlite } = makeDatabase();
-  const env = makeEnv(db, { TENANT_DATA_DB: tenantDb });
+  const env = makeEnv(db, { TENANT_DATA_DB: tenantDb, FIELD_ENCRYPTION_ACTIVE_VERSION: '1', FIELD_ENCRYPTION_KEY_V1: testFieldKey });
   const signup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
     body: { slug: 'stockroom-one', displayName: 'مستودع واحد', password: 'action-test-password-very-long-12!' },
   }), env);
@@ -758,6 +758,48 @@ test('agent actions are tenant-bound, require confirmation and CSRF, and only ex
   assert.equal((await (await worker.fetch(merchantRequest('/api/merchant/session', 'GET', { cookie }), env)).json()).store.slug,
     'stockroom-one');
   const tenantId = sqlite.prepare("SELECT store_id FROM stores WHERE slug = 'stockroom-one'").get()?.store_id;
+  const debtActionBody = { action: { type: 'record_debt', debtorName: 'زبون الوكيل التجريبي', debtorPhone: '+213 550 222 333',
+    amountMinor: 12500, dueAt: '2026-12-10', note: 'دين مسجل بعد موافقة التاجر', requestId: 'agent-debt-request-0001' } };
+  const debtWithoutCsrf = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, body: debtActionBody,
+  }), env);
+  assert.equal(debtWithoutCsrf.status, 403, 'agent debt writes require the merchant CSRF token');
+  const debtWithoutAmount = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { action: { ...debtActionBody.action, amountMinor: undefined } },
+  }), env);
+  assert.equal(debtWithoutAmount.status, 400, 'agent debt proposals require a validated positive amount');
+  for (const [invalidFields, message] of [
+    [{ amountMinor: 0 }, 'zero amounts are rejected'],
+    [{ debtorName: 'x' }, 'debtor names shorter than two characters are rejected'],
+    [{ debtorPhone: 'not-a-phone' }, 'malformed optional phone numbers are rejected'],
+    [{ dueAt: '2026-02-30' }, 'impossible due dates are rejected'],
+  ]) {
+    const invalidDebt = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+      cookie, csrf, body: { action: { ...debtActionBody.action, ...invalidFields } },
+    }), env);
+    assert.equal(invalidDebt.status, 400, message);
+  }
+  const debt = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: debtActionBody,
+  }), env);
+  assert.equal(debt.status, 201, await debt.clone().text());
+  const debtResult = await debt.json();
+  const retryDebt = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: debtActionBody,
+  }), env);
+  assert.equal(retryDebt.status, 200, 'a retried assistant confirmation does not duplicate the debt');
+  assert.equal((await retryDebt.json()).debtId, debtResult.debtId);
+  const encryptedDebt = tenantSqlite.prepare(`SELECT debtor_name_ciphertext, note_ciphertext, amount_minor, due_at
+    FROM merchant_debts WHERE tenant_id = ? AND debt_id = ?`).get(tenantId, debtResult.debtId);
+  assert.ok(encryptedDebt);
+  assert.doesNotMatch(encryptedDebt.debtor_name_ciphertext, /زبون الوكيل التجريبي/u);
+  assert.doesNotMatch(encryptedDebt.note_ciphertext, /دين مسجل/u);
+  assert.equal(encryptedDebt.amount_minor, 12500);
+  assert.equal(encryptedDebt.due_at, '2026-12-10');
+  const offlineDebt = await worker.fetch(merchantRequest('/api/merchant/agent/action', 'POST', {
+    cookie, csrf, body: { actionId: 'offline-agent-debt-key-001', baseRevision: 0, action: debtActionBody.action },
+  }), env);
+  assert.equal(offlineDebt.status, 400, 'debt creation is rejected from the offline action outbox');
   const product = tenantSqlite.prepare('SELECT tenant_id, stock_on_hand, description, unit_code, cost_price_minor FROM products WHERE product_id = ?').get(created.productId);
   assert.equal(product.tenant_id, tenantId);
   assert.equal(product.stock_on_hand, 5);

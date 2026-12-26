@@ -2151,6 +2151,12 @@ function prepareAudioDraft(blob, recordedSeconds = null, durationSource = 'elaps
 }
 function actionProductName(productId) { return workspaceProducts.find(product => product.product_id === productId)?.name || 'منتج'; }
 function actionLabel(action) {
+  if (action.type === 'record_debt') {
+    const name = action.debtorName || '';
+    return dashboardLocale() === 'en' ? `Record a debt for “${name}”`
+      : dashboardLocale() === 'fr' ? `Enregistrer une dette pour « ${name} »`
+        : `تسجيل دين للزبون «${name}»`;
+  }
   const labels = { create_product: `إضافة المنتج «${action.name || ''}»`, create_product_and_purchase: `إضافة «${action.name || ''}» وتسجيل شرائه`, adjust_stock: `تعديل مخزون «${actionProductName(action.productId)}»`,
     update_product: `تعديل بيانات «${actionProductName(action.productId)}»`, archive_product: `أرشفة «${actionProductName(action.productId)}»`,
     record_sale: 'تسجيل عملية بيع', record_purchase: 'تسجيل عملية شراء', update_store_settings: 'تعديل بيانات النشاط',
@@ -2159,6 +2165,13 @@ function actionLabel(action) {
   return labels[action.type] || 'إجراء على لوحة النشاط';
 }
 function actionDetails(action) {
+  if (action.type === 'record_debt') {
+    const amount = money(action.amountMinor);
+    const due = action.dueAt ? ` · ${window.MerchantI18n?.locale === 'en' ? 'due' : window.MerchantI18n?.locale === 'fr' ? 'échéance' : 'الاستحقاق'} ${formatDebtDate(action.dueAt)}` : '';
+    return dashboardLocale() === 'en' ? `New customer debt · ${amount}${due} · Nothing is recorded until you confirm.`
+      : dashboardLocale() === 'fr' ? `Nouvelle dette client · ${amount}${due} · Rien ne sera enregistré sans votre confirmation.`
+        : `دين زبون جديد · ${amount}${due} · لن يُسجّل حتى توافق.`;
+  }
   if (action.type === 'create_product_and_purchase') return `شراء ${Number(action.quantity || 0)} وحدة بتكلفة ${money(action.unitCostMinor)} للوحدة · سعر التجزئة ${money(action.retailPriceMinor)}${action.wholesalePriceMinor == null ? '' : ` · سعر الجملة ${money(action.wholesalePriceMinor)}`} · سيُضاف المنتج والمشتريات والمخزون معاً بعد موافقتك.`;
   if (action.type === 'create_product') return `${action.stock || 0} وحدة · سعر البيع ${money(action.retailPriceMinor)} · لن يضاف حتى توافق.`;
   if (action.type === 'adjust_stock') return `${Number(action.delta) > 0 ? '+' : ''}${action.delta} وحدة · لن يتغير المخزون حتى توافق.`;
@@ -2319,6 +2332,12 @@ function openActionDialog(action, actionCard = null) {
     addField('retailPrice', 'سعر البيع بالدينار', (Number(action.retailPriceMinor || 0) / 100).toFixed(2), 'number', true);
     addField('wholesalePrice', 'سعر الجملة بالدينار (اختياري)', action.wholesalePriceMinor == null ? '' : (Number(action.wholesalePriceMinor) / 100).toFixed(2), 'number');
     addField('costPrice', 'تكلفة الشراء بالدينار (اختياري)', action.costPriceMinor == null ? '' : (Number(action.costPriceMinor) / 100).toFixed(2), 'number');
+  } else if (action.type === 'record_debt') {
+    addField('debtorName', 'اسم الزبون', action.debtorName || '', 'text', true);
+    addField('debtorPhone', 'رقم هاتف الزبون (اختياري)', action.debtorPhone || '');
+    addField('amountDzd', 'قيمة الدين بالدينار', (Number(action.amountMinor || 0) / 100).toFixed(2), 'number', true);
+    addField('dueAt', 'تاريخ الاستحقاق (اختياري)', action.dueAt || '', 'date');
+    addField('note', 'ملاحظة (اختيارية)', action.note || '');
   } else if (action.type === 'update_store_settings') {
     if (action.displayName !== undefined) addField('displayName', 'اسم النشاط', action.displayName, 'text', true);
     if (action.source !== 'agent') appendPasswordSettings(fields);
@@ -2352,6 +2371,12 @@ function openActionDialog(action, actionCard = null) {
   $('#productDialog').showModal();
 }
 function actionCompletionText(action, result) {
+  if (action.type === 'record_debt') {
+    const due = action.dueAt ? ` · ${window.MerchantI18n?.locale === 'en' ? 'due' : window.MerchantI18n?.locale === 'fr' ? 'échéance' : 'الاستحقاق'} ${formatDebtDate(action.dueAt)}` : '';
+    return dashboardLocale() === 'en' ? `Recorded the customer debt after your confirmation: ${money(action.amountMinor)}${due}. Reference ${String(result.debtId || '').slice(0, 8)}.`
+      : dashboardLocale() === 'fr' ? `Dette client enregistrée après votre accord : ${money(action.amountMinor)}${due}. Référence ${String(result.debtId || '').slice(0, 8)}.`
+        : `تم تسجيل دين الزبون بعد موافقتك: ${money(action.amountMinor)}${due}. رقم السجل ${String(result.debtId || '').slice(0, 8)}.`;
+  }
   if (action.type === 'create_product_and_purchase') {
     const total = Number(action.quantity) * Number(action.unitCostMinor);
     return `اكتمل التنفيذ: أُضيف المنتج «${action.name}» وسُجل شراء ${action.quantity} وحدة. إجمالي الشراء ${money(total)}، ورصيد المخزون الآن ${action.quantity}. رقم الفاتورة ${String(result.purchaseId || '').slice(0, 8)}.`;
@@ -2392,6 +2417,9 @@ async function applyAction(event) {
   if (pendingAction.type === 'update_store_settings') {
     action = { type: pendingAction.type };
     if (pendingAction.displayName !== undefined) action.displayName = values.displayName;
+  } else if (pendingAction.type === 'record_debt') {
+    action = { type: 'record_debt', debtorName: values.debtorName, debtorPhone: values.debtorPhone,
+      amountMinor: Math.round(Number(values.amountDzd) * 100), dueAt: values.dueAt || null, note: values.note };
   } else if (pendingAction.type === 'create_product_and_purchase') {
     action = { type: pendingAction.type, name: values.name, description: values.description, sku: values.sku,
       unitCode: values.unitCode, quantity: Number(values.quantity), unitCostMinor: Math.round(Number(values.unitCost) * 100),
@@ -2423,6 +2451,11 @@ async function applyAction(event) {
   } else if (pendingAction.type === 'void_sale' || pendingAction.type === 'void_purchase') {
     action = { type: pendingAction.type, recordId: pendingAction.recordId };
   } else action = { type: pendingAction.type, productId: pendingAction.productId };
+  if (offlineMode && action.type === 'record_debt') {
+    $('#actionError').hidden = false;
+    $('#actionError').textContent = debtText('offline');
+    return;
+  }
   if (offlineMode && action.type === 'update_store_settings') {
     $('#actionError').hidden = false;
     $('#actionError').textContent = 'إعدادات المتجر الحساسة تحتاج اتصالاً آمناً. لم يُنفّذ أي تغيير.';
@@ -2454,6 +2487,7 @@ async function applyAction(event) {
       result = { actionId, queued: Boolean(queuedAction), blocked: queuedAction?.state === 'blocked' };
       if (syncResult.state === 'blocked' && result.blocked) $('#actionError').textContent = 'تعذر اعتماد الإجراء بسبب تعارض في بيانات الخادم. راجعه قبل إعادة الإرسال.';
     } else {
+      if (action.type === 'record_debt') action.requestId = pendingAction.debtRequestId || (pendingAction.debtRequestId = crypto.randomUUID());
       const response = await request('/api/merchant/agent/action', { method: 'POST', body: { action } });
       result = await response.json();
       if (!response.ok) { $('#actionError').hidden = false; $('#actionError').textContent = result.error === 'stock_conflict' ? 'تغيّر المخزون قبل تنفيذ الطلب أو أن الكمية المتاحة غير كافية. حدّث البيانات وراجع الإجراء.' : 'لم يتم تنفيذ التغيير. راجع المدخلات وحاول مجدداً.'; return; }
@@ -2466,6 +2500,7 @@ async function applyAction(event) {
       : 'تم حفظ التغيير بنجاح.';
     toast(confirmationText, Boolean(result.blocked));
     await loadOverview();
+    if (completedAction.type === 'record_debt') await loadMerchantDebts();
     if (completedCard) completeActionCard(completedCard, result.queued);
     if (completedAction.source === 'agent') addCompletionMessage(result.queued ? confirmationText : actionCompletionText(completedAction, result));
     if (completedAction.source === 'pos_sale') {

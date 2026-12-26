@@ -162,6 +162,7 @@ try {
     let invoiceConflictRemaining = 1;
     const invoiceBatchRequests = [];
     const merchantActionRequests = [];
+    const agentDebtRequests = [];
     const passwordChangeRequests = [];
     const demoPurchases = [{ purchase_id: 'audit-purchase-2026', invoice_number: '001/2026', supplier_name: 'QA supplier', status: 'received', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: 5000, currency: 'DZD', items: [{ name: 'Coffee beans', quantity: 3 }] }];
     const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'green' };
@@ -273,6 +274,16 @@ try {
       debt.payments.unshift({ paymentId: `audit-payment-${debt.payments.length + 1}`, amountMinor: body.amountMinor, receivedAt: new Date().toISOString() });
       return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
     });
+    await merchantPage.route('**/api/merchant/agent', async route => {
+      const payload = route.request().postDataJSON();
+      assert.match(payload.message, /QA Assistant/u);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        message: 'أقترح تسجيل دين على QA Assistant بقيمة 50 دج؛ راجع التفاصيل ثم أكد.',
+        proposedAction: { type: 'record_debt', debtorName: 'QA Assistant', debtorPhone: '', amountMinor: 5000,
+          dueAt: '2099-12-31', note: 'Synthetic agent debt only' },
+        aiUsage: { used: 3, limit: 250, remaining: 247, resetsAt: new Date(Date.now() + 3600000).toISOString() },
+      }) });
+    });
     await merchantPage.route('**/api/merchant/invoices/batch', async route => {
       const body = route.request().postDataJSON();
       invoiceBatchRequests.push({ batchId: body.batchId, requestId: body.requestId, baseRevision: body.baseRevision, invoices: body.invoices });
@@ -323,6 +334,20 @@ try {
     await merchantPage.route('**/api/merchant/agent/action', async route => {
       const payload = route.request().postDataJSON();
       const action = payload.action;
+      if (action.type === 'record_debt') {
+        assert.equal(route.request().headers()['x-csrf-token'], 'browser-audit-csrf', `${viewport.name}: confirming an agent debt includes CSRF protection`);
+        assert.equal(action.debtorName, 'QA Assistant');
+        assert.equal(action.amountMinor, 5000, `${viewport.name}: the merchant confirms the DZD amount in integer centimes`);
+        assert.equal(action.dueAt, '2099-12-31');
+        assert.match(action.requestId, /^[A-Za-z0-9_-]{16,128}$/u, `${viewport.name}: the confirmed debt has a stable idempotency key`);
+        agentDebtRequests.push(action);
+        auditDebts.unshift({ debtId: 'audit-agent-debt-00000001', debtorName: action.debtorName, debtorPhone: action.debtorPhone,
+          note: action.note, amountMinor: action.amountMinor, paidMinor: 0, remainingMinor: action.amountMinor,
+          dueAt: action.dueAt, occurredAt: new Date().toISOString(), status: 'open', payments: [] });
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({
+          ok: true, action: 'debt.created', debtId: 'audit-agent-debt-00000001', idempotent: false,
+        }) });
+      }
       merchantActionRequests.push({ actionId: payload.actionId, baseRevision: payload.baseRevision, type: action.type });
       let status = 200;
       const result = { ok: true, revision: ++demoRevision };
@@ -1008,6 +1033,26 @@ try {
     assert.equal(audioApiCalls, 1, `${viewport.name}: discarding the third draft never sends it`);
 
     if (viewport.name === 'desktop') {
+      await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="overview"]').click());
+      await merchantPage.locator('#newProductButton').waitFor({ state: 'visible' });
+      await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="agent"]').click());
+      await merchantPage.locator('#agentNewConversation').click();
+      await merchantPage.locator('#agentMessage').fill('سجل دين على QA Assistant بقيمة 50 دج');
+      await merchantPage.locator('#agentForm button[type="submit"]').click();
+      await merchantPage.locator('.action-card.is-pending button').waitFor({ state: 'visible' });
+      assert.equal(agentDebtRequests.length, 0, 'the agent proposal does not create a debt before merchant approval');
+      await merchantPage.locator('.action-card.is-pending button').click();
+      await merchantPage.locator('#productDialog[open]').waitFor();
+      assert.equal(await merchantPage.locator('#actionFields input[name="debtorName"]').inputValue(), 'QA Assistant');
+      assert.equal(await merchantPage.locator('#actionFields input[name="amountDzd"]').inputValue(), '50.00');
+      await merchantPage.locator('#productForm button[type="submit"]').click();
+      await merchantPage.locator('#productDialog[open]').waitFor({ state: 'hidden' });
+      assert.equal(agentDebtRequests.length, 1, 'one reviewed proposal reaches the debt endpoint only after confirmation');
+      assert.equal(auditDebts[0].debtorName, 'QA Assistant');
+      assert.equal(auditDebts[0].remainingMinor, 5000);
+      assert.match(await merchantPage.locator('.agent-completion').last().innerText(), /50/u, 'assistant confirms the amount only after server acceptance');
+      await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="debts"]').click());
+      await merchantPage.locator('#debtsRows tr').filter({ hasText: 'QA Assistant' }).waitFor({ state: 'visible' });
       await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="overview"]').click());
       await merchantPage.locator('#newProductButton').waitFor({ state: 'visible' });
       await context.setOffline(true);

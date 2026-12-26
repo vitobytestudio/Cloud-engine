@@ -104,6 +104,32 @@ test('returns structured, confirmable purchase proposals while keeping ambiguity
   });
 });
 
+test('proposes customer debt only with a clear customer and amount, and keeps every write confirmation-gated', async () => {
+  const responses = [
+    JSON.stringify({ type: 'action', message: 'أقترح تسجيل دين محمد بقيمة 125 دج؛ راجع التفاصيل وأكد قبل الحفظ.',
+      action: { type: 'record_debt', debtorName: 'محمد بن علي', debtorPhone: '+213 550 123 456', amountMinor: 12500,
+        dueAt: '2026-12-10', note: 'على الحساب' } }),
+    JSON.stringify({ type: 'text', message: 'ما قيمة الدين؟ أحتاج المبلغ قبل إعداد اقتراح التسجيل.' }),
+  ];
+  let systemPrompt = '';
+  const env = { AI: { run: async (_model, input) => {
+    systemPrompt = input.messages.find(message => message.role === 'system').content;
+    return { response: responses.shift() };
+  } } };
+  const context = { store: { display_name: 'متجر تجريبي' }, summary: {}, stats: {}, products: [] };
+  assert.deepEqual(await merchantAgentReply(env, context, 'سجل 125 دج دين على محمد بن علي يستحق في 10 ديسمبر'), {
+    message: 'أقترح تسجيل دين محمد بقيمة 125 دج؛ راجع التفاصيل وأكد قبل الحفظ.',
+    proposedAction: { type: 'record_debt', debtorName: 'محمد بن علي', debtorPhone: '+213 550 123 456',
+      amountMinor: 12500, dueAt: '2026-12-10', note: 'على الحساب' },
+  });
+  assert.match(systemPrompt, /record_debt with \{debtorName,debtorPhone,amountMinor,dueAt,note\}/u);
+  assert.match(systemPrompt, /require a clearly identified customer name and an explicitly stated positive debt amount/u);
+  assert.match(systemPrompt, /merchant to approve every proposed change/u);
+  assert.deepEqual(await merchantAgentReply(env, context, 'سجل دين على محمد'), {
+    message: 'ما قيمة الدين؟ أحتاج المبلغ قبل إعداد اقتراح التسجيل.',
+  });
+});
+
 test('proposes one atomic create-and-purchase action for an explicitly priced product missing from the catalog', async () => {
   let systemPrompt = '';
   const action = {

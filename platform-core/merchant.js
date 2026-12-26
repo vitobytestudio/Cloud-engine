@@ -602,6 +602,22 @@ function safeAction(action) {
     if (action.productId !== undefined && (!productId || !/^[A-Za-z0-9_-]{1,64}$/u.test(productId))) return null;
     return { type: action.type, name, sku, description, unitCode, stock, price, wholesale, cost, productId };
   }
+  if (action.type === 'record_debt') {
+    const debtorName = cleanText(action.debtorName, 2, 120);
+    const debtorPhone = action.debtorPhone === undefined || action.debtorPhone === '' || action.debtorPhone === null
+      ? null : cleanText(action.debtorPhone, 6, 32);
+    const phoneDigits = debtorPhone?.replace(/\D/gu, '') || '';
+    const amountMinor = Number(action.amountMinor);
+    const dueAt = action.dueAt === undefined || action.dueAt === '' || action.dueAt === null ? null : action.dueAt;
+    const note = action.note === undefined || action.note === '' || action.note === null ? null : cleanText(action.note, 1, 500);
+    const requestId = action.requestId === undefined ? undefined : cleanText(action.requestId, 16, 128);
+    if (!debtorName || !Number.isSafeInteger(amountMinor) || amountMinor < 1 || amountMinor > 100_000_000_000
+      || (action.debtorPhone != null && action.debtorPhone !== ''
+        && (!debtorPhone || !/^[+0-9(). -]+$/u.test(debtorPhone) || phoneDigits.length < 6))
+      || (action.note != null && action.note !== '' && !note) || !validDebtDueDate(dueAt)
+      || (action.requestId !== undefined && (!requestId || !/^[A-Za-z0-9_-]{16,128}$/u.test(requestId)))) return null;
+    return { type: action.type, debtorName, debtorPhone, amountMinor, dueAt, note, requestId };
+  }
   if (action.type === 'update_store_settings') {
     const displayName = action.displayName === undefined ? undefined : cleanText(action.displayName, 1, 100);
     if ((action.displayName !== undefined && !displayName) || displayName === undefined) return null;
@@ -726,6 +742,18 @@ async function applyAgentAction(request, env, session) {
   const budget = await d1TenantWritesAllowed(env.CONTROL_PLANE_DB);
   if (!budget.allowed) return json({ error: 'd1_write_budget_paused', retryable: true }, 503);
   const db = await tenantD1DatabaseForStore(env, tenantId);
+  if (action.type === 'record_debt') {
+    try {
+      const result = await createD1MerchantDebt(db, tenantId, session.sub, {
+        debtorName: action.debtorName, debtorPhone: action.debtorPhone, amountMinor: action.amountMinor,
+        dueAt: action.dueAt, note: action.note, requestId: action.requestId || requestId,
+        occurredAt: new Date().toISOString(),
+      }, { activeVersion: Number(env.FIELD_ENCRYPTION_ACTIVE_VERSION), keyring: fieldKeyringFromEnv(env) });
+      if (result.error) return json({ error: result.error }, 409);
+      return json({ ok: true, action: 'debt.created', debtId: result.debtId, idempotent: result.idempotent },
+        result.idempotent ? 200 : 201);
+    } catch { return json({ error: 'debt_create_unavailable', retryable: true }, 503); }
+  }
   if (action.type === 'create_product_and_purchase') {
     const productId = crypto.randomUUID();
     const purchaseId = crypto.randomUUID();
