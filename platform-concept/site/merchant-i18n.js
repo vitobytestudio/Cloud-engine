@@ -186,6 +186,7 @@
     'إجمالي المشتريات': ['Purchases total', 'Total des achats'],
     'متوسط البيع': ['Average sale', 'Vente moyenne'],
     'العمليات المكتملة': ['Completed transactions', 'Opérations terminées'],
+    'جميع عمليات البيع المكتملة': ['All completed sales', 'Toutes les ventes terminées'],
     'تطور المبيعات': ['Sales over time', 'Évolution des ventes'],
     '+ إضافة مشتريات': ['+ Add purchases', '+ Ajouter des achats'],
     'إضافة مشتريات': ['Add purchases', 'Ajouter des achats'],

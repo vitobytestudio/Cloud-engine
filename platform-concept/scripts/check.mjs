@@ -63,6 +63,8 @@ assert.match(publicJs, /Algerian Darija[\s\S]*by voice/u, 'English AI-agent copy
 assert.match(publicJs, /البيانات افتراضية|sample data|données fictives/u, 'the sample agent conversation is clearly identified as illustrative');
 assert.match(publicHtml, /assets\/js\/landing\.js/, 'the browser loads the small local landing entry bundle');
 assert.match(publicHtml, /rel="canonical" href="https:\/\/prime-sayyer\.pages\.dev\/"/, 'the home page declares the Pages canonical URL');
+assert.match(publicJs, /function readSavedLanguage\(\)[\s\S]*try[\s\S]*localStorage\.getItem[\s\S]*catch/u, 'the public landing page still works when Safari blocks local storage');
+assert.doesNotMatch(`${publicHtml}${merchantHtml}${merchantJs}`, /[✳✦](?!\uFE0E)/u, 'decorative sparkles force text presentation instead of platform emoji glyphs');
 assert.match(publicHtml, /عمارة محمد زين الدين[\s\S]*قائد فريق AS2/, 'the public page credits the requested AS2 team lead');
 assert.match(publicHtml, /application\/ld\+json[\s\S]*schema\.org[\s\S]*Organization[\s\S]*Person[\s\S]*SoftwareApplication/, 'the public home page exposes structured site, studio, person, and software metadata');
 assert.match(robotsTxt, /Sitemap: https:\/\/prime-sayyer\.pages\.dev\/sitemap\.xml/, 'robots.txt advertises the Pages XML sitemap');
@@ -147,7 +149,8 @@ assert.match(merchantJs, /const tablePageSize = 50[\s\S]*function renderTablePag
 assert.match(merchantTemplateCss, /\.record-pager\[hidden\]\{display:none!important\}/, 'inactive merchant table pagers stay out of layout');
 assert.match(merchantTemplateCss, /-webkit-tap-highlight-color:transparent/, 'merchant button taps have no default blue highlight');
 assert.match(merchantJs, /function scrollAgentConversationToLatest\(\)[\s\S]*conversation\.scrollTop = conversation\.scrollHeight/, 'agent responses scroll only their own conversation pane');
-assert.match(merchantAgentCss, /\.agent-view \.agent-panel\{height:min\(72dvh,720px\);min-height:min\(470px,calc\(100dvh - 240px\)\);overflow:hidden\}/, 'the agent conversation stays in a bounded panel instead of extending the page');
+assert.match(merchantAgentCss, /\.agent-view \.agent-panel\{height:min\(72vh,720px\);height:min\(72dvh,720px\);min-height:min\(470px,calc\(100vh - 240px\)\);min-height:min\(470px,calc\(100dvh - 240px\)\);overflow:hidden\}/, 'the agent conversation has Safari-safe viewport fallbacks and stays bounded');
+assert.match(merchantCss, /height:calc\(100vh - 205px\);height:calc\(100dvh - 205px\)/, 'mobile merchant chat falls back to stable viewport units on older Safari');
 assert.match(merchantAgentCss, /\.agent-view \.agent-conversation\{min-height:0;overflow-y:auto;overscroll-behavior-y:contain;scroll-behavior:auto/, 'the agent chat avoids smooth-scroll fights and scroll chaining');
 assert.match(merchantHtml, /merchant-pos\.css/, 'merchant dashboard loads the button-first point-of-sale styles');
 assert.match(merchantHtml, /voice-preview\.css/, 'merchant dashboard loads inline voice message preview styles');
@@ -197,7 +200,8 @@ assert.match(merchantHtml, /id="purchaseFormToggle"[\s\S]*id="posPurchaseMode"[\
 assert.doesNotMatch(merchantHtml.match(/id="saleView"[\s\S]*?<section class="view-section content" id="inventoryView"/)?.[0] || '', /purchaseFormToggle|posPurchaseMode|data-operation-type/, 'sales page contains no purchase action');
 assert.match(merchantHtml, /data-analytics-range="day"[\s\S]*data-analytics-range="week"[\s\S]*data-analytics-range="month"[\s\S]*id="analyticsCurrentTotal"[\s\S]*id="analyticsPreviousTotal"[\s\S]*id="analyticsCurrentProfit"[\s\S]*id="analyticsPreviousProfit"[\s\S]*id="analyticsChartLoading"/, 'analytics compares daily, weekly, and monthly sales and gross profit');
 assert.match(merchantHtml, /id="metricTodaySales"[\s\S]*id="metricTodayCount"[\s\S]*id="metricTodayProfit"[\s\S]*id="metricLowStock"/, 'merchant overview opens with today’s sales, transaction count, gross profit, and low-stock alerts');
-assert.match(merchantJs, /function setTodaySummary[\s\S]*today_sales_total_minor[\s\S]*today_sales_count[\s\S]*today_gross_profit_minor/, 'overview figures use the server-calculated daily transaction summary');
+assert.match(merchantHtml, /id="analyticsRevenue"[\s\S]*جميع عمليات البيع المكتملة/u, 'analytics clearly exposes the all-time total for completed sales');
+assert.match(merchantJs, /function setTodaySummary[\s\S]*today_sales_total_minor[\s\S]*today_sales_count[\s\S]*today_gross_profit_minor[\s\S]*analyticsRevenue[\s\S]*sales_total_minor/u, 'dashboard renders server-calculated daily figures and the all-time sales total');
 assert.match(merchantJs, /completedAction\.source === 'purchase_form'[\s\S]*\$\('#posPurchaseMode'\)\.hidden = true/, 'a completed purchase closes and resets its entry form');
 assert.match(merchantJs, /async function loadAnalyticsRange[\s\S]*api\/merchant\/analytics\?range=/, 'analytics ranges load their corresponding backend comparison data');
 assert.match(merchantAnalyticsCss, /\.analytics-comparison[\s\S]*\.analytics-chart-wrap[\s\S]*@media\(max-width:700px\)/, 'analytics comparison and chart are responsive');

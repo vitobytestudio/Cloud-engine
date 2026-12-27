@@ -17,7 +17,15 @@ const screenshots = [];
 
 try {
   for (const viewport of [{ name: 'desktop', width: 1440, height: 1000 }, { name: 'mobile', width: 390, height: 844 }, { name: 'narrow', width: 320, height: 740 }]) {
-    const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: 'reduce', timezoneId: 'Asia/Kolkata' });
+    const isPhoneViewport = viewport.width <= 390;
+    const context = await browser.newContext({
+      viewport: { width: viewport.width, height: viewport.height },
+      reducedMotion: 'reduce',
+      timezoneId: 'Asia/Kolkata',
+      isMobile: isPhoneViewport,
+      hasTouch: isPhoneViewport,
+      deviceScaleFactor: isPhoneViewport ? 3 : 1,
+    });
     const page = await context.newPage();
     const errors = [];
     const badResponses = [];
@@ -685,6 +693,8 @@ try {
     assert.match(await merchantPage.locator('#metricTodaySales').innerText(), /DZD|دج/iu, `${viewport.name}: overview leads with today’s recorded sales`);
     assert.match(await merchantPage.locator('#metricTodayCount').innerText(), /1/u, `${viewport.name}: overview shows completed sales count for today`);
     assert.match(await merchantPage.locator('#metricTodayProfit').innerText(), /DZD|دج/iu, `${viewport.name}: overview labels gross profit separately from sales`);
+    assert.match(await merchantPage.locator('#analyticsRevenue').innerText(), /DZD|دج/iu, `${viewport.name}: analytics displays the all-time completed sales total`);
+    assert.match(await merchantPage.locator('#analyticsAverage').innerText(), /DZD|دج/iu, `${viewport.name}: analytics displays an average sale even when there are no sales`);
     assert.equal(await merchantPage.locator('#metricLowStock').innerText(), '0', `${viewport.name}: overview highlights the low-stock alert count`);
     const overviewScreenshot = path.join(screenshotDir, `sayyer-merchant-overview-${viewport.name}.png`);
     await merchantPage.screenshot({ path: overviewScreenshot, fullPage: true });
@@ -1117,7 +1127,24 @@ try {
     assert.deepEqual(errors, [], `${viewport.name}: no browser errors`);
     await context.close();
   }
-  console.log(JSON.stringify({ status: 'passed', previewUrl, viewports: ['1440x1000', '390x844', '320x740'], screenshots }, null, 2));
+
+  const privateBrowsingContext = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
+  await privateBrowsingContext.addInitScript(() => {
+    const unavailable = () => { throw new DOMException('Storage is unavailable', 'SecurityError'); };
+    Storage.prototype.getItem = unavailable;
+    Storage.prototype.setItem = unavailable;
+  });
+  const privateBrowsingPage = await privateBrowsingContext.newPage();
+  const privateBrowsingErrors = [];
+  privateBrowsingPage.on('pageerror', error => privateBrowsingErrors.push(error.message));
+  const privateBrowsingResponse = await privateBrowsingPage.goto(previewUrl, { waitUntil: 'networkidle', timeout: 45000 });
+  assert.equal(privateBrowsingResponse?.status(), 200, 'the landing page opens when Safari privacy settings deny storage');
+  await privateBrowsingPage.locator('#languageToggle').click();
+  assert.equal(await privateBrowsingPage.locator('html').getAttribute('lang'), 'en', 'language switching works when Safari storage is denied');
+  assert.deepEqual(privateBrowsingErrors, [], 'storage denial does not stop public page scripts');
+  await privateBrowsingContext.close();
+
+  console.log(JSON.stringify({ status: 'passed', previewUrl, viewports: ['1440x1000', '390x844', '320x740'], storageDenied: true, screenshots }, null, 2));
 } catch (error) {
   const message = String(error?.message || error).replace(/[\r\n%]/g, ' ');
   console.log(`::error title=Sayyer public site audit failed::${message}`);

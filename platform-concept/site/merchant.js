@@ -522,13 +522,22 @@ async function mergePendingInvoiceRecords() {
     const cost = item.unit_cost_minor ?? item.unitCostMinor;
     return cost == null ? profit : profit + Number(item.quantity || 0) * (Number(item.unit_price_minor ?? item.unitPriceMinor ?? 0) - Number(cost));
   }, 0), 0);
+  const allTimeNewSales = pendingSales.filter(record => record.localPending);
+  const allTimeVoidedSales = pendingSales.filter(record => record.localPendingVoid);
+  const hasAllTimeChanges = allTimeNewSales.length + allTimeVoidedSales.length > 0;
+  const summaryDelta = hasAllTimeChanges ? {
+    completed_sales: allTimeNewSales.length - allTimeVoidedSales.length,
+    sales_total_minor: salesDelta(allTimeNewSales) - salesDelta(allTimeVoidedSales),
+    allTimeApproximate: true,
+  } : {};
   const hasTodayChanges = todayNewSales.length + todayVoidedSales.length > 0;
-  setTodaySummary(workspaceTodaySummary, hasTodayChanges ? {
+  if (hasTodayChanges) Object.assign(summaryDelta, {
     today_sales_count: todayNewSales.length - todayVoidedSales.length,
     today_sales_total_minor: salesDelta(todayNewSales) - salesDelta(todayVoidedSales),
     today_gross_profit_minor: profitDelta(todayNewSales) - profitDelta(todayVoidedSales),
     approximate: true,
-  } : {});
+  });
+  setTodaySummary(workspaceTodaySummary, summaryDelta);
   renderTablePage('sales'); renderTablePage('purchases');
 }
 function ensureOutboxSequence(row) {
@@ -1947,6 +1956,13 @@ function setTodaySummary(summary = {}, delta = {}) {
   $('#metricTodayCount').textContent = `${approximate ? '≈ ' : ''}${new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 0 }).format(value('today_sales_count'))}`;
   $('#metricTodayProfit').textContent = `${approximate ? '≈ ' : ''}${money(value('today_gross_profit_minor'))}`;
   $('#metricLowStock').textContent = String(workspaceServerStats?.low_stock_count || 0);
+  const totalApproximate = Boolean(delta.allTimeApproximate);
+  $('#analyticsRevenue').textContent = `${totalApproximate ? '≈ ' : ''}${money(value('sales_total_minor'))}`;
+  $('#analyticsPurchases').textContent = money(value('purchase_total_minor'));
+  const completedSales = Number(summary.completed_sales || 0) + Number(delta.completed_sales || 0);
+  $('#analyticsAverage').textContent = money(completedSales > 0 ? Math.round(value('sales_total_minor') / completedSales) : 0);
+  $('#analyticsProducts').textContent = new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 0 })
+    .format(Number(workspaceServerStats?.product_count || 0));
 }
 async function loadOverview() {
   try {
@@ -2007,7 +2023,7 @@ function addChatMessage(text, who = 'assistant') {
   const welcome = $('#agentWelcome');
   if (welcome) welcome.hidden = true;
   const wrapper = document.createElement('div'); wrapper.className = `agent-message agent-${who}`;
-  if (who === 'assistant') { const avatar = document.createElement('span'); avatar.className = 'agent-avatar'; avatar.textContent = '✳'; wrapper.append(avatar); }
+  if (who === 'assistant') { const avatar = document.createElement('span'); avatar.className = 'agent-avatar'; avatar.textContent = '✳︎'; wrapper.append(avatar); }
   const bubble = document.createElement('p'); bubble.textContent = text; wrapper.append(bubble);
   $('#agentConversation').append(wrapper); scrollAgentConversationToLatest();
   return wrapper;
@@ -2021,7 +2037,7 @@ function addThinkingMessage() {
   const stages = [
     { icon: '⌕', text: 'أفهم طلبك…' },
     { icon: '◌', text: 'أراجع سياق المحادثة…' },
-    { icon: '✦', text: 'أجهّز الرد…' },
+    { icon: '✦︎', text: 'أجهّز الرد…' },
   ];
   let stageIndex = 0;
   const renderStage = () => {
