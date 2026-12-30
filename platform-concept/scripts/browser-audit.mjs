@@ -470,8 +470,12 @@ try {
     assert.equal(auditDebts[0].payments.length, 2, `${viewport.name}: both partial payments remain in the history`);
     assert.equal(await merchantPage.locator('#debtsView .debt-payment-button').count(), 0,
       `${viewport.name}: fully settled debts no longer offer payment collection`);
+    const visibleDebtDeleteButton = merchantPage.locator(viewport.width <= 640
+      ? '#debtsMobileList .debt-delete-button'
+      : '#debtsRows .debt-delete-button');
+    await visibleDebtDeleteButton.waitFor({ state: 'visible' });
     await merchantPage.evaluate(() => { window.__debtDeleteConfirm = ''; window.confirm = message => { window.__debtDeleteConfirm = message; return false; }; });
-    await merchantPage.locator('#debtsView .debt-delete-button:visible').first().click();
+    await visibleDebtDeleteButton.first().click();
     assert.equal(auditDebts[0].voided, undefined, `${viewport.name}: cancelling the delete prompt keeps the debt active`);
     const debtDeletePrompt = await merchantPage.evaluate(() => window.__debtDeleteConfirm);
     assert.match(debtDeletePrompt, /QA Customer/u,
@@ -479,7 +483,7 @@ try {
     assert.match(debtDeletePrompt, /payment history.*retained/u,
       `${viewport.name}: the delete prompt warns that the financial and payment audit trail is preserved`);
     await merchantPage.evaluate(() => { window.confirm = () => true; });
-    await merchantPage.locator('#debtsView .debt-delete-button:visible').first().click();
+    await visibleDebtDeleteButton.first().click();
     await merchantPage.locator('#debtsRows tr').waitFor({ state: 'detached' });
     await merchantPage.locator('#debtsEmpty').waitFor({ state: 'visible' });
     assert.equal(auditDebts[0].voided, true, `${viewport.name}: confirmed delete hides the debt while keeping its audit record`);
