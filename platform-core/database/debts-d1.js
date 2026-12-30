@@ -36,7 +36,9 @@ export async function listD1MerchantDebts(db, tenantId, keyring) {
         d.occurred_at, COALESCE(SUM(p.amount_minor), 0) AS paid_minor
       FROM merchant_debts d LEFT JOIN merchant_debt_payments p
         ON p.tenant_id = d.tenant_id AND p.debt_id = d.debt_id
-      WHERE d.tenant_id = ?1
+      WHERE d.tenant_id = ?1 AND NOT EXISTS (
+        SELECT 1 FROM merchant_debt_voids v WHERE v.tenant_id = d.tenant_id AND v.debt_id = d.debt_id
+      )
       GROUP BY d.tenant_id, d.debt_id
       ORDER BY CASE WHEN COALESCE(SUM(p.amount_minor), 0) >= d.amount_minor THEN 1 ELSE 0 END,
         CASE WHEN d.due_at IS NULL THEN 1 ELSE 0 END, d.due_at, d.occurred_at DESC
@@ -92,6 +94,45 @@ export async function createD1MerchantDebt(db, tenantId, actorId, input, { activ
     : { error: 'idempotency_key_reused' };
 }
 
+export async function voidD1MerchantDebt(db, tenantId, actorId, input) {
+  const requestHash = await payloadHash({ debtId: input.debtId });
+  const prior = await db.prepare(`SELECT debt_id, request_hash FROM merchant_debt_voids
+    WHERE tenant_id = ?1 AND request_id = ?2`).bind(tenantId, input.requestId).first();
+  if (prior) return prior.debt_id === input.debtId && prior.request_hash === requestHash
+    ? { idempotent: true }
+    : { error: 'idempotency_key_reused' };
+  const debt = await db.prepare(`SELECT debt_id FROM merchant_debts
+    WHERE tenant_id = ?1 AND debt_id = ?2`).bind(tenantId, input.debtId).first();
+  if (!debt) return { error: 'debt_not_found' };
+  const existingVoid = await db.prepare(`SELECT request_id FROM merchant_debt_voids
+    WHERE tenant_id = ?1 AND debt_id = ?2`).bind(tenantId, input.debtId).first();
+  if (existingVoid) return { idempotent: true };
+  try {
+    const result = await db.prepare(`INSERT INTO merchant_debt_voids
+        (tenant_id, debt_id, request_id, request_hash, actor_id)
+      VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (tenant_id, debt_id) DO NOTHING`)
+      .bind(tenantId, input.debtId, input.requestId, requestHash, actorId).run();
+    const changed = result?.meta?.changes ?? result?.changes ?? 0;
+    if (changed > 0) return { idempotent: false };
+    const concurrent = await db.prepare(`SELECT request_id, request_hash FROM merchant_debt_voids
+      WHERE tenant_id = ?1 AND debt_id = ?2`).bind(tenantId, input.debtId).first();
+    if (concurrent) return { idempotent: true };
+    const reused = await db.prepare(`SELECT debt_id, request_hash FROM merchant_debt_voids
+      WHERE tenant_id = ?1 AND request_id = ?2`).bind(tenantId, input.requestId).first();
+    return reused?.debt_id === input.debtId && reused.request_hash === requestHash
+      ? { idempotent: true }
+      : { error: 'idempotency_key_reused' };
+  } catch (error) {
+    const existing = await db.prepare(`SELECT debt_id FROM merchant_debt_voids
+      WHERE tenant_id = ?1 AND debt_id = ?2`).bind(tenantId, input.debtId).first();
+    if (existing) return { idempotent: true };
+    const reused = await db.prepare(`SELECT debt_id, request_hash FROM merchant_debt_voids
+      WHERE tenant_id = ?1 AND request_id = ?2`).bind(tenantId, input.requestId).first();
+    if (reused) return { error: 'idempotency_key_reused' };
+    throw error;
+  }
+}
+
 export async function recordD1MerchantDebtPayment(db, tenantId, actorId, input) {
   const payload = { debtId: input.debtId, amountMinor: input.amountMinor };
   const requestHash = await payloadHash(payload);
@@ -100,6 +141,9 @@ export async function recordD1MerchantDebtPayment(db, tenantId, actorId, input) 
   if (prior) return prior.debt_id === input.debtId && prior.request_hash === requestHash
     ? { idempotent: true }
     : { error: 'idempotency_key_reused' };
+  const voided = await db.prepare(`SELECT 1 AS voided FROM merchant_debt_voids
+    WHERE tenant_id = ?1 AND debt_id = ?2`).bind(tenantId, input.debtId).first();
+  if (voided) return { error: 'debt_voided' };
   const debt = await db.prepare(`SELECT d.amount_minor,
       COALESCE((SELECT SUM(p.amount_minor) FROM merchant_debt_payments p
         WHERE p.tenant_id = d.tenant_id AND p.debt_id = d.debt_id), 0) AS paid_minor
@@ -123,6 +167,9 @@ export async function recordD1MerchantDebtPayment(db, tenantId, actorId, input) 
       ? { idempotent: true }
       : { error: 'idempotency_key_reused' };
   } catch (error) {
+    const nowVoided = await db.prepare(`SELECT 1 AS voided FROM merchant_debt_voids
+      WHERE tenant_id = ?1 AND debt_id = ?2`).bind(tenantId, input.debtId).first();
+    if (nowVoided) return { error: 'debt_voided' };
     const current = await db.prepare(`SELECT d.amount_minor,
         COALESCE((SELECT SUM(p.amount_minor) FROM merchant_debt_payments p
           WHERE p.tenant_id = d.tenant_id AND p.debt_id = d.debt_id), 0) AS paid_minor

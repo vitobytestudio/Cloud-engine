@@ -586,17 +586,69 @@ test('creates a private merchant workspace, encrypts contact details, and starts
   assert.equal(debtListResult.debts[0].remainingMinor, 0);
   assert.equal(debtListResult.debts[0].status, 'paid');
   assert.equal(debtListResult.debts[0].payments.length, 2);
-  assert.equal(tenantSqlite.prepare('SELECT COUNT(*) AS n FROM merchant_debt_payments WHERE tenant_id = ?').get(
-    sqlite.prepare('SELECT store_id FROM stores WHERE slug = ?').get('atlas-wholesale').store_id).n, 2);
+  const tenantId = sqlite.prepare('SELECT store_id FROM stores WHERE slug = ?').get('atlas-wholesale').store_id;
+  assert.equal(tenantSqlite.prepare('SELECT COUNT(*) AS n FROM merchant_debt_payments WHERE tenant_id = ?').get(tenantId).n, 2);
+  const openDebtResponse = await worker.fetch(merchantRequest('/api/merchant/debts', 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf, body: { ...debtInput,
+      requestId: 'synthetic-debt-create-request-002', debtorName: 'دين سيُحذف', amountMinor: 9000 },
+  }), env);
+  assert.equal(openDebtResponse.status, 201);
+  const openDebt = await openDebtResponse.json();
+  const openDebtPayment = await worker.fetch(merchantRequest(`/api/merchant/debts/${openDebt.debtId}/payments`, 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf,
+    body: { requestId: 'synthetic-debt-payment-request-04', amountMinor: 2500 },
+  }), env);
+  assert.equal(openDebtPayment.status, 201);
+  const voidWithoutCsrf = await worker.fetch(merchantRequest(`/api/merchant/debts/${openDebt.debtId}/void`, 'POST', {
+    cookie: merchantCookie, body: { requestId: 'synthetic-debt-void-request-01' },
+  }), env);
+  assert.equal(voidWithoutCsrf.status, 403, 'debt removal requires the same-origin CSRF token');
+  const voidInput = { requestId: 'synthetic-debt-void-request-01' };
+  const voidResponse = await worker.fetch(merchantRequest(`/api/merchant/debts/${openDebt.debtId}/void`, 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf, body: voidInput,
+  }), env);
+  assert.equal(voidResponse.status, 201, await voidResponse.clone().text());
+  const repeatedVoid = await worker.fetch(merchantRequest(`/api/merchant/debts/${openDebt.debtId}/void`, 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf, body: voidInput,
+  }), env);
+  assert.equal(repeatedVoid.status, 200, 'retrying debt removal is idempotent');
+  const paymentAfterVoid = await worker.fetch(merchantRequest(`/api/merchant/debts/${openDebt.debtId}/payments`, 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf,
+    body: { requestId: 'synthetic-debt-payment-request-05', amountMinor: 100 },
+  }), env);
+  assert.equal(paymentAfterVoid.status, 409, 'a removed debt cannot accept additional collections');
+  const voidSettledDebt = await worker.fetch(merchantRequest(`/api/merchant/debts/${debt.debtId}/void`, 'POST', {
+    cookie: merchantCookie, csrf: merchantCsrf, body: { requestId: 'synthetic-debt-void-request-02' },
+  }), env);
+  assert.equal(voidSettledDebt.status, 201, 'fully paid debts can also be removed from the active list');
+  const debtsAfterVoid = await worker.fetch(merchantRequest('/api/merchant/debts', 'GET', {
+    cookie: merchantCookie,
+  }), env);
+  const debtsAfterVoidResult = await debtsAfterVoid.json();
+  assert.deepEqual(debtsAfterVoidResult.summary, { openCount: 0, overdueCount: 0, outstandingMinor: 0 });
+  assert.deepEqual(debtsAfterVoidResult.debts, [], 'voided debts no longer appear in the active list');
+  assert.equal(tenantSqlite.prepare('SELECT COUNT(*) AS n FROM merchant_debts WHERE tenant_id = ?').get(tenantId).n, 2,
+    'removal preserves original financial debt records for audit');
+  assert.equal(tenantSqlite.prepare('SELECT COUNT(*) AS n FROM merchant_debt_payments WHERE tenant_id = ?').get(tenantId).n, 3,
+    'removal preserves all collection history');
+  assert.equal(tenantSqlite.prepare('SELECT COUNT(*) AS n FROM merchant_debt_voids WHERE tenant_id = ? AND debt_id = ?')
+    .get(tenantId, openDebt.debtId).n, 1, 'the immutable removal marker is retained');
   const secondSignup = await worker.fetch(merchantRequest('/api/merchant/register', 'POST', {
     body: { slug: 'atlas-other', displayName: 'متجر آخر', password: 'merchant-test-password-other-123!' },
   }), env);
   assert.equal(secondSignup.status, 201);
+  const secondSignupBody = await secondSignup.json();
+  const secondMerchantCookie = secondSignup.headers.get('Set-Cookie').split(';')[0];
   const secondDebts = await worker.fetch(merchantRequest('/api/merchant/debts', 'GET', {
-    cookie: secondSignup.headers.get('Set-Cookie').split(';')[0],
+    cookie: secondMerchantCookie,
   }), env);
   assert.equal(secondDebts.status, 200);
   assert.deepEqual((await secondDebts.json()).debts, [], 'a second tenant on the same D1 shard cannot see customer debts from the first tenant');
+  const crossTenantVoid = await worker.fetch(merchantRequest(`/api/merchant/debts/${debt.debtId}/void`, 'POST', {
+    cookie: secondMerchantCookie, csrf: secondSignupBody.csrfToken,
+    body: { requestId: 'synthetic-cross-tenant-void-01' },
+  }), env);
+  assert.equal(crossTenantVoid.status, 404, 'one tenant cannot remove another tenant’s debt');
   const logout = await worker.fetch(merchantRequest('/api/merchant/logout', 'POST', {
     cookie: merchantCookie,
     csrf: merchantCsrf, body: {},

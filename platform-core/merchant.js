@@ -4,7 +4,7 @@ import { D1InvoiceBatchError, listD1CompactInvoices, recordD1InvoiceBatch, summa
   trendD1CompactInvoices, voidD1CompactInvoice } from './database/invoice-batch-d1.js';
 import { MAX_DISTINCT_PRODUCTS_PER_BATCH, MAX_INVOICES_PER_BATCH } from './database/invoice-batch.js';
 import { d1TenantWritesAllowed } from './database/d1-write-budget.js';
-import { createD1MerchantDebt, listD1MerchantDebts, recordD1MerchantDebtPayment } from './database/debts-d1.js';
+import { createD1MerchantDebt, listD1MerchantDebts, recordD1MerchantDebtPayment, voidD1MerchantDebt } from './database/debts-d1.js';
 import { getPromotionEndTime, resolveMerchantAccess } from './subscription-access.js';
 import { applyD1MerchantAction, MerchantActionError } from './database/merchant-action-d1.js';
 import {
@@ -1031,6 +1031,24 @@ async function createMerchantDebt(request, env, session) {
   } catch { return json({ error: 'debt_create_unavailable', retryable: true }, 503); }
 }
 
+async function voidMerchantDebt(request, env, session, debtId) {
+  if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
+  const body = await readJson(request, 2048);
+  const requestId = body?.requestId;
+  if (!body || typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/u.test(requestId)) {
+    return json({ error: 'invalid_debt_void' }, 400);
+  }
+  try {
+    const budget = await d1TenantWritesAllowed(env.CONTROL_PLANE_DB);
+    if (!budget.allowed) return json({ error: 'd1_write_budget_paused', retryable: true }, 503);
+    const result = await voidD1MerchantDebt(await tenantD1DatabaseForStore(env, session.store),
+      session.store, session.sub, { debtId, requestId });
+    if (result.error === 'debt_not_found') return json({ error: result.error }, 404);
+    if (result.error === 'idempotency_key_reused') return json({ error: result.error }, 409);
+    return json({ ok: true, ...result }, result.idempotent ? 200 : 201);
+  } catch { return json({ error: 'debt_delete_unavailable', retryable: true }, 503); }
+}
+
 async function recordMerchantDebtPayment(request, env, session, debtId) {
   if (!csrfAllowed(request, session, env)) return json({ error: 'csrf_failed' }, 403);
   const body = await readJson(request, 2048);
@@ -1046,7 +1064,7 @@ async function recordMerchantDebtPayment(request, env, session, debtId) {
     const result = await recordD1MerchantDebtPayment(await tenantD1DatabaseForStore(env, session.store),
       session.store, session.sub, { debtId, amountMinor, requestId });
     if (result.error === 'debt_not_found') return json({ error: result.error }, 404);
-    if (result.error === 'payment_exceeds_balance' || result.error === 'idempotency_key_reused') return json({ error: result.error }, 409);
+    if (result.error === 'payment_exceeds_balance' || result.error === 'idempotency_key_reused' || result.error === 'debt_voided') return json({ error: result.error }, 409);
     return json({ ok: true, ...result }, result.idempotent ? 200 : 201);
   } catch { return json({ error: 'debt_payment_unavailable', retryable: true }, 503); }
 }
@@ -1178,6 +1196,8 @@ async function api(request, env, pathname) {
   if (pathname === '/api/merchant/agent/action' && request.method === 'POST') return applyAgentAction(request, env, session);
   if (pathname === '/api/merchant/debts' && request.method === 'GET') return listMerchantDebts(env, session);
   if (pathname === '/api/merchant/debts' && request.method === 'POST') return createMerchantDebt(request, env, session);
+  const debtVoidMatch = /^\/api\/merchant\/debts\/([A-Za-z0-9_-]{16,64})\/void$/u.exec(pathname);
+  if (debtVoidMatch && request.method === 'POST') return voidMerchantDebt(request, env, session, debtVoidMatch[1]);
   const debtPaymentMatch = /^\/api\/merchant\/debts\/([A-Za-z0-9_-]{16,64})\/payments$/u.exec(pathname);
   if (debtPaymentMatch && request.method === 'POST') return recordMerchantDebtPayment(request, env, session, debtPaymentMatch[1]);
   if (pathname.startsWith('/api/merchant/settings')) return json({ error: 'not_found' }, 404);

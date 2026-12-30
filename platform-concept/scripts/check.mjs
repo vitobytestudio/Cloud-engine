@@ -182,6 +182,11 @@ for (const view of ['overview', 'sale', 'history', 'debts', 'analytics', 'produc
 }
 assert.match(merchantHtml, /id="debtsView"[\s\S]*id="debtCreateForm"[\s\S]*id="debtsRows"[\s\S]*id="debtPaymentDialog"/, 'debt tracking includes customer receivables, balance follow-up, and a partial-payment dialog');
 assert.match(merchantJs, /function openDebtPayment[\s\S]*async function loadMerchantDebts\([\s\S]*\/api\/merchant\/debts[\s\S]*payment_exceeds_balance/, 'debt tracking refreshes online balances and handles payment conflicts without silently changing records');
+assert.match(merchantJs, /function debtActionControls[\s\S]*debt-delete-button/u, 'each debt offers a dedicated remove action');
+assert.match(merchantJs, /async function removeMerchantDebt[\s\S]*window\.confirm[\s\S]*\/void/u, 'debt removal requires confirmation and explicitly uses the retained-ledger void endpoint');
+assert.match(merchantCoreJs, /voidMerchantDebt[\s\S]*csrfAllowed[\s\S]*debtVoidMatch[\s\S]*\/void/, 'the authenticated debt removal endpoint enforces same-origin CSRF protection');
+assert.match(merchantDebtsCoreJs, /NOT EXISTS[\s\S]*merchant_debt_voids/u, 'voided debts are excluded from active lists without deleting financial history');
+assert.match(merchantDebtsCss, /\.debt-delete-button/, 'debt removal has a dedicated action style');
 assert.match(merchantDebtsCoreJs, /encryptField\(payload\.debtorName/, 'customer names are encrypted before being written to D1');
 assert.match(merchantDebtsCoreJs, /decryptField\(row\.debtor_name_ciphertext/, 'customer names are decrypted only for the authenticated tenant view');
 assert.match(merchantDebtsCoreJs, /FROM merchant_debt_payments[\s\S]*WHERE tenant_id = \?1/, 'payment history queries remain tenant-scoped');
@@ -218,7 +223,7 @@ assert.match(merchantJs, /if \(offlineMode\) \{ addChatMessage\([\s\S]*المس�
 assert.match(merchantJs, /if \(offlineMode\) return toast\('خدمة الصوت تحتاج اتصالاً بالإنترنت\./, 'voice features remain online-only');
 assert.match(merchantJs, /if \(offlineMode && action\.type === 'update_store_settings'/, 'sensitive store settings are never queued while offline');
 assert.match(merchantServiceWorker, /request\.method !== 'GET' \|\| url\.pathname\.startsWith\('\/api\/'\)/, 'service worker never caches API or mutation requests');
-assert.match(merchantServiceWorker, /sayyer-merchant-shell-v17/, 'the merchant shell cache is versioned when app-shell assets change');
+assert.match(merchantServiceWorker, /sayyer-merchant-shell-v18/, 'the merchant shell cache is versioned when app-shell assets change');
 assert.match(merchantServiceWorker, /merchant-debts\.css/, 'the debt-tracking interface is available in the merchant app shell');
 assert.match(merchantServiceWorker, /new Request\(request, \{ cache: 'no-store' \}\)[\s\S]*?await cache\.put\(cacheKey, response\.clone\(\)\);[\s\S]*?cache\.match\(cacheKey\)/, 'online shell requests bypass stale HTTP cache and refresh the offline cache');
 assert.match(merchantHtml, /merchant\.js\?v=merchant-online-retry-1/, 'online-login recovery uses a fresh merchant script URL');

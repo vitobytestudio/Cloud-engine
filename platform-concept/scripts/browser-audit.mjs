@@ -252,9 +252,10 @@ try {
     await merchantPage.route('**/api/merchant/debts', async route => {
       const request = route.request();
       if (request.method() === 'GET') {
-        const open = auditDebts.filter(debt => debt.remainingMinor > 0);
+        const visibleDebts = auditDebts.filter(debt => !debt.voided);
+        const open = visibleDebts.filter(debt => debt.remainingMinor > 0);
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
-          debts: auditDebts,
+          debts: visibleDebts,
           summary: { openCount: open.length, overdueCount: 0, outstandingMinor: open.reduce((sum, debt) => sum + debt.remainingMinor, 0) },
         }) });
       }
@@ -271,10 +272,14 @@ try {
     await merchantPage.route('**/api/merchant/debts/**', async route => {
       const request = route.request();
       assert.equal(request.method(), 'POST');
-      assert.equal(request.headers()['x-csrf-token'], 'browser-audit-csrf', `${viewport.name}: payment writes include CSRF protection`);
+      assert.equal(request.headers()['x-csrf-token'], 'browser-audit-csrf', `${viewport.name}: debt writes include CSRF protection`);
       const body = request.postDataJSON();
       const debt = auditDebts.find(item => request.url().includes(item.debtId));
-      assert.ok(debt, `${viewport.name}: payment is scoped to an existing debt`);
+      assert.ok(debt, `${viewport.name}: debt write is scoped to an existing debt`);
+      if (request.url().endsWith('/void')) {
+        debt.voided = true;
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+      }
       assert.ok(body.amountMinor > 0 && body.amountMinor <= debt.remainingMinor);
       debt.paidMinor += body.amountMinor;
       debt.remainingMinor -= body.amountMinor;
@@ -465,6 +470,17 @@ try {
     assert.equal(auditDebts[0].payments.length, 2, `${viewport.name}: both partial payments remain in the history`);
     assert.equal(await merchantPage.locator('#debtsView .debt-payment-button').count(), 0,
       `${viewport.name}: fully settled debts no longer offer payment collection`);
+    await merchantPage.evaluate(() => { window.__debtDeleteConfirm = ''; window.confirm = message => { window.__debtDeleteConfirm = message; return false; }; });
+    await merchantPage.locator('#debtsView .debt-delete-button:visible').first().click();
+    assert.equal(auditDebts[0].voided, undefined, `${viewport.name}: cancelling the delete prompt keeps the debt active`);
+    assert.match(await merchantPage.evaluate(() => window.__debtDeleteConfirm), /QA Customer/u,
+      `${viewport.name}: the delete prompt identifies which debt is being removed`);
+    await merchantPage.evaluate(() => { window.confirm = () => true; });
+    await merchantPage.locator('#debtsView .debt-delete-button:visible').first().click();
+    await merchantPage.locator('#debtsRows tr').waitFor({ state: 'detached' });
+    await merchantPage.locator('#debtsEmpty').waitFor({ state: 'visible' });
+    assert.equal(auditDebts[0].voided, true, `${viewport.name}: confirmed delete hides the debt while keeping its audit record`);
+    assert.equal(auditDebts[0].payments.length, 2, `${viewport.name}: deleting a debt preserves its payment history`);
     if (viewport.width <= 700) {
       await merchantPage.locator('#menuButton').click();
       await merchantPage.locator('#merchantSidebar.open').waitFor({ state: 'visible' });

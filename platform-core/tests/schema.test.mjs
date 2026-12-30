@@ -21,6 +21,7 @@ const tenantMigration5 = await readFile(new URL('../database/tenant-shard-migrat
 const tenantMigration6 = await readFile(new URL('../database/tenant-shard-migrations/0006_merchant_action_idempotency.sql', import.meta.url), 'utf8');
 const tenantMigration7 = await readFile(new URL('../database/tenant-shard-migrations/0007_annual_invoice_numbers.sql', import.meta.url), 'utf8');
 const tenantMigration8 = await readFile(new URL('../database/tenant-shard-migrations/0008_debt_tracking.sql', import.meta.url), 'utf8');
+const tenantMigration9 = await readFile(new URL('../database/tenant-shard-migrations/0009_debt_voids.sql', import.meta.url), 'utf8');
 const control = new DatabaseSync(':memory:');
 const data = new DatabaseSync(':memory:');
 const tenantSnapshot = new DatabaseSync(':memory:');
@@ -50,6 +51,7 @@ data.exec(tenantMigration5);
 data.exec(tenantMigration6);
 data.exec(tenantMigration7);
 data.exec(tenantMigration8);
+data.exec(tenantMigration9);
 tenantSnapshot.exec(tenantSql);
 legacyTenant.exec(tenantMigration);
 legacyTenant.prepare('INSERT INTO tenant_state (tenant_id) VALUES (?)').run('legacy-tenant-0001');
@@ -72,13 +74,14 @@ legacyTenant.prepare(`INSERT INTO tenant_invoice_batches
   VALUES (?, ?, ?, ?, 0, 1, ?, ?)`).run('legacy-tenant-0001', 'legacy-batch-0001', 'legacy-request-batch-0001', 'b'.repeat(64), historicalBatch, Buffer.byteLength(historicalBatch));
 legacyTenant.exec(tenantMigration7);
 legacyTenant.exec(tenantMigration8);
+legacyTenant.exec(tenantMigration9);
 
 assert.deepEqual(control.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
   ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008', 'control-plane-0009']);
 assert.deepEqual(migratedControl.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version),
   ['control-plane-0001', 'control-plane-0002', 'control-plane-0003', 'control-plane-0004', 'control-plane-0005', 'control-plane-0006', 'control-plane-0007', 'control-plane-0008', 'control-plane-0009']);
 assert.deepEqual(data.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version),
-  ['tenant-shard-0001', 'tenant-shard-0002', 'tenant-shard-0003', 'tenant-shard-0004', 'tenant-shard-0005', 'tenant-shard-0006', 'tenant-shard-0007', 'tenant-shard-0008']);
+  ['tenant-shard-0001', 'tenant-shard-0002', 'tenant-shard-0003', 'tenant-shard-0004', 'tenant-shard-0005', 'tenant-shard-0006', 'tenant-shard-0007', 'tenant-shard-0008', 'tenant-shard-0009']);
 assert.deepEqual(
   data.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != 'tenant_state' ORDER BY type, name").all(),
   tenantSnapshot.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != 'tenant_state' ORDER BY type, name").all(),
@@ -112,7 +115,7 @@ assert.equal(migratedControl.prepare("SELECT dflt_value FROM pragma_table_info('
 assert.equal(migratedControl.prepare('SELECT backend FROM data_shards WHERE shard_key = ?').get('legacy-shard').backend, 'd1', 'existing shards stay on D1 after migration');
 assert.equal(migratedControl.prepare('SELECT binding_name FROM data_shards WHERE shard_key = ?').get('legacy-shard').binding_name, 'TENANT_DATA_DB', 'existing D1 shard assignments keep the primary binding');
 assert.equal(migratedControl.prepare('PRAGMA foreign_key_check').all().length, 0);
-assert.equal(data.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 18, 'tenant shard creates the expected eighteen tables');
+assert.equal(data.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n, 19, 'tenant shard creates the expected nineteen tables');
 assert.equal(control.prepare('SELECT role FROM admin_accounts WHERE admin_id = ?').get('platform-owner').role, 'owner');
 control.prepare('INSERT INTO data_shards (shard_key, state) VALUES (?, ?)').run('tenant-shard-01', 'ready');
 control.prepare('INSERT INTO data_shards (shard_key, state, backend) VALUES (?, ?, ?)').run('postgres-shard-01', 'ready', 'postgres');
@@ -145,6 +148,17 @@ assert.throws(() => data.prepare('UPDATE merchant_debts SET amount_minor = 1 WHE
   .run('tenant_alpha_0001', 'alpha-debt-00000001'), /debt_records_are_immutable/u, 'debt principal records remain immutable');
 assert.throws(() => data.prepare('DELETE FROM merchant_debt_payments WHERE tenant_id = ? AND payment_id = ?')
   .run('tenant_alpha_0001', 'alpha-payment-000001'), /debt_payment_ledger_is_append_only/u, 'payment history is append-only');
+data.prepare(`INSERT INTO merchant_debt_voids (tenant_id, debt_id, request_id, request_hash, actor_id)
+  VALUES (?, ?, ?, ?, ?)`).run('tenant_alpha_0001', 'alpha-debt-00000001', 'alpha-debt-void-000001', 'd'.repeat(64), 'merchant-1');
+assert.throws(() => data.prepare(`INSERT INTO merchant_debt_payments
+  (tenant_id, payment_id, debt_id, request_id, request_hash, amount_minor, received_at)
+  VALUES (?, ?, ?, ?, ?, ?, '2026-11-29T15:00:00.000Z')`)
+  .run('tenant_alpha_0001', 'alpha-payment-void-001', 'alpha-debt-00000001', 'alpha-payment-void-001', 'e'.repeat(64), 100),
+/debt_is_voided/u, 'voided debts cannot accept any later collections');
+assert.throws(() => data.prepare('UPDATE merchant_debt_voids SET actor_id = ? WHERE tenant_id = ? AND debt_id = ?')
+  .run('other-actor', 'tenant_alpha_0001', 'alpha-debt-00000001'), /debt_void_ledger_is_append_only/u, 'debt removal records are immutable');
+assert.throws(() => data.prepare('DELETE FROM merchant_debt_voids WHERE tenant_id = ? AND debt_id = ?')
+  .run('tenant_alpha_0001', 'alpha-debt-00000001'), /debt_void_ledger_is_append_only/u, 'debt removal records remain retained');
 assert.equal(data.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'tenant_invoice_batches'").get().n, 1);
 assert.equal(data.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'index' AND name = 'tenant_invoice_batches_time_idx'").get().n, 1,
   'compact invoice reads retain their chronological index');

@@ -1788,9 +1788,9 @@ function setOperationType() {
 function debtText(key) {
   const locale = window.MerchantI18n?.locale || 'ar';
   const copy = {
-    ar: { loading: 'جارٍ تحميل الديون…', empty: 'لا توجد ديون مسجلة. أضف أول مستحق من النموذج أعلاه.', offline: 'تحتاج متابعة الديون إلى اتصال بالإنترنت؛ لم يتغير أي سجل.', loadError: 'تعذّر تحميل الديون. حاول التحديث.', saved: 'تم حفظ الدين بأمان.', paymentSaved: 'تم تسجيل الدفعة وتحديث الرصيد.', saving: 'جارٍ الحفظ…', paying: 'جارٍ تسجيل الدفعة…', paid: 'مسدّد', overdue: 'متأخر', open: 'مفتوح', due: 'يستحق', noDue: 'بلا تاريخ استحقاق', payments: 'سجل الدفعات', payment: 'تسجيل دفعة', cancel: 'إلغاء', requestError: 'تعذّر حفظ العملية. تحقق من الاتصال وحاول مجدداً.', invalidAmount: 'أدخل مبلغاً صحيحاً أكبر من صفر.', paymentConflict: 'المبلغ أكبر من الرصيد المتبقي أو تم تحديث الدين؛ حدّث القائمة.', idempotency: 'لم تُكرر العملية؛ حدّث القائمة للتحقق من نتيجتها.' },
-    en: { loading: 'Loading debts…', empty: 'No debts yet. Add the first receivable above.', offline: 'Debt tracking requires an internet connection; no record was changed.', loadError: 'Could not load debts. Try refreshing.', saved: 'Debt saved securely.', paymentSaved: 'Payment recorded and balance updated.', saving: 'Saving…', paying: 'Recording payment…', paid: 'Paid', overdue: 'Overdue', open: 'Open', due: 'Due', noDue: 'No due date', payments: 'Payment history', payment: 'Record payment', cancel: 'Cancel', requestError: 'Could not save. Check your connection and try again.', invalidAmount: 'Enter a valid amount greater than zero.', paymentConflict: 'Amount exceeds the remaining balance or the debt changed; refresh the list.', idempotency: 'The operation was not duplicated; refresh to check its result.' },
-    fr: { loading: 'Chargement des dettes…', empty: 'Aucune dette. Ajoutez la première créance ci-dessus.', offline: 'Le suivi des dettes nécessite une connexion ; aucun enregistrement n’a changé.', loadError: 'Impossible de charger les dettes. Actualisez.', saved: 'Dette enregistrée en toute sécurité.', paymentSaved: 'Paiement enregistré et solde mis à jour.', saving: 'Enregistrement…', paying: 'Enregistrement du paiement…', paid: 'Réglée', overdue: 'En retard', open: 'Ouverte', due: 'Échéance', noDue: 'Sans échéance', payments: 'Historique des paiements', payment: 'Enregistrer un paiement', cancel: 'Annuler', requestError: 'Impossible d’enregistrer. Vérifiez la connexion et réessayez.', invalidAmount: 'Saisissez un montant valide supérieur à zéro.', paymentConflict: 'Le montant dépasse le solde ou la dette a changé ; actualisez la liste.', idempotency: 'L’opération n’a pas été dupliquée ; actualisez pour vérifier.' },
+    ar: { loading: 'جارٍ تحميل الديون…', empty: 'لا توجد ديون مسجلة. أضف أول مستحق من النموذج أعلاه.', offline: 'تحتاج متابعة الديون إلى اتصال بالإنترنت؛ لم يتغير أي سجل.', loadError: 'تعذّر تحميل الديون. حاول التحديث.', saved: 'تم حفظ الدين بأمان.', paymentSaved: 'تم تسجيل الدفعة وتحديث الرصيد.', saving: 'جارٍ الحفظ…', paying: 'جارٍ تسجيل الدفعة…', deleting: 'جارٍ حذف الدين…', deleted: 'تم حذف الدين من القائمة. احتُفظ بسجله المالي وسجل الدفعات للتدقيق.', deleteButton: 'حذف الدين', deleteConfirm: 'حذف دين «{name}» من القائمة؟ سيُستبعد رصيده من الإجمالي، لكن سيبقى السجل المالي وسجل الدفعات محفوظين للتدقيق. لا يمكن التراجع عن ذلك.', deleteError: 'تعذّر حذف الدين. تحقق من الاتصال وحدّث القائمة.', deleteMissing: 'لم يعد هذا الدين موجوداً في القائمة؛ جارٍ تحديثها.', paying: 'جارٍ تسجيل الدفعة…', paid: 'مسدّد', overdue: 'متأخر', open: 'مفتوح', due: 'يستحق', noDue: 'بلا تاريخ استحقاق', payments: 'سجل الدفعات', payment: 'تسجيل دفعة', cancel: 'إلغاء', requestError: 'تعذّر حفظ العملية. تحقق من الاتصال وحاول مجدداً.', invalidAmount: 'أدخل مبلغاً صحيحاً أكبر من صفر.', paymentConflict: 'المبلغ أكبر من الرصيد المتبقي أو تم تحديث الدين؛ حدّث القائمة.', idempotency: 'لم تُكرر العملية؛ حدّث القائمة للتحقق من نتيجتها.' },
+    en: { loading: 'Loading debts…', empty: 'No debts yet. Add the first receivable above.', offline: 'Debt tracking requires an internet connection; no record was changed.', loadError: 'Could not load debts. Try refreshing.', saved: 'Debt saved securely.', paymentSaved: 'Payment recorded and balance updated.', saving: 'Saving…', deleting: 'Removing debt…', deleted: 'Debt removed from the list. Its financial record and payment history remain preserved for auditing.', deleteButton: 'Delete debt', deleteConfirm: 'Remove “{name}” from the debt list? Its balance will no longer count toward totals, but the financial record and payment history will be retained for auditing. This cannot be undone.', deleteError: 'Could not remove the debt. Check your connection and refresh the list.', deleteMissing: 'This debt is no longer available; refreshing the list.', paying: 'Recording payment…', paid: 'Paid', overdue: 'Overdue', open: 'Open', due: 'Due', noDue: 'No due date', payments: 'Payment history', payment: 'Record payment', cancel: 'Cancel', requestError: 'Could not save. Check your connection and try again.', invalidAmount: 'Enter a valid amount greater than zero.', paymentConflict: 'Amount exceeds the remaining balance or the debt changed; refresh the list.', idempotency: 'The operation was not duplicated; refresh to check its result.' },
+    fr: { loading: 'Chargement des dettes…', empty: 'Aucune dette. Ajoutez la première créance ci-dessus.', offline: 'Le suivi des dettes nécessite une connexion ; aucun enregistrement n’a changé.', loadError: 'Impossible de charger les dettes. Actualisez.', saved: 'Dette enregistrée en toute sécurité.', paymentSaved: 'Paiement enregistré et solde mis à jour.', saving: 'Enregistrement…', deleting: 'Suppression de la dette…', deleted: 'Dette retirée de la liste. Son historique financier et ses paiements restent conservés pour audit.', deleteButton: 'Supprimer', deleteConfirm: 'Retirer « {name} » de la liste ? Son solde ne comptera plus dans les totaux, mais les données financières et les paiements seront conservés pour audit. Cette action est irréversible.', deleteError: 'Impossible de supprimer la dette. Vérifiez la connexion et actualisez la liste.', deleteMissing: 'Cette dette n’est plus disponible ; actualisation de la liste.', paying: 'Enregistrement du paiement…', paid: 'Réglée', overdue: 'En retard', open: 'Ouverte', due: 'Échéance', noDue: 'Sans échéance', payments: 'Historique des paiements', payment: 'Enregistrer un paiement', cancel: 'Annuler', requestError: 'Impossible d’enregistrer. Vérifiez la connexion et réessayez.', invalidAmount: 'Saisissez un montant valide supérieur à zéro.', paymentConflict: 'Le montant dépasse le solde ou la dette a changé ; actualisez la liste.', idempotency: 'L’opération n’a pas été dupliquée ; actualisez pour vérifier.' },
   };
   return copy[locale]?.[key] || copy.ar[key];
 }
@@ -1854,6 +1854,29 @@ function makeDebtCell(text, className = '') {
   cell.textContent = text;
   return cell;
 }
+async function removeMerchantDebt(debt) {
+  if (offlineMode || !navigator.onLine) return toast(debtText('offline'), true);
+  const confirmation = debtText('deleteConfirm').replace('{name}', debt.debtorName);
+  if (!window.confirm(confirmation)) return;
+  const buttons = [...document.querySelectorAll('.debt-delete-button')].filter(item => item.dataset.debtId === debt.debtId);
+  for (const button of buttons) { button.disabled = true; button.textContent = debtText('deleting'); }
+  $('#debtsListStatus').textContent = debtText('deleting');
+  try {
+    const response = await request(`/api/merchant/debts/${encodeURIComponent(debt.debtId)}/void`, {
+      method: 'POST', body: { requestId: crypto.randomUUID() },
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'debt_delete_failed');
+    await loadMerchantDebts();
+    toast(debtText('deleted'));
+  } catch (error) {
+    $('#debtsListStatus').textContent = error.message === 'debt_not_found' ? debtText('deleteMissing') : debtText('deleteError');
+    if (error.message === 'debt_not_found') await loadMerchantDebts();
+    for (const button of buttons) {
+      if (button.isConnected) { button.disabled = false; button.textContent = debtText('deleteButton'); }
+    }
+  }
+}
 function debtActionControls(debt) {
   const controls = document.createElement('div');
   controls.className = 'debt-actions';
@@ -1865,6 +1888,12 @@ function debtActionControls(debt) {
     controls.append(paymentButton);
   }
   controls.append(debtPaymentHistory(debt));
+  const deleteButton = document.createElement('button');
+  deleteButton.type = 'button'; deleteButton.className = 'debt-delete-button';
+  deleteButton.dataset.debtId = debt.debtId;
+  deleteButton.textContent = debtText('deleteButton');
+  deleteButton.addEventListener('click', () => void removeMerchantDebt(debt));
+  controls.append(deleteButton);
   return controls;
 }
 function renderMerchantDebts() {
