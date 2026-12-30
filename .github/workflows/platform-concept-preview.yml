@@ -105,9 +105,10 @@ jobs:
             echo "::error::Unique Pages URL $PREVIEW_URL did not become HTTPS-ready after 36 attempts. curl=$last_curl dns=${dns:-none} tls=${tls:-no-response}; no Worker or production deployment was attempted."
             exit 1
           fi
-      - name: Smoke-test deployed Pages assets and same-origin API binding
+      - name: Smoke-test Pages preview assets and production same-origin API binding
         env:
           PREVIEW_URL: ${{ steps.pages.outputs.pages_preview_url }}
+          PRODUCTION_URL: https://prime-sayyer.pages.dev
         shell: bash
         run: |
           set -euo pipefail
@@ -133,11 +134,11 @@ jobs:
             actual_sha=$(sha256sum "$image_file" | awk '{print $1}')
             [[ "$image_type" == image/jpeg && "$image_bytes" -gt 1024 && "$actual_sha" == "$expected_sha" ]] || { echo "::error::Pages image $image_path returned content-type $image_type, $image_bytes bytes, sha256=${actual_sha:0:12}; expected original JPEG sha256=${expected_sha:0:12}."; exit 1; }
           done
-          health_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-pages-health.json" -w '%{http_code}' "$PREVIEW_URL/api/health")
-          [[ "$health_status" == 200 ]] || { echo "::error::Pages-to-Worker health returned HTTP $health_status."; exit 1; }
+          health_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-pages-health.json" -w '%{http_code}' "$PRODUCTION_URL/api/health")
+          [[ "$health_status" == 200 ]] || { echo "::error::Production Pages-to-Worker health returned HTTP $health_status."; exit 1; }
           grep -q '"status":"ok"' "$RUNNER_TEMP/sayyer-pages-health.json"
-          session_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$PREVIEW_URL/api/merchant/session")
-          [[ "$session_status" == 401 ]] || { echo "::error::Pages-to-Worker unauthenticated session returned HTTP $session_status."; exit 1; }
+          session_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$PRODUCTION_URL/api/merchant/session")
+          [[ "$session_status" == 401 ]] || { echo "::error::Production Pages-to-Worker unauthenticated session returned HTTP $session_status."; exit 1; }
       - name: Audit deployed Pages UI in Chromium on desktop and phones
         env:
           PW_DIR: ${{ runner.temp }}/platform-browser
