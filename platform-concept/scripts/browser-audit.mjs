@@ -473,8 +473,11 @@ try {
     await merchantPage.evaluate(() => { window.__debtDeleteConfirm = ''; window.confirm = message => { window.__debtDeleteConfirm = message; return false; }; });
     await merchantPage.locator('#debtsView .debt-delete-button:visible').first().click();
     assert.equal(auditDebts[0].voided, undefined, `${viewport.name}: cancelling the delete prompt keeps the debt active`);
-    assert.match(await merchantPage.evaluate(() => window.__debtDeleteConfirm), /QA Customer/u,
+    const debtDeletePrompt = await merchantPage.evaluate(() => window.__debtDeleteConfirm);
+    assert.match(debtDeletePrompt, /QA Customer/u,
       `${viewport.name}: the delete prompt identifies which debt is being removed`);
+    assert.match(debtDeletePrompt, /payment history.*retained/u,
+      `${viewport.name}: the delete prompt warns that the financial and payment audit trail is preserved`);
     await merchantPage.evaluate(() => { window.confirm = () => true; });
     await merchantPage.locator('#debtsView .debt-delete-button:visible').first().click();
     await merchantPage.locator('#debtsRows tr').waitFor({ state: 'detached' });
