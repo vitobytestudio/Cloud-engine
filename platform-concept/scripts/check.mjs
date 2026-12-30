@@ -226,7 +226,7 @@ assert.match(merchantServiceWorker, /request\.method !== 'GET' \|\| url\.pathnam
 assert.match(merchantServiceWorker, /sayyer-merchant-shell-v18/, 'the merchant shell cache is versioned when app-shell assets change');
 assert.match(merchantServiceWorker, /merchant-debts\.css/, 'the debt-tracking interface is available in the merchant app shell');
 assert.match(merchantServiceWorker, /new Request\(request, \{ cache: 'no-store' \}\)[\s\S]*?await cache\.put\(cacheKey, response\.clone\(\)\);[\s\S]*?cache\.match\(cacheKey\)/, 'online shell requests bypass stale HTTP cache and refresh the offline cache');
-assert.match(merchantHtml, /merchant\.js\?v=merchant-online-retry-1/, 'online-login recovery uses a fresh merchant script URL');
+assert.match(merchantHtml, /merchant\.js\?v=merchant-debt-removal-1/, 'online-login recovery uses a fresh merchant script URL');
 assert.match(merchantHtml, /id="merchantPassword"[\s\S]*id="offlinePassword"[\s\S]*autocomplete="current-password"/, 'the same account password opens the cloud session and the local cached workspace');
 assert.match(merchantJs, /deriveOfflineDataKey\(password, salt\)[\s\S]*name: 'AES-GCM'[\s\S]*length: 256/, 'the account password derives a non-extractable AES-256-GCM key with PBKDF2');
 assert.match(merchantJs, /crypto\.subtle\.encrypt\(\{ name: 'AES-GCM', iv, additionalData \}[\s\S]*crypto\.subtle\.decrypt\(\{ name: 'AES-GCM'/, 'merchant outbox payloads use authenticated encryption bound to their workspace');
