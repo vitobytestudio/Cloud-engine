@@ -1717,9 +1717,15 @@ function markPosReceiptSynced(invoiceId) {
   setPosReceiptSyncState(false);
   posPendingReceipt = null;
 }
+function pendingCloudInvoiceLabel() {
+  const locale = outboxLocale();
+  return locale === 'en' ? 'No cloud invoice number yet'
+    : locale === 'fr' ? 'Aucun numéro de facture cloud pour le moment'
+      : 'لم يصدر رقم فاتورة سحابي بعد';
+}
 function renderPosSavedReceipt(action, result, pending = Boolean(result.queued)) {
   const savedSale = (tableRecords.sales || []).find(record => record.sale_id === result.recordId);
-  $('#posReceiptId').textContent = pending ? 'بعد المزامنة' : savedSale?.invoice_number || '—';
+  $('#posReceiptId').textContent = pending ? pendingCloudInvoiceLabel() : savedSale?.invoice_number || '—';
   setPosReceiptSyncState(pending, result.blocked);
   posPendingReceipt = pending ? { invoiceId: result.recordId, action } : null;
   $('#posReceiptDate').textContent = formatPosDate(new Date(action.occurredAt));

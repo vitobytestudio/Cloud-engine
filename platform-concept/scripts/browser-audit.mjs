@@ -813,7 +813,7 @@ try {
     await merchantPage.locator('#productForm button[type="submit"]').click();
     await merchantPage.locator('#posReceiptSaved').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#posReceiptState').innerText(), 'Saved on this device', `${viewport.name}: offline sale is clearly marked local and not yet authoritative`);
-    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), 'بعد المزامنة', `${viewport.name}: offline receipt does not invent a cloud invoice number`);
+    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), 'No cloud invoice number yet', `${viewport.name}: offline receipt explicitly separates its local reference from a cloud invoice number`);
     await merchantPage.locator('#invoiceSyncStatus[data-state="pending"]').waitFor({ state: 'visible' });
     assert.equal(invoiceBatchRequests.length, 2, `${viewport.name}: offline sale is queued locally without a cloud write`);
     assert.equal(demoSales.length, 1, `${viewport.name}: offline sale is not falsely added to cloud sales`);
