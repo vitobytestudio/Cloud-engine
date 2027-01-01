@@ -668,6 +668,14 @@ function invoicePayload(action, invoiceId) {
     customerType: type === 'sale' ? (action.customerType || 'retail') : undefined, supplierName: type === 'purchase' ? action.supplierName : undefined,
     items: action.items.map(item => ({ productId: item.productId, quantity: item.quantity, unitPriceMinor: item.unitPriceMinor })) };
 }
+function invoiceCloudRejectionMessage(code) {
+  if (code === 'stock_conflict') return 'الكمية لم تعد متاحة في المخزون الحالي. حدّث الصفحة وراجع الكمية قبل إعادة البيع.';
+  if (code === 'product_not_found') return 'أحد منتجات السلة لم يعد متاحاً في المتجر. حدّث الصفحة واختر المنتجات من جديد.';
+  if (code === 'subscription_required') return 'تعذّر تسجيل البيع لأن اشتراك المتجر غير نشط. لم تُحفظ المبيعة.';
+  if (code === 'invalid_invoice_batch_record' || code === 'invalid_invoice_batch_line') return 'تعذّر التحقق من تفاصيل المبيعة. أعد فتح عملية بيع جديدة وراجع الكمية والسعر.';
+  if (code === 'invoice_id_conflict' || code === 'idempotency_key_reused' || code === 'batch_id_reused') return 'تعذّر تأكيد ما إذا كانت المبيعة سُجلت. تحقّق من سجل المبيعات قبل إعادة المحاولة لتجنب التكرار.';
+  return `لم يقبل الخادم المبيعة (${code}). لم تُحفظ محلياً؛ حدّث الصفحة وحاول مرة واحدة مجدداً.`;
+}
 async function submitInvoiceToCloud(action, invoiceId, operation) {
   let baseRevision = Number.isSafeInteger(workspaceRevision) ? workspaceRevision : await refreshWorkspaceRevision();
   const invoice = invoicePayload(action, invoiceId);
@@ -2671,12 +2679,10 @@ async function applyAction(event) {
       const code = error.message.startsWith('invoice_cloud_rejected:') ? error.message.slice('invoice_cloud_rejected:'.length) : error.message;
       $('#actionError').hidden = false;
       $('#actionError').textContent = code === 'invoice_cloud_status_unknown'
-        ? 'تعذّر تأكيد نتيجة الخادم. لم نحفظ المبيعة محلياً؛ أبقِ النافذة مفتوحة وتحقق من سجل المبيعات قبل إعادة المحاولة. ستُعاد المحاولة بنفس المعرّف لمنع التكرار.'
+        ? 'تعذّر تأكيد نتيجة الخادم. لم نحفظ المبيعة محلياً؛ تحقّق من سجل المبيعات قبل إعادة المحاولة.'
         : code === 'invoice_revision_conflict'
-          ? 'تغيرت بيانات السحابة أثناء التسجيل. لم تُحفظ المبيعة محلياً؛ حدّث لوحة المبيعات وراجع المخزون قبل المحاولة مجدداً.'
-          : code === 'stock_conflict'
-            ? 'تغيّر المخزون السحابي أو لم تعد الكمية متاحة. لم تُسجل المبيعة؛ حدّث المنتجات وراجع الكمية.'
-            : 'رفض الخادم المبيعة. لم تُحفظ محلياً؛ راجع البيانات وحالة اتصال السحابة.';
+          ? 'تغيّرت بيانات المتجر أثناء التسجيل. حدّث الصفحة وراجع سجل المبيعات والمخزون قبل المحاولة مجدداً.'
+          : invoiceCloudRejectionMessage(code);
       return;
     }
     if (error?.message === 'merchant_action_cloud_session_expired') {
