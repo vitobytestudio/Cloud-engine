@@ -10,6 +10,10 @@ assert.ok(playwrightRoot, 'PW_DIR must point to the temporary Playwright install
 assert.ok(previewUrl, 'PREVIEW_URL must be set to the isolated review deployment');
 const { chromium } = await import(pathToFileURL(path.join(playwrightRoot, 'node_modules/playwright/index.mjs')).href);
 const launchOptions = { headless: true };
+async function waitForPosCatalog(page, checkpoint) {
+  try { await page.locator('#posProductGrid .pos-add-product').first().waitFor({ state: 'visible' }); }
+  catch (error) { throw new Error(`${checkpoint}: ${error.message}`); }
+}
 if (process.env.CHROMIUM_EXECUTABLE_PATH) launchOptions.executablePath = process.env.CHROMIUM_EXECUTABLE_PATH;
 if (process.env.CHROMIUM_LAUNCH_ARGS) launchOptions.args = JSON.parse(process.env.CHROMIUM_LAUNCH_ARGS);
 const browser = await chromium.launch(launchOptions);
@@ -620,7 +624,7 @@ try {
     assert.equal(retainedEncryptedOutbox, true, `${viewport.name}: locked local encrypted data remains intact after cloud session restoration`);
     await merchantPage.locator('#localDataUnlockButton').waitFor({ state: 'visible' });
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="sale"]').click());
-    await merchantPage.locator('#posProductGrid .pos-add-product').first().waitFor({ state: 'visible' });
+    await waitForPosCatalog(merchantPage, 'cloud sale after session restoration');
     await merchantPage.locator('#posProductGrid .pos-add-product').first().click();
     await merchantPage.locator('#posCompleteSale').click();
     await merchantPage.locator('#productForm button[type="submit"]').click();
@@ -767,7 +771,7 @@ try {
     const merchantLayout = await merchantPage.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
     assert.ok(merchantLayout.content <= merchantLayout.viewport, `${viewport.name}: translated merchant dashboard overflows (${merchantLayout.content}px > ${merchantLayout.viewport}px)`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="sale"]').click());
-    await merchantPage.locator('#posProductGrid .pos-add-product').first().waitFor({ state: 'visible' });
+    await waitForPosCatalog(merchantPage, 'POS sale interaction audit');
     assert.equal(await merchantPage.locator('#saleView #posPurchaseMode, #saleView #posOpenPurchase').count(), 0, `${viewport.name}: sales page has no purchase entry flow`);
     const catalogInvoiceOrder = await merchantPage.evaluate(() => {
       const catalog = document.querySelector('#posProductGrid').getBoundingClientRect();
@@ -822,7 +826,7 @@ try {
 
     await merchantPage.locator('#posNewSale').click();
     await merchantPage.locator('#posRetailMode').click();
-    await merchantPage.locator('#posProductGrid .pos-add-product').first().waitFor({ state: 'visible' });
+    await waitForPosCatalog(merchantPage, 'offline sale after resetting the prior receipt');
     await merchantPage.locator('#posProductGrid .pos-add-product').first().click();
     await context.setOffline(true);
     await merchantPage.locator('#posCompleteSale').click();
