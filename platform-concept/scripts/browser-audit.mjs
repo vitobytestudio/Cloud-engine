@@ -831,7 +831,7 @@ try {
     assert.equal(new Set(demoSales.map(sale => sale.sale_id)).size, demoSales.length, `${viewport.name}: local/cloud reconciliation never duplicates the sale`);
 
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="history"]').click());
-    const saleHistoryRow = merchantPage.locator('#salesRows tr').first();
+    const saleHistoryRow = merchantPage.locator('#salesRows tr').filter({ hasText: '002/2026' }).first();
     await saleHistoryRow.waitFor({ state: 'visible' });
     assert.match(await saleHistoryRow.locator('.operation-items-cell').innerText(), /Coffee.*3/s, `${viewport.name}: sales history shows the product name and quantity`);
     const expectedDeviceTime = await merchantPage.evaluate(() => new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date('2026-02-01T12:34:56.000Z')));
