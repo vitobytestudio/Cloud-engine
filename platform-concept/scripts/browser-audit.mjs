@@ -391,6 +391,15 @@ try {
       } else if (action.type === 'archive_product' && created) {
         created.active = 0;
         result.productId = action.productId;
+      } else if (action.type === 'void_sale') {
+        assert.equal(route.request().headers()['x-csrf-token'], 'browser-audit-csrf', `${viewport.name}: cloud cancellation includes CSRF protection`);
+        assert.match(payload.actionId || '', /^[A-Za-z0-9_-]{16,128}$/u, `${viewport.name}: cloud cancellation sends an idempotency key`);
+        assert.ok(Number.isSafeInteger(payload.baseRevision), `${viewport.name}: cloud cancellation includes the current workspace revision`);
+        const sale = demoSales.find(record => record.sale_id === action.recordId);
+        assert.ok(sale && sale.status === 'completed', `${viewport.name}: cloud cancellation targets an existing completed sale`);
+        sale.status = 'voided';
+        demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand + sale.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0) };
+        result.action = 'sale.voided'; result.recordId = action.recordId;
       } else if (action.type === 'record_sale' || action.type === 'record_purchase') {
         const isSale = action.type === 'record_sale';
         const quantity = action.items.reduce((sum, item) => sum + item.quantity, 0);
@@ -635,7 +644,25 @@ try {
     assert.equal(demoSales.length, 1, `${viewport.name}: direct cloud sale is authoritative immediately`);
     assert.equal(await merchantPage.locator('#offlineSessionBanner').isVisible(), false, `${viewport.name}: making a cloud sale does not switch the session into local mode`);
     assert.equal(await merchantPage.locator('#offlineUnlockForm').isVisible(), false, `${viewport.name}: cloud sale never prompts for the local password`);
-    await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="overview"]').click());
+    await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="history"]').click());
+    const lockedDataSaleRow = merchantPage.locator('#salesRows tr').filter({ hasText: '002/2026' }).first();
+    await lockedDataSaleRow.waitFor({ state: 'visible' });
+    await lockedDataSaleRow.locator('button.row-action').click();
+    await merchantPage.locator('#productDialog').waitFor({ state: 'visible' });
+    await merchantPage.locator('#productForm button[type="submit"]').click();
+    await merchantPage.locator('#productDialog').waitFor({ state: 'hidden' });
+    assert.equal(merchantActionRequests.filter(request => request.type === 'void_sale').length, 1, `${viewport.name}: cloud void endpoint is called despite locked local encryption`);
+    assert.match(merchantActionRequests.find(request => request.type === 'void_sale')?.actionId || '', /^[A-Za-z0-9_-]{16,128}$/u, `${viewport.name}: cloud void uses a stable idempotency key`);
+    assert.equal(merchantActionRequests.find(request => request.type === 'void_sale')?.baseRevision, 101, `${viewport.name}: cloud void is fenced by the current workspace revision`);
+    assert.match(await merchantPage.locator('#salesRows tr').filter({ hasText: '002/2026' }).innerText(), /ملغاة/u, `${viewport.name}: the confirmed cloud cancellation appears as voided in history`);
+    assert.equal(invoiceBatchRequests.length, 1, `${viewport.name}: cancelling the sale does not add a local or invoice-batch write`);
+    assert.equal(await merchantPage.locator('#offlineSessionBanner').isVisible(), false, `${viewport.name}: cancelling a cloud invoice does not enter local mode`);
+    demoSales = []; demoRevision = 100;
+    demoProduct = { ...demoProduct, stock_on_hand: 20 };
+    await merchantPage.evaluate(async () => {
+      await loadOverview();
+      document.querySelector('.nav-item[data-view="overview"]').click();
+    });
     await merchantPage.locator('#newProductButton').waitFor({ state: 'visible' });
     await merchantPage.locator('#localDataUnlockButton').waitFor({ state: 'visible' });
     await merchantPage.locator('#localDataUnlockButton').click();
@@ -822,8 +849,8 @@ try {
     assert.equal(invoiceBatchRequests[1].invoices[0].customerType, 'wholesale', `${viewport.name}: POS sale type is preserved in the queued invoice payload`);
     assert.equal(invoiceBatchRequests[1].invoices[0].occurredAt, expectedEditedSaleIso, `${viewport.name}: edited sale date and time are saved in the invoice payload`);
     assert.equal(invoiceBatchRequests[1].invoices[0].items[0].quantity, 3, `${viewport.name}: directly entered quantity is preserved in the saved sale`);
-    assert.equal(invoiceBatchRequests[1].baseRevision, 101, `${viewport.name}: first invoice attempt uses its captured base revision`);
-    assert.equal(invoiceBatchRequests[2].baseRevision, 102, `${viewport.name}: retry rebases onto the conflicting server revision`);
+    assert.equal(invoiceBatchRequests[1].baseRevision, 100, `${viewport.name}: first invoice attempt uses its captured base revision`);
+    assert.equal(invoiceBatchRequests[2].baseRevision, 101, `${viewport.name}: retry rebases onto the conflicting server revision`);
 
     await merchantPage.locator('#posNewSale').click();
     await merchantPage.locator('#posRetailMode').click();
@@ -837,17 +864,17 @@ try {
     assert.equal(await merchantPage.locator('#posReceiptId').innerText(), 'No cloud invoice number yet', `${viewport.name}: offline receipt explicitly separates its local reference from a cloud invoice number`);
     await merchantPage.locator('#invoiceSyncStatus[data-state="pending"]').waitFor({ state: 'visible' });
     assert.equal(invoiceBatchRequests.length, 3, `${viewport.name}: offline sale is queued locally without a cloud write`);
-    assert.equal(demoSales.length, 2, `${viewport.name}: offline sale is not falsely added to cloud sales`);
+    assert.equal(demoSales.length, 1, `${viewport.name}: offline sale is not falsely added to cloud sales`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="history"]').click());
     await merchantPage.locator('#salesRows tr').filter({ hasText: 'بعد المزامنة' }).waitFor({ state: 'visible' });
-    assert.equal(await merchantPage.locator('#salesRows tr').count(), 3, `${viewport.name}: history shows one pending local sale beside two cloud sales exactly once`);
+    assert.equal(await merchantPage.locator('#salesRows tr').count(), 2, `${viewport.name}: history shows one pending local sale beside one cloud sale exactly once`);
 
     await context.setOffline(false);
     await merchantPage.waitForFunction(() => document.querySelector('#invoiceSyncStatus')?.dataset.state === 'synced', null, { timeout: 30000 });
     await merchantPage.waitForFunction(() => document.querySelector('#posReceiptState')?.textContent === 'Synced successfully');
     assert.equal(invoiceBatchRequests.length, 4, `${viewport.name}: reconnect sends the queued invoice once`);
-    assert.equal(demoSales.length, 3, `${viewport.name}: server confirms exactly one new sale after reconnect`);
-    assert.equal(demoProduct.stock_on_hand, 15, `${viewport.name}: local stock estimate reconciles to the confirmed cloud stock`);
+    assert.equal(demoSales.length, 2, `${viewport.name}: server confirms exactly one new sale after reconnect`);
+    assert.equal(demoProduct.stock_on_hand, 16, `${viewport.name}: local stock estimate reconciles to the confirmed cloud stock`);
     assert.equal(await merchantPage.locator('#posReceiptId').innerText(), '004/2026', `${viewport.name}: pending receipt receives its real invoice number after cloud confirmation`);
     assert.equal(new Set(demoSales.map(sale => sale.sale_id)).size, demoSales.length, `${viewport.name}: local/cloud reconciliation never duplicates the sale`);
 
@@ -875,7 +902,7 @@ try {
     await merchantPage.locator('#productDialog').waitFor({ state: 'visible' });
     await merchantPage.locator('#productForm button[type="submit"]').click();
     await merchantPage.locator('#posPurchaseMode').waitFor({ state: 'hidden' });
-    assert.equal(demoProduct.stock_on_hand, 17, `${viewport.name}: confirmed purchase quantity is added to stock automatically after cloud, wholesale, and offline sales`);
+    assert.equal(demoProduct.stock_on_hand, 18, `${viewport.name}: confirmed purchase quantity is added to stock automatically after wholesale and offline sales`);
     const purchaseHistoryRow = merchantPage.locator('#purchaseRows tr').first();
     await purchaseHistoryRow.waitFor({ state: 'visible' });
     assert.match(await purchaseHistoryRow.locator('.operation-items-cell').innerText(), /Coffee.*2/s, `${viewport.name}: newly registered purchase shows its product name and quantity`);
@@ -1143,7 +1170,7 @@ try {
       await merchantPage.locator('#actionFields input[name="retailPrice"]').fill('120');
       await merchantPage.locator('#productForm button[type="submit"]').click();
       await merchantPage.locator('#invoiceSyncStatus[data-state="pending"]').waitFor({ state: 'visible' });
-      assert.equal(merchantActionRequests.length, 0, 'offline product creation is persisted locally without a network mutation');
+      assert.equal(merchantActionRequests.filter(request => request.type !== 'void_sale').length, 0, 'offline product creation is persisted locally without a network mutation');
       assert.equal(await merchantPage.locator('#productList').innerText().then(text => text.includes('Offline product')), true, 'offline product appears in the local catalog projection');
       assert.equal(await merchantPage.locator('#productList .stock-pill.is-estimated').count() > 0, true, 'offline product projection is visibly labeled as estimated');
 
@@ -1164,12 +1191,13 @@ try {
       await offlineRow.locator('button.row-action').nth(2).click();
       await merchantPage.locator('#productForm button[type="submit"]').click();
       await merchantPage.waitForFunction(() => ![...document.querySelectorAll('#inventoryRows tr')].some(row => row.innerText.includes('Offline product edited')));
-      assert.equal(merchantActionRequests.length, 0, 'offline product edit, stock adjustment, and archive remain queued locally');
+      assert.equal(merchantActionRequests.filter(request => request.type !== 'void_sale').length, 0, 'offline product edit, stock adjustment, and archive remain queued locally');
       await context.setOffline(false);
       await merchantPage.waitForFunction(() => document.querySelector('#invoiceSyncStatus')?.dataset.state === 'synced', null, { timeout: 30000 });
-      assert.deepEqual(merchantActionRequests.map(request => request.type), ['create_product', 'update_product', 'adjust_stock', 'archive_product'], 'reconnection syncs queued actions in order');
-      assert.equal(new Set(merchantActionRequests.map(request => request.actionId)).size, 4, 'each queued action sync uses its own stable idempotency key');
-      assert.deepEqual(merchantActionRequests.map(request => request.baseRevision), [demoRevision - 4, demoRevision - 3, demoRevision - 2, demoRevision - 1], 'sequential offline actions rebase against successive server revisions');
+      const syncedOfflineActions = merchantActionRequests.filter(request => request.type !== 'void_sale');
+      assert.deepEqual(syncedOfflineActions.map(request => request.type), ['create_product', 'update_product', 'adjust_stock', 'archive_product'], 'reconnection syncs queued actions in order');
+      assert.equal(new Set(syncedOfflineActions.map(request => request.actionId)).size, 4, 'each queued action sync uses its own stable idempotency key');
+      assert.deepEqual(syncedOfflineActions.map(request => request.baseRevision), [demoRevision - 4, demoRevision - 3, demoRevision - 2, demoRevision - 1], 'sequential offline actions rebase against successive server revisions');
       assert.equal(offlineCreatedProducts[0].active, 0, 'server confirms the queued archive only after reconnection');
 
       if (process.env.OFFLINE_PIN_FALLBACK_AUDIT === 'true') {

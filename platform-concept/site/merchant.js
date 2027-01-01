@@ -835,6 +835,34 @@ async function refreshWorkspaceRevision() {
   workspaceRevision = Number(data.revision);
   return workspaceRevision;
 }
+async function submitMerchantActionToCloud(action, operation) {
+  let baseRevision = Number.isSafeInteger(workspaceRevision) ? workspaceRevision : await refreshWorkspaceRevision();
+  operation.cloudActionId ||= crypto.randomUUID();
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let response, result;
+    try {
+      response = await request('/api/merchant/agent/action', { method: 'POST', body: {
+        actionId: operation.cloudActionId, baseRevision, action,
+      } });
+      result = await response.json();
+    } catch {
+      throw new Error('merchant_action_cloud_status_unknown');
+    }
+    if (response.status === 401 || response.status === 403) throw new Error('merchant_action_cloud_session_expired');
+    if (response.ok) {
+      workspaceRevision = Number.isSafeInteger(Number(result.revision)) ? Number(result.revision) : baseRevision + 1;
+      return result;
+    }
+    if (response.status === 409 && result.error === 'revision_conflict') {
+      if (attempt === 2) throw new Error('merchant_action_revision_conflict');
+      baseRevision = await refreshWorkspaceRevision();
+      continue;
+    }
+    throw new Error(response.status >= 500 ? 'merchant_action_cloud_status_unknown'
+      : `merchant_action_cloud_rejected:${result.error || response.status}`);
+  }
+  throw new Error('merchant_action_revision_conflict');
+}
 async function createOrReadOutboxBatch() {
   return updateInvoiceOutbox(row => {
     if (row.activeBatch) return { save: false, value: row.activeBatch };
@@ -2586,6 +2614,9 @@ async function applyAction(event) {
         if (result.queued) { await refreshWorkspaceProductProjection(); await mergePendingInvoiceRecords(); }
         if (syncResult.state === 'blocked' && result.blocked) $('#actionError').textContent = outboxCopy[outboxLocale()].blockedError;
       }
+    } else if (['void_sale', 'void_purchase'].includes(action.type) && !offlineMode && navigator.onLine) {
+      const cloudResult = await submitMerchantActionToCloud(action, pendingAction);
+      result = { ...cloudResult, queued: false, blocked: false, cloudConfirmed: true };
     } else if (['create_product', 'create_product_and_purchase', 'update_product', 'archive_product', 'adjust_stock', 'void_sale', 'void_purchase'].includes(action.type)) {
       if (action.type === 'create_product' || action.type === 'create_product_and_purchase') {
         action.productId = pendingAction.outboxProductId || (pendingAction.outboxProductId = crypto.randomUUID());
@@ -2610,7 +2641,8 @@ async function applyAction(event) {
     $('#productDialog').close(); pendingAction = null; pendingActionCard = null;
     const confirmationText = result.queued ? (result.blocked ? outboxCopy[outboxLocale()].blockedError
       : ['record_sale', 'record_purchase'].includes(action.type) ? outboxCopy[outboxLocale()].queued : outboxCopy[outboxLocale()].queuedAction)
-      : 'تم حفظ التغيير بنجاح.';
+      : ['void_sale', 'void_purchase'].includes(action.type) ? 'أكّد الخادم إلغاء الفاتورة وتحديث أثرها على المخزون.'
+        : 'تم حفظ التغيير بنجاح.';
     toast(confirmationText, Boolean(result.blocked));
     await loadOverview();
     if (completedAction.type === 'record_debt') await loadMerchantDebts();
@@ -2645,6 +2677,25 @@ async function applyAction(event) {
           : code === 'stock_conflict'
             ? 'تغيّر المخزون السحابي أو لم تعد الكمية متاحة. لم تُسجل المبيعة؛ حدّث المنتجات وراجع الكمية.'
             : 'رفض الخادم المبيعة. لم تُحفظ محلياً؛ راجع البيانات وحالة اتصال السحابة.';
+      return;
+    }
+    if (error?.message === 'merchant_action_cloud_session_expired') {
+      $('#productDialog').close(); pendingAction = null; pendingActionCard = null;
+      showLogin('انتهت الجلسة السحابية قبل تأكيد الإلغاء. سجّل الدخول مجدداً؛ لم نحفظ الإلغاء محلياً.');
+      return;
+    }
+    if (error?.message === 'merchant_action_cloud_status_unknown' || error?.message === 'merchant_action_revision_conflict'
+      || error?.message?.startsWith('merchant_action_cloud_rejected:')) {
+      const code = error.message.startsWith('merchant_action_cloud_rejected:')
+        ? error.message.slice('merchant_action_cloud_rejected:'.length) : error.message;
+      $('#actionError').hidden = false;
+      $('#actionError').textContent = code === 'merchant_action_cloud_status_unknown'
+        ? 'تعذّر تأكيد نتيجة الخادم. لم نحفظ الإلغاء محلياً؛ تحقق من حالة الفاتورة قبل إعادة المحاولة. ستُعاد المحاولة بنفس المعرّف لمنع التكرار.'
+        : code === 'merchant_action_revision_conflict'
+          ? 'تغيّرت بيانات السحابة أثناء الإلغاء. لم يُحفظ محلياً؛ حدّث سجل الفواتير وتحقق من حالتها قبل المحاولة مجدداً.'
+          : code === 'stock_conflict'
+            ? 'تعذّر إلغاء الفاتورة لأن المخزون تغيّر ولا يمكن عكس أثرها بأمان. لم يُحفظ الإلغاء محلياً.'
+            : 'رفض الخادم إلغاء الفاتورة. لم يُحفظ الإلغاء محلياً؛ حدّث السجل وتحقق من حالة الفاتورة.';
       return;
     }
     if (['local_encryption_locked', 'local_encryption_migration_required'].includes(error?.message)) {
