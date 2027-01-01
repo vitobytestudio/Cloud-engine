@@ -725,7 +725,7 @@ try {
     assert.notEqual(agentCardLayout.cardBackground, 'none', `${viewport.name}: assistant card carries the subtle dark gradient treatment`);
     assert.equal(agentCardLayout.actionBackground, 'rgb(255, 104, 29)', `${viewport.name}: assistant call-to-action uses the Sayyer orange`);
     assert.ok(agentCardLayout.actionWidth >= agentCardLayout.cardWidth - 48, `${viewport.name}: assistant call-to-action fills the card content width`);
-    assert.ok(agentCardLayout.actionMinHeight >= 44, `${viewport.name}: assistant call-to-action remains comfortably tappable`);
+    assert.ok(agentCardLayout.actionMinHeight >= 44, `${viewport.name}: assistant call-to-action remains comfortably tappable; layout=${JSON.stringify(agentCardLayout)}`);
     assert.match(await merchantPage.locator('#metricTodaySales').innerText(), /DZD|دج/iu, `${viewport.name}: overview leads with today’s recorded sales`);
     assert.match(await merchantPage.locator('#metricTodayCount').innerText(), /1/u, `${viewport.name}: overview shows completed sales count for today`);
     assert.match(await merchantPage.locator('#metricTodayProfit').innerText(), /DZD|دج/iu, `${viewport.name}: overview labels gross profit separately from sales`);
