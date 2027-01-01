@@ -59,8 +59,8 @@ jobs:
         run: |
           set -euo pipefail
           projects=$(../water-shop-template/node_modules/.bin/wrangler pages project list --json)
-          if ! printf '%s' "$projects" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const projects=JSON.parse(input); process.exit(Array.isArray(projects) && projects.some(project=>project?.["Project Name"] === "sayyer-public-site") ? 0 : 1)'; then
-            ../water-shop-template/node_modules/.bin/wrangler pages project create sayyer-public-site --production-branch main
+          if ! printf '%s' "$projects" | node --input-type=module -e 'let input=""; for await (const chunk of process.stdin) input+=chunk; const projects=JSON.parse(input); process.exit(Array.isArray(projects) && projects.some(project=>project?.["Project Name"] === "prime-sayyer") ? 0 : 1)'; then
+            ../water-shop-template/node_modules/.bin/wrangler pages project create prime-sayyer --production-branch main
           fi
       - name: Deploy Pages preview without changing the existing Worker site
         id: pages
@@ -69,14 +69,15 @@ jobs:
         run: |
           set -euo pipefail
           deploy_log="$RUNNER_TEMP/sayyer-pages-deploy.log"
-          if ! ../water-shop-template/node_modules/.bin/wrangler pages deploy site --project-name sayyer-public-site --branch "$GITHUB_REF_NAME" >"$deploy_log" 2>&1; then
+          if ! ../water-shop-template/node_modules/.bin/wrangler pages deploy site --project-name prime-sayyer --branch "$GITHUB_REF_NAME" >"$deploy_log" 2>&1; then
             cat "$deploy_log"
             echo '::error::Pages preview deployment failed; the existing Worker site was not changed.'
             exit 1
           fi
           cat "$deploy_log"
           pages_url=$(grep -Eo 'https://[A-Za-z0-9.-]+\.pages\.dev' "$deploy_log" | head -n 1)
-          [[ "$pages_url" == https://*sayyer-public-site.pages.dev ]] || { echo '::error::Pages deployment did not return the expected project preview URL.'; exit 1; }
+          [[ "$pages_url" == https://*prime-sayyer.pages.dev ]] || { echo '::error::Pages deployment did not return the expected project preview URL.'; exit 1; }
+          echo "Selected Pages deployment URL: $pages_url"
           echo "pages_preview_url=$pages_url" >> "$GITHUB_OUTPUT"
       - name: Wait for the unique Pages deployment URL to pass HTTPS and respond
         env:
@@ -87,31 +88,32 @@ jobs:
           echo "Checking unique Pages preview over HTTPS: $PREVIEW_URL"
           ready=false
           last_curl='no response yet'
-          for attempt in $(seq 1 18); do
+          for attempt in $(seq 1 36); do
             if curl_output=$(curl --silent --show-error --fail --connect-timeout 8 --max-time 15 "$PREVIEW_URL/" -o /dev/null 2>&1); then
               ready=true
               break
             else
               last_curl=$(printf '%s' "$curl_output" | tr '\n' ' ' | head -c 240)
             fi
-            echo "Pages deployment is not HTTPS-ready yet (attempt $attempt/18); retrying."
+            echo "Pages deployment is not HTTPS-ready yet (attempt $attempt/36); retrying."
             sleep 5
           done
           if [[ "$ready" != true ]]; then
             host=${PREVIEW_URL#https://}; host=${host%%/*}
             dns=$(getent ahostsv4 "$host" | awk '{print $1}' | sort -u | head -n 3 | paste -sd, - || true)
             tls=$(timeout 12 openssl s_client -connect "$host:443" -servername "$host" -brief </dev/null 2>&1 | head -n 3 | tr '\n' ' ' || true)
-            echo "::error::Unique Pages URL did not become HTTPS-ready. curl=$last_curl dns=${dns:-none} tls=${tls:-no-response}; no Worker or production deployment was attempted."
+            echo "::error::Unique Pages URL $PREVIEW_URL did not become HTTPS-ready after 36 attempts. curl=$last_curl dns=${dns:-none} tls=${tls:-no-response}; no Worker or production deployment was attempted."
             exit 1
           fi
-      - name: Smoke-test deployed Pages assets and same-origin API binding
+      - name: Smoke-test Pages preview assets and production same-origin API binding
         env:
           PREVIEW_URL: ${{ steps.pages.outputs.pages_preview_url }}
+          PRODUCTION_URL: https://prime-sayyer.pages.dev
         shell: bash
         run: |
           set -euo pipefail
           bad_routes=''
-          for path in /company-pages.css /landing.css /company-pages.js /assets/js/landing.js /favicon.svg /about; do
+          for path in /company-pages.css /landing.css /company-pages.js /assets/js/landing.js /assets/producer-company-logo.jpg /assets/producer-company-mark.jpg /favicon.svg /about; do
             status=000
             for attempt in 1 2 3 4 5; do
               status=$(curl --location --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' "$PREVIEW_URL$path" || true)
@@ -122,11 +124,21 @@ jobs:
             if [[ "$status" != 200 ]]; then bad_routes+="$path:$status "; fi
           done
           [[ -z "$bad_routes" ]] || { echo "::error::Pages static route failures after retries: $bad_routes"; exit 1; }
-          health_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-pages-health.json" -w '%{http_code}' "$PREVIEW_URL/api/health")
-          [[ "$health_status" == 200 ]] || { echo "::error::Pages-to-Worker health returned HTTP $health_status."; exit 1; }
+          for image in producer-company-logo producer-company-mark; do
+            image_path="/assets/${image}.jpg"
+            image_file="$RUNNER_TEMP/${image}.jpg"
+            source_image="platform-concept/site/assets/${image}.jpg"
+            image_type=$(curl --location --silent --show-error -o "$image_file" -w '%{content_type}' "$PREVIEW_URL$image_path")
+            image_bytes=$(wc -c < "$image_file")
+            expected_sha=$(sha256sum "$source_image" | awk '{print $1}')
+            actual_sha=$(sha256sum "$image_file" | awk '{print $1}')
+            [[ "$image_type" == image/jpeg && "$image_bytes" -gt 1024 && "$actual_sha" == "$expected_sha" ]] || { echo "::error::Pages image $image_path returned content-type $image_type, $image_bytes bytes, sha256=${actual_sha:0:12}; expected original JPEG sha256=${expected_sha:0:12}."; exit 1; }
+          done
+          health_status=$(curl --silent --show-error -o "$RUNNER_TEMP/sayyer-pages-health.json" -w '%{http_code}' "$PRODUCTION_URL/api/health")
+          [[ "$health_status" == 200 ]] || { echo "::error::Production Pages-to-Worker health returned HTTP $health_status."; exit 1; }
           grep -q '"status":"ok"' "$RUNNER_TEMP/sayyer-pages-health.json"
-          session_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$PREVIEW_URL/api/merchant/session")
-          [[ "$session_status" == 401 ]] || { echo "::error::Pages-to-Worker unauthenticated session returned HTTP $session_status."; exit 1; }
+          session_status=$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$PRODUCTION_URL/api/merchant/session")
+          [[ "$session_status" == 401 ]] || { echo "::error::Production Pages-to-Worker unauthenticated session returned HTTP $session_status."; exit 1; }
       - name: Audit deployed Pages UI in Chromium on desktop and phones
         env:
           PW_DIR: ${{ runner.temp }}/platform-browser
@@ -134,7 +146,54 @@ jobs:
           PREVIEW_URL: ${{ steps.pages.outputs.pages_preview_url }}
           OFFLINE_PIN_FALLBACK_AUDIT: 'true'
         run: node platform-concept/scripts/browser-audit.mjs
-      - name: Audit production public and signup flows in Chromium
+      - name: Deploy approved Pages production release and verify the project hostname
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-prime-pages-production]')
+        working-directory: platform-concept
+        shell: bash
+        run: |
+          set -euo pipefail
+          deploy_log="$RUNNER_TEMP/prime-sayyer-production-deploy.log"
+          if ! ../water-shop-template/node_modules/.bin/wrangler pages deploy site --project-name prime-sayyer --branch main >"$deploy_log" 2>&1; then
+            cat "$deploy_log"
+            echo '::error::Approved Pages production deployment failed.'
+            exit 1
+          fi
+          cat "$deploy_log"
+          root_url='https://prime-sayyer.pages.dev'
+          ready=false
+          for attempt in $(seq 1 36); do
+            if curl --silent --show-error --fail --connect-timeout 8 --max-time 15 "$root_url/" -o "$RUNNER_TEMP/prime-sayyer-production-home.html"; then
+              ready=true
+              echo "Production Pages hostname responded over HTTPS (attempt $attempt/36)."
+              break
+            fi
+            echo "Production Pages hostname is not ready yet (attempt $attempt/36); retrying."
+            sleep 5
+          done
+          [[ "$ready" == true ]] || { echo '::error::https://prime-sayyer.pages.dev did not become ready after the approved production deployment.'; exit 1; }
+          grep -q 'prime-sayyer.pages.dev' "$RUNNER_TEMP/prime-sayyer-production-home.html"
+          for image in producer-company-logo producer-company-mark; do
+            image_path="/assets/${image}.jpg"
+            image_file="$RUNNER_TEMP/prime-${image}.jpg"
+            source_image="site/assets/${image}.jpg"
+            image_type=$(curl --location --silent --show-error --fail -o "$image_file" -w '%{content_type}' "$root_url$image_path")
+            image_bytes=$(wc -c < "$image_file")
+            expected_sha=$(sha256sum "$source_image" | awk '{print $1}')
+            actual_sha=$(sha256sum "$image_file" | awk '{print $1}')
+            [[ "$image_type" == image/jpeg && "$image_bytes" -gt 1024 && "$actual_sha" == "$expected_sha" ]] || { echo "::error::Production image $image_path returned content-type $image_type, $image_bytes bytes, sha256=${actual_sha:0:12}; expected original JPEG sha256=${expected_sha:0:12}."; exit 1; }
+          done
+          health_status=$(curl --silent --show-error --fail -o "$RUNNER_TEMP/prime-sayyer-production-health.json" -w '%{http_code}' "$root_url/api/health")
+          [[ "$health_status" == 200 ]] && grep -q '"status":"ok"' "$RUNNER_TEMP/prime-sayyer-production-health.json"
+      - name: Audit production Pages UI in Chromium on desktop and phones
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-prime-pages-production]')
+        env:
+          PW_DIR: ${{ runner.temp }}/platform-browser
+          SCREENSHOT_DIR: ${{ runner.temp }}/prime-sayyer-production-audit
+          PREVIEW_URL: https://prime-sayyer.pages.dev
+          OFFLINE_PIN_FALLBACK_AUDIT: 'true'
+        run: mkdir -p "$RUNNER_TEMP/prime-sayyer-production-audit" && node platform-concept/scripts/browser-audit.mjs
+      - name: Audit existing Worker production public and signup flows in Chromium
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[deploy-prime-pages-production]')
         env:
           PW_DIR: ${{ runner.temp }}/platform-browser
           SCREENSHOT_DIR: ${{ runner.temp }}/sayyer-production-audit

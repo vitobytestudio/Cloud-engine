@@ -4,4 +4,4 @@ Disallow: /api/
 Disallow: /s/
 Disallow: /admin
 
-Sitemap: https://sayyer-public-site.pages.dev/sitemap.xml
+Sitemap: https://prime-sayyer.pages.dev/sitemap.xml

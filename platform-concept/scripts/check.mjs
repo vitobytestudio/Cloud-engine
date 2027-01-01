@@ -34,6 +34,8 @@ const merchantHtml = await readFile(path.join(site, 'merchant.html'), 'utf8');
 const merchantJs = await readFile(path.join(site, 'merchant.js'), 'utf8');
 const merchantServiceWorker = await readFile(path.join(site, 'merchant-sw.js'), 'utf8');
 const merchantOfflineCss = await readFile(path.join(site, 'merchant-offline.css'), 'utf8');
+const merchantDebtsCss = await readFile(path.join(site, 'merchant-debts.css'), 'utf8');
+const merchantDebtsCoreJs = await readFile(path.join(root, '..', 'platform-core', 'database', 'debts-d1.js'), 'utf8');
 const merchantCss = await readFile(path.join(site, 'merchant.css'), 'utf8');
 const merchantTemplateCss = await readFile(path.join(site, 'merchant-template.css'), 'utf8');
 const merchantAgentCss = await readFile(path.join(site, 'merchant-agent-ui.css'), 'utf8');
@@ -45,6 +47,7 @@ const merchantI18nCss = await readFile(path.join(site, 'merchant-i18n.css'), 'ut
 const headers = await readFile(path.join(site, '_headers'), 'utf8');
 const wrangler = await readFile(path.join(root, 'wrangler.review.toml'), 'utf8');
 const pagesWrangler = await readFile(path.join(root, 'wrangler.toml'), 'utf8');
+const pagesRoutes = JSON.parse(await readFile(path.join(site, '_routes.json'), 'utf8'));
 
 assert.match(publicHtml, /<main[\s\S]*id="plans"[\s\S]*id="faq"/, 'public landing page includes useful sections and pricing');
 assert.match(publicHtml, /id="threeWorld"/, 'hero includes a dedicated Three.js scene mount');
@@ -59,11 +62,13 @@ assert.match(publicJs, /يفهم سياق تجارتك[\s\S]*أنت توافق �
 assert.match(publicJs, /Algerian Darija[\s\S]*by voice/u, 'English AI-agent copy explains dialect and voice support');
 assert.match(publicJs, /البيانات افتراضية|sample data|données fictives/u, 'the sample agent conversation is clearly identified as illustrative');
 assert.match(publicHtml, /assets\/js\/landing\.js/, 'the browser loads the small local landing entry bundle');
-assert.match(publicHtml, /rel="canonical" href="https:\/\/sayyer-public-site\.pages\.dev\/"/, 'the home page declares the Pages canonical URL');
+assert.match(publicHtml, /rel="canonical" href="https:\/\/prime-sayyer\.pages\.dev\/"/, 'the home page declares the Pages canonical URL');
+assert.match(publicJs, /function readSavedLanguage\(\)[\s\S]*try[\s\S]*localStorage\.getItem[\s\S]*catch/u, 'the public landing page still works when Safari blocks local storage');
+assert.doesNotMatch(`${publicHtml}${merchantHtml}${merchantJs}`, /[✳✦](?!\uFE0E)/u, 'decorative sparkles force text presentation instead of platform emoji glyphs');
 assert.match(publicHtml, /عمارة محمد زين الدين[\s\S]*قائد فريق AS2/, 'the public page credits the requested AS2 team lead');
 assert.match(publicHtml, /application\/ld\+json[\s\S]*schema\.org[\s\S]*Organization[\s\S]*Person[\s\S]*SoftwareApplication/, 'the public home page exposes structured site, studio, person, and software metadata');
-assert.match(robotsTxt, /Sitemap: https:\/\/sayyer-public-site\.pages\.dev\/sitemap\.xml/, 'robots.txt advertises the Pages XML sitemap');
-for (const publicPath of ['/', '/about', '/terms', '/privacy']) assert.ok(sitemapXml.includes(`https://sayyer-public-site.pages.dev${publicPath}`), `sitemap includes ${publicPath}`);
+assert.match(robotsTxt, /Sitemap: https:\/\/prime-sayyer\.pages\.dev\/sitemap\.xml/, 'robots.txt advertises the Pages XML sitemap');
+for (const publicPath of ['/', '/about', '/terms', '/privacy']) assert.ok(sitemapXml.includes(`https://prime-sayyer.pages.dev${publicPath}`), `sitemap includes ${publicPath}`);
 assert.match(publicJs, /import\('three'\)/, 'Three.js is loaded lazily for the optional hero scene');
 assert.match(publicJs, /import\('motion'\)/, 'Motion is loaded lazily for optional section animations');
 assert.match(publicJs, /hasConstrainedConnection\(\)/, 'optional effects are skipped on data-saver and 2G connections');
@@ -112,6 +117,8 @@ assert.match(signupJs, /\/api\/merchant\/register/, 'signup posts only to the me
 assert.match(signupJs, /location\.assign[\s\S]*result\.store\.slug/, 'successful signup opens the trader-specific workspace');
 assert.match(merchantLoginHtml, /id="workspaceLoginForm"[\s\S]*id="workspaceSlug"[\s\S]*id="workspacePassword"[^>]*required/, 'existing merchants must provide both their workspace identifier and password');
 assert.match(merchantLoginJs, /fetch\('\/api\/merchant\/login'/, 'workspace login verifies credentials with the authenticated merchant API');
+assert.match(merchantLoginJs, /forbidden_origin:[\s\S]*تعذر التحقق من مصدر تسجيل الدخول[\s\S]*invalid_credentials:[\s\S]*معرّف المساحة أو كلمة المرور غير صحيح/u, 'merchant login distinguishes a source-origin problem from genuinely invalid credentials');
+assert.match(merchantLoginJs, /too_many_attempts:[\s\S]*انتظر 30 دقيقة/u, 'merchant login explains the temporary rate-limit window');
 assert.match(merchantLoginJs, /location\.assign\(`\/s\/\$\{encodeURIComponent\(slug\)\}`\)/, 'successful workspace login routes to the same-origin private workspace');
 assert.match(merchantHtml, /id="authScreen"[\s\S]*id="merchantApp"/, 'merchant dashboard separates authentication from private business data');
 assert.match(merchantJs, /\/api\/merchant\/session[\s\S]*\/api\/merchant\/overview/, 'merchant dashboard restores an authenticated tenant session');
@@ -142,7 +149,8 @@ assert.match(merchantJs, /const tablePageSize = 50[\s\S]*function renderTablePag
 assert.match(merchantTemplateCss, /\.record-pager\[hidden\]\{display:none!important\}/, 'inactive merchant table pagers stay out of layout');
 assert.match(merchantTemplateCss, /-webkit-tap-highlight-color:transparent/, 'merchant button taps have no default blue highlight');
 assert.match(merchantJs, /function scrollAgentConversationToLatest\(\)[\s\S]*conversation\.scrollTop = conversation\.scrollHeight/, 'agent responses scroll only their own conversation pane');
-assert.match(merchantAgentCss, /\.agent-view \.agent-panel\{height:min\(72dvh,720px\);min-height:min\(470px,calc\(100dvh - 240px\)\);overflow:hidden\}/, 'the agent conversation stays in a bounded panel instead of extending the page');
+assert.match(merchantAgentCss, /\.agent-view \.agent-panel\{height:min\(72vh,720px\);height:min\(72dvh,720px\);min-height:min\(470px,calc\(100vh - 240px\)\);min-height:min\(470px,calc\(100dvh - 240px\)\);overflow:hidden\}/, 'the agent conversation has Safari-safe viewport fallbacks and stays bounded');
+assert.match(merchantCss, /height:calc\(100vh - 205px\);height:calc\(100dvh - 205px\)/, 'mobile merchant chat falls back to stable viewport units on older Safari');
 assert.match(merchantAgentCss, /\.agent-view \.agent-conversation\{min-height:0;overflow-y:auto;overscroll-behavior-y:contain;scroll-behavior:auto/, 'the agent chat avoids smooth-scroll fights and scroll chaining');
 assert.match(merchantHtml, /merchant-pos\.css/, 'merchant dashboard loads the button-first point-of-sale styles');
 assert.match(merchantHtml, /voice-preview\.css/, 'merchant dashboard loads inline voice message preview styles');
@@ -169,9 +177,21 @@ for (const [stylesheet, css] of [['merchant.css', merchantCss], ['merchant-templ
     await access(path.join(site, asset.slice(1))).catch(() => assert.fail(`${stylesheet} references missing asset ${asset}`));
   }
 }
-for (const view of ['overview', 'sale', 'history', 'analytics', 'products', 'purchases', 'agent']) {
+for (const view of ['overview', 'sale', 'history', 'debts', 'analytics', 'products', 'purchases', 'agent']) {
   assert.match(merchantHtml, new RegExp(`data-view="${view}"`), `merchant navigation includes the ${view} page`);
 }
+assert.match(merchantHtml, /id="debtsView"[\s\S]*id="debtCreateForm"[\s\S]*id="debtsRows"[\s\S]*id="debtPaymentDialog"/, 'debt tracking includes customer receivables, balance follow-up, and a partial-payment dialog');
+assert.match(merchantJs, /function openDebtPayment[\s\S]*async function loadMerchantDebts\([\s\S]*\/api\/merchant\/debts[\s\S]*payment_exceeds_balance/, 'debt tracking refreshes online balances and handles payment conflicts without silently changing records');
+assert.match(merchantJs, /function debtActionControls[\s\S]*debt-delete-button/u, 'each debt offers a dedicated remove action');
+assert.match(merchantJs, /async function removeMerchantDebt[\s\S]*window\.confirm[\s\S]*\/void/u, 'debt removal requires confirmation and explicitly uses the retained-ledger void endpoint');
+assert.match(merchantCoreJs, /voidMerchantDebt[\s\S]*csrfAllowed[\s\S]*debtVoidMatch[\s\S]*\/void/, 'the authenticated debt removal endpoint enforces same-origin CSRF protection');
+assert.match(merchantDebtsCoreJs, /NOT EXISTS[\s\S]*merchant_debt_voids/u, 'voided debts are excluded from active lists without deleting financial history');
+assert.match(merchantDebtsCss, /\.debt-delete-button/, 'debt removal has a dedicated action style');
+assert.match(merchantDebtsCoreJs, /encryptField\(payload\.debtorName/, 'customer names are encrypted before being written to D1');
+assert.match(merchantDebtsCoreJs, /decryptField\(row\.debtor_name_ciphertext/, 'customer names are decrypted only for the authenticated tenant view');
+assert.match(merchantDebtsCoreJs, /FROM merchant_debt_payments[\s\S]*WHERE tenant_id = \?1/, 'payment history queries remain tenant-scoped');
+assert.match(merchantDebtsCss, /\.debt-mobile-list\{display:none\}[\s\S]*@media\(max-width:640px\)[\s\S]*\.debt-mobile-list\{display:block\}/, 'debt follow-up switches to responsive customer cards on narrow screens');
+assert.match(merchantHtml, /merchant-debts\.css/, 'the debt view loads its dedicated responsive styles');
 assert.match(merchantHtml, /id="operationForm"[\s\S]*id="operationLines"[\s\S]*id="operationTotal"/, 'merchant dashboard supports multi-item purchase entry');
 assert.match(merchantHtml, /id="posRetailMode"[\s\S]*id="posWholesaleMode"[\s\S]*id="posProductGrid"[\s\S]*id="posCartItems"[\s\S]*id="posCompleteSale"/, 'point of sale supports retail and wholesale modes, tap-to-add catalog, invoice, and checkout');
 assert.match(merchantHtml, /id="posReceiptSaved"[\s\S]*id="posReceiptLines"[\s\S]*id="posNewSale"/, 'successful checkout displays a saved invoice and starts the next sale');
@@ -185,7 +205,8 @@ assert.match(merchantHtml, /id="purchaseFormToggle"[\s\S]*id="posPurchaseMode"[\
 assert.doesNotMatch(merchantHtml.match(/id="saleView"[\s\S]*?<section class="view-section content" id="inventoryView"/)?.[0] || '', /purchaseFormToggle|posPurchaseMode|data-operation-type/, 'sales page contains no purchase action');
 assert.match(merchantHtml, /data-analytics-range="day"[\s\S]*data-analytics-range="week"[\s\S]*data-analytics-range="month"[\s\S]*id="analyticsCurrentTotal"[\s\S]*id="analyticsPreviousTotal"[\s\S]*id="analyticsCurrentProfit"[\s\S]*id="analyticsPreviousProfit"[\s\S]*id="analyticsChartLoading"/, 'analytics compares daily, weekly, and monthly sales and gross profit');
 assert.match(merchantHtml, /id="metricTodaySales"[\s\S]*id="metricTodayCount"[\s\S]*id="metricTodayProfit"[\s\S]*id="metricLowStock"/, 'merchant overview opens with today’s sales, transaction count, gross profit, and low-stock alerts');
-assert.match(merchantJs, /function setTodaySummary[\s\S]*today_sales_total_minor[\s\S]*today_sales_count[\s\S]*today_gross_profit_minor/, 'overview figures use the server-calculated daily transaction summary');
+assert.match(merchantHtml, /id="analyticsRevenue"[\s\S]*جميع عمليات البيع المكتملة/u, 'analytics clearly exposes the all-time total for completed sales');
+assert.match(merchantJs, /function setTodaySummary[\s\S]*today_sales_total_minor[\s\S]*today_sales_count[\s\S]*today_gross_profit_minor[\s\S]*analyticsRevenue[\s\S]*sales_total_minor/u, 'dashboard renders server-calculated daily figures and the all-time sales total');
 assert.match(merchantJs, /completedAction\.source === 'purchase_form'[\s\S]*\$\('#posPurchaseMode'\)\.hidden = true/, 'a completed purchase closes and resets its entry form');
 assert.match(merchantJs, /async function loadAnalyticsRange[\s\S]*api\/merchant\/analytics\?range=/, 'analytics ranges load their corresponding backend comparison data');
 assert.match(merchantAnalyticsCss, /\.analytics-comparison[\s\S]*\.analytics-chart-wrap[\s\S]*@media\(max-width:700px\)/, 'analytics comparison and chart are responsive');
@@ -198,13 +219,16 @@ assert.match(merchantJs, /indexedDB\.open\(invoiceOutboxDbName[\s\S]*keyPath: 's
 assert.match(merchantJs, /\['create_product', 'create_product_and_purchase', 'update_product', 'archive_product', 'adjust_stock', 'void_sale', 'void_purchase'\]/, 'offline outbox accepts only explicitly supported product, stock, and return actions');
 assert.match(merchantJs, /actionId: entry\.actionId, baseRevision: entry\.expectedRevision \?\? workspaceRevision/, 'queued merchant actions sync with stable idempotency keys and base revisions');
 assert.match(merchantJs, /response\.status === 409 && result\.error === 'revision_conflict'[\s\S]*finishOutboxBatch\(batch, \{ requeue: true, rebaseRevision: workspaceRevision \}\)/, 'invoice sync rebases bounded 409 revision conflicts instead of duplicating writes');
+assert.match(merchantJs, /async function applyAction\(event\)[\s\S]*if \(actionSubmitInProgress \|\| !pendingAction\) return;[\s\S]*finally \{\s*actionSubmitInProgress = false;/, 'a slow merchant action cannot be double-submitted or replaced while cloud synchronization is in progress');
+assert.match(merchantJs, /function markPosReceiptSynced\(invoiceId\)[\s\S]*savedSale\?\.invoice_number[\s\S]*setPosReceiptSyncState\(false\)/, 'an offline POS receipt is updated with its authoritative cloud invoice number after reconciliation');
 assert.match(merchantJs, /if \(offlineMode\) \{ addChatMessage\([\s\S]*المساعد الذكي يحتاج اتصالاً بالإنترنت/, 'the AI assistant remains online-only');
 assert.match(merchantJs, /if \(offlineMode\) return toast\('خدمة الصوت تحتاج اتصالاً بالإنترنت\./, 'voice features remain online-only');
 assert.match(merchantJs, /if \(offlineMode && action\.type === 'update_store_settings'/, 'sensitive store settings are never queued while offline');
 assert.match(merchantServiceWorker, /request\.method !== 'GET' \|\| url\.pathname\.startsWith\('\/api\/'\)/, 'service worker never caches API or mutation requests');
-assert.match(merchantServiceWorker, /sayyer-merchant-shell-v16/, 'the merchant shell cache is versioned when app-shell assets change');
+assert.match(merchantServiceWorker, /sayyer-merchant-shell-v18/, 'the merchant shell cache is versioned when app-shell assets change');
+assert.match(merchantServiceWorker, /merchant-debts\.css/, 'the debt-tracking interface is available in the merchant app shell');
 assert.match(merchantServiceWorker, /new Request\(request, \{ cache: 'no-store' \}\)[\s\S]*?await cache\.put\(cacheKey, response\.clone\(\)\);[\s\S]*?cache\.match\(cacheKey\)/, 'online shell requests bypass stale HTTP cache and refresh the offline cache');
-assert.match(merchantHtml, /merchant\.js\?v=merchant-online-retry-1/, 'online-login recovery uses a fresh merchant script URL');
+assert.match(merchantHtml, /merchant\.js\?v=merchant-cloud-reconcile-2/, 'online-login recovery uses a fresh merchant script URL');
 assert.match(merchantHtml, /id="merchantPassword"[\s\S]*id="offlinePassword"[\s\S]*autocomplete="current-password"/, 'the same account password opens the cloud session and the local cached workspace');
 assert.match(merchantJs, /deriveOfflineDataKey\(password, salt\)[\s\S]*name: 'AES-GCM'[\s\S]*length: 256/, 'the account password derives a non-extractable AES-256-GCM key with PBKDF2');
 assert.match(merchantJs, /crypto\.subtle\.encrypt\(\{ name: 'AES-GCM', iv, additionalData \}[\s\S]*crypto\.subtle\.decrypt\(\{ name: 'AES-GCM'/, 'merchant outbox payloads use authenticated encryption bound to their workspace');
@@ -219,7 +243,7 @@ assert.match(merchantJs, /if \(navigator\.onLine && !explicitOfflineUnlock\)[\s\
 assert.match(merchantHtml, /id="offlineFallbackButton"[^>]*hidden/, 'local access is offered as a separate action rather than replacing online login');
 assert.match(merchantServiceWorker, /\/assets\/producer-company-mark\.jpg/, 'the small merchant identity mark is included in the offline shell');
 assert.match(publicHtml, /<img src="\/assets\/producer-company-mark\.jpg"/, 'the home page uses the optimized small identity mark');
-assert.match(publicHtml, /og:image" content="https:\/\/sayyer-public-site\.pages\.dev\/assets\/producer-company-logo\.jpg/, 'social previews use the Pages canonical image URL');
+assert.match(publicHtml, /og:image" content="https:\/\/prime-sayyer\.pages\.dev\/assets\/producer-company-logo\.jpg/, 'social previews use the Pages canonical image URL');
 assert.match(merchantServiceWorker, /merchant-offline\.css/, 'offline merchant shell includes its offline-specific interface styles');
 assert.match(merchantCss, /\.stock-estimate-tag[\s\S]*\.stock-pill\.is-estimated/, 'the local merchant UI visibly distinguishes estimated stock');
 assert.match(merchantOfflineCss, /\.offline-session-banner[\s\S]*#offlineUnlockForm/, 'offline login and local-session controls receive dedicated styling');
@@ -241,14 +265,15 @@ assert.match(headers, /X-Frame-Options: DENY/, 'the interface cannot be framed')
 assert.match(wrangler, /name\s*=\s*"platform-admin-review-0c157bc6"/, 'the review site uses its isolated Worker');
 assert.match(wrangler, /directory\s*=\s*"\.\/site"/, 'only the site directory is deployed');
 assert.match(wrangler, /run_worker_first\s*=\s*true/, 'the isolated review Worker still protects its static asset routes');
-assert.match(pagesWrangler, /name\s*=\s*"sayyer-public-site"/, 'Pages uses the free project hostname for the public UI');
+assert.match(pagesWrangler, /name\s*=\s*"prime-sayyer"/, 'Pages uses the free project hostname for the public UI');
 assert.match(pagesWrangler, /pages_build_output_dir\s*=\s*"\.\/site"/, 'Pages deploys the public UI output directory');
 assert.match(pagesWrangler, /binding\s*=\s*"SAYYER_API"[\s\S]*service\s*=\s*"sayyer"/, 'Pages proxies same-origin API requests to the existing Worker service');
+assert.deepEqual(pagesRoutes, { version: 1, include: ['/*'], exclude: ['/assets/*'] }, 'static asset requests bypass the Pages function pipeline while API and private routes stay protected');
 assert.match(pagesRouter, /env\.SAYYER_API\.fetch\(request\)/, 'browser API calls are proxied without exposing a cross-origin API URL');
 assert.match(pagesRouter, /X-Robots-Tag/);
 const productionBootstrap = await readFile(path.join(root, '..', 'platform-core', 'scripts', 'prepare-cloudflare-production.mjs'), 'utf8');
 assert.match(productionBootstrap, /ADMIN_ORIGIN = "\$\{pagesOrigin\}"/, 'production origin validation uses the Pages site as the public origin');
-assert.match(productionBootstrap, /ADMIN_ORIGINS = "\$\{pagesOrigin\},\$\{origin\}"/, 'the transition temporarily accepts only the Pages and existing Worker origins');
+assert.match(productionBootstrap, /ADMIN_ORIGINS = "\$\{pagesOrigin\},\$\{legacyPagesOrigin\},\$\{origin\}"/, 'the Worker accepts the new Pages origin, the previous Pages origin, and its own origin during the hostname transition');
 assert.doesNotMatch(productionBootstrap, /\[assets\][\s\S]*?binding = "ASSETS"/u, 'production Worker config contains no frontend assets');
 
 const allSource = `${publicHtml}\n${publicCss}\n${publicJs}\n${adminHtml}\n${adminCss}\n${adminJs}`;

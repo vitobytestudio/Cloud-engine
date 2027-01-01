@@ -5,11 +5,13 @@ let accessTimer = 0;
 let storeInfo = null;
 let pendingAction = null;
 let pendingActionCard = null;
+let actionSubmitInProgress = false;
 let agentBusy = false;
 let mediaRecorder = null;
 let stopVoiceRecording = null;
 let pendingAudioDraft = null;
 let currentView = 'overview';
+let merchantDebts = [];
 let workspaceProducts = [];
 let offlineMode = false;
 let explicitLoginPending = false;
@@ -521,13 +523,22 @@ async function mergePendingInvoiceRecords() {
     const cost = item.unit_cost_minor ?? item.unitCostMinor;
     return cost == null ? profit : profit + Number(item.quantity || 0) * (Number(item.unit_price_minor ?? item.unitPriceMinor ?? 0) - Number(cost));
   }, 0), 0);
+  const allTimeNewSales = pendingSales.filter(record => record.localPending);
+  const allTimeVoidedSales = pendingSales.filter(record => record.localPendingVoid);
+  const hasAllTimeChanges = allTimeNewSales.length + allTimeVoidedSales.length > 0;
+  const summaryDelta = hasAllTimeChanges ? {
+    completed_sales: allTimeNewSales.length - allTimeVoidedSales.length,
+    sales_total_minor: salesDelta(allTimeNewSales) - salesDelta(allTimeVoidedSales),
+    allTimeApproximate: true,
+  } : {};
   const hasTodayChanges = todayNewSales.length + todayVoidedSales.length > 0;
-  setTodaySummary(workspaceTodaySummary, hasTodayChanges ? {
+  if (hasTodayChanges) Object.assign(summaryDelta, {
     today_sales_count: todayNewSales.length - todayVoidedSales.length,
     today_sales_total_minor: salesDelta(todayNewSales) - salesDelta(todayVoidedSales),
     today_gross_profit_minor: profitDelta(todayNewSales) - profitDelta(todayVoidedSales),
     approximate: true,
-  } : {});
+  });
+  setTodaySummary(workspaceTodaySummary, summaryDelta);
   renderTablePage('sales'); renderTablePage('purchases');
 }
 function ensureOutboxSequence(row) {
@@ -651,11 +662,61 @@ function renderEstimatedInventoryStats(outboxRow) {
   }
   $('#metricLowStock').textContent = `${lowStockDelta ? '≈ ' : ''}${Math.max(0, Number(workspaceServerStats.low_stock_count || 0) + lowStockDelta)}`;
 }
-async function enqueueInvoiceForSync(action, invoiceId) {
+function invoicePayload(action, invoiceId) {
   const type = action.type === 'record_sale' ? 'sale' : 'purchase';
-  const invoice = { invoiceId, type, occurredAt: action.occurredAt,
+  return { invoiceId, type, occurredAt: action.occurredAt,
     customerType: type === 'sale' ? (action.customerType || 'retail') : undefined, supplierName: type === 'purchase' ? action.supplierName : undefined,
     items: action.items.map(item => ({ productId: item.productId, quantity: item.quantity, unitPriceMinor: item.unitPriceMinor })) };
+}
+function invoiceCloudRejectionMessage(code) {
+  if (code === 'stock_conflict') return 'الكمية لم تعد متاحة في المخزون الحالي. حدّث الصفحة وراجع الكمية قبل إعادة البيع.';
+  if (code === 'product_not_found') return 'أحد منتجات السلة لم يعد متاحاً في المتجر. حدّث الصفحة واختر المنتجات من جديد.';
+  if (code === 'subscription_required') return 'تعذّر تسجيل البيع لأن اشتراك المتجر غير نشط. لم تُحفظ المبيعة.';
+  if (code === 'invalid_invoice_batch_record' || code === 'invalid_invoice_batch_line') return 'تعذّر التحقق من تفاصيل المبيعة. أعد فتح عملية بيع جديدة وراجع الكمية والسعر.';
+  if (code === 'invoice_id_conflict' || code === 'idempotency_key_reused' || code === 'batch_id_reused') return 'تعذّر تأكيد ما إذا كانت المبيعة سُجلت. تحقّق من سجل المبيعات قبل إعادة المحاولة لتجنب التكرار.';
+  return `لم يقبل الخادم المبيعة (${code}). لم تُحفظ محلياً؛ حدّث الصفحة وحاول مرة واحدة مجدداً.`;
+}
+async function submitInvoiceToCloud(action, invoiceId, operation) {
+  let baseRevision = Number.isSafeInteger(workspaceRevision) ? workspaceRevision : await refreshWorkspaceRevision();
+  const invoice = invoicePayload(action, invoiceId);
+  const requestBodyKey = JSON.stringify({ invoices: [invoice] });
+  if (operation.cloudRequestBodyKey !== requestBodyKey) {
+    operation.cloudRequestBodyKey = requestBodyKey;
+    operation.cloudBatchId = null;
+    operation.cloudRequestId = null;
+  }
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    operation.cloudBatchId ||= crypto.randomUUID();
+    operation.cloudRequestId ||= crypto.randomUUID();
+    let response, result;
+    try {
+      response = await request('/api/merchant/invoices/batch', { method: 'POST', body: {
+        batchId: operation.cloudBatchId, requestId: operation.cloudRequestId, baseRevision, invoices: [invoice],
+      } });
+      result = await response.json();
+    } catch {
+      throw new Error('invoice_cloud_status_unknown');
+    }
+    if (response.status === 401 || response.status === 403) throw new Error('invoice_cloud_session_expired');
+    if (response.ok) {
+      workspaceRevision = Number.isSafeInteger(Number(result.revision)) ? Number(result.revision) : baseRevision + 1;
+      return result;
+    }
+    if (response.status === 409 && result.error === 'revision_conflict') {
+      if (attempt === 2) throw new Error('invoice_revision_conflict');
+      baseRevision = Number.isSafeInteger(Number(result.revision))
+        ? Number(result.revision) : await refreshWorkspaceRevision();
+      workspaceRevision = baseRevision;
+      operation.cloudBatchId = null;
+      operation.cloudRequestId = null;
+      continue;
+    }
+    throw new Error(response.status >= 500 ? 'invoice_cloud_status_unknown' : `invoice_cloud_rejected:${result.error || response.status}`);
+  }
+  throw new Error('invoice_revision_conflict');
+}
+async function enqueueInvoiceForSync(action, invoiceId) {
+  const invoice = invoicePayload(action, invoiceId);
   return updateInvoiceOutbox(row => {
     ensureOutboxSequence(row); assignOutboxExpectedRevisions(row);
     const existing = row.invoices.find(item => item.invoiceId === invoiceId);
@@ -781,6 +842,34 @@ async function refreshWorkspaceRevision() {
   if (data.revision == null || !Number.isSafeInteger(Number(data.revision))) throw new Error('workspace_revision_missing');
   workspaceRevision = Number(data.revision);
   return workspaceRevision;
+}
+async function submitMerchantActionToCloud(action, operation) {
+  let baseRevision = Number.isSafeInteger(workspaceRevision) ? workspaceRevision : await refreshWorkspaceRevision();
+  operation.cloudActionId ||= crypto.randomUUID();
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let response, result;
+    try {
+      response = await request('/api/merchant/agent/action', { method: 'POST', body: {
+        actionId: operation.cloudActionId, baseRevision, action,
+      } });
+      result = await response.json();
+    } catch {
+      throw new Error('merchant_action_cloud_status_unknown');
+    }
+    if (response.status === 401 || response.status === 403) throw new Error('merchant_action_cloud_session_expired');
+    if (response.ok) {
+      workspaceRevision = Number.isSafeInteger(Number(result.revision)) ? Number(result.revision) : baseRevision + 1;
+      return result;
+    }
+    if (response.status === 409 && result.error === 'revision_conflict') {
+      if (attempt === 2) throw new Error('merchant_action_revision_conflict');
+      baseRevision = await refreshWorkspaceRevision();
+      continue;
+    }
+    throw new Error(response.status >= 500 ? 'merchant_action_cloud_status_unknown'
+      : `merchant_action_cloud_rejected:${result.error || response.status}`);
+  }
+  throw new Error('merchant_action_revision_conflict');
 }
 async function createOrReadOutboxBatch() {
   return updateInvoiceOutbox(row => {
@@ -953,7 +1042,7 @@ async function syncInvoiceOutbox() {
         if (!await loadOverview()) return { state: 'waiting', committed };
         const removed = await finishOutboxBatch(queued.activeBatch);
         committed.push(...(removed || []));
-        if (posPendingReceipt && removed?.includes(posPendingReceipt.invoiceId)) { setPosReceiptSyncState(false); posPendingReceipt = null; }
+        if (posPendingReceipt && removed?.includes(posPendingReceipt.invoiceId)) markPosReceiptSynced(posPendingReceipt.invoiceId);
         continue;
       }
       if (!queued.activeBatch && !ordered.length) break;
@@ -1699,9 +1788,22 @@ function setPosReceiptSyncState(pending, blocked = false) {
     ? (locale === 'en' ? 'Stock changes only after server confirmation.' : locale === 'fr' ? 'Le stock changera après confirmation du serveur.' : 'لن يتغير المخزون حتى يؤكد الخادم التسجيل.')
     : (locale === 'en' ? 'Inventory was updated after the server confirmed the invoice.' : locale === 'fr' ? 'Le stock a été mis à jour après confirmation du serveur.' : 'تم تحديث المخزون بعد تأكيد التسجيل.');
 }
+function markPosReceiptSynced(invoiceId) {
+  if (!posPendingReceipt || posPendingReceipt.invoiceId !== invoiceId) return;
+  const savedSale = (tableRecords.sales || []).find(record => record.sale_id === invoiceId);
+  $('#posReceiptId').textContent = savedSale?.invoice_number || String(invoiceId).slice(0, 8);
+  setPosReceiptSyncState(false);
+  posPendingReceipt = null;
+}
+function pendingCloudInvoiceLabel() {
+  const locale = outboxLocale();
+  return locale === 'en' ? 'No cloud invoice number yet'
+    : locale === 'fr' ? 'Aucun numéro de facture cloud pour le moment'
+      : 'لم يصدر رقم فاتورة سحابي بعد';
+}
 function renderPosSavedReceipt(action, result, pending = Boolean(result.queued)) {
   const savedSale = (tableRecords.sales || []).find(record => record.sale_id === result.recordId);
-  $('#posReceiptId').textContent = pending ? 'بعد المزامنة' : savedSale?.invoice_number || '—';
+  $('#posReceiptId').textContent = pending ? pendingCloudInvoiceLabel() : savedSale?.invoice_number || '—';
   setPosReceiptSyncState(pending, result.blocked);
   posPendingReceipt = pending ? { invoiceId: result.recordId, action } : null;
   $('#posReceiptDate').textContent = formatPosDate(new Date(action.occurredAt));
@@ -1775,17 +1877,190 @@ function setOperationType() {
     input.closest('label').firstChild.textContent = purchase ? 'تكلفة الوحدة بالدينار' : 'سعر الوحدة بالدينار';
   });
 }
+function debtText(key) {
+  const locale = window.MerchantI18n?.locale || 'ar';
+  const copy = {
+    ar: { loading: 'جارٍ تحميل الديون…', empty: 'لا توجد ديون مسجلة. أضف أول مستحق من النموذج أعلاه.', offline: 'تحتاج متابعة الديون إلى اتصال بالإنترنت؛ لم يتغير أي سجل.', loadError: 'تعذّر تحميل الديون. حاول التحديث.', saved: 'تم حفظ الدين بأمان.', paymentSaved: 'تم تسجيل الدفعة وتحديث الرصيد.', saving: 'جارٍ الحفظ…', paying: 'جارٍ تسجيل الدفعة…', deleting: 'جارٍ حذف الدين…', deleted: 'تم حذف الدين من القائمة. احتُفظ بسجله المالي وسجل الدفعات للتدقيق.', deleteButton: 'حذف الدين', deleteConfirm: 'حذف دين «{name}» من القائمة؟ سيُستبعد رصيده من الإجمالي، لكن سيبقى السجل المالي وسجل الدفعات محفوظين للتدقيق. لا يمكن التراجع عن ذلك.', deleteError: 'تعذّر حذف الدين. تحقق من الاتصال وحدّث القائمة.', deleteMissing: 'لم يعد هذا الدين موجوداً في القائمة؛ جارٍ تحديثها.', paying: 'جارٍ تسجيل الدفعة…', paid: 'مسدّد', overdue: 'متأخر', open: 'مفتوح', due: 'يستحق', noDue: 'بلا تاريخ استحقاق', payments: 'سجل الدفعات', payment: 'تسجيل دفعة', cancel: 'إلغاء', requestError: 'تعذّر حفظ العملية. تحقق من الاتصال وحاول مجدداً.', invalidAmount: 'أدخل مبلغاً صحيحاً أكبر من صفر.', paymentConflict: 'المبلغ أكبر من الرصيد المتبقي أو تم تحديث الدين؛ حدّث القائمة.', idempotency: 'لم تُكرر العملية؛ حدّث القائمة للتحقق من نتيجتها.' },
+    en: { loading: 'Loading debts…', empty: 'No debts yet. Add the first receivable above.', offline: 'Debt tracking requires an internet connection; no record was changed.', loadError: 'Could not load debts. Try refreshing.', saved: 'Debt saved securely.', paymentSaved: 'Payment recorded and balance updated.', saving: 'Saving…', deleting: 'Removing debt…', deleted: 'Debt removed from the list. Its financial record and payment history remain preserved for auditing.', deleteButton: 'Delete debt', deleteConfirm: 'Remove “{name}” from the debt list? Its balance will no longer count toward totals, but the financial record and payment history will be retained for auditing. This cannot be undone.', deleteError: 'Could not remove the debt. Check your connection and refresh the list.', deleteMissing: 'This debt is no longer available; refreshing the list.', paying: 'Recording payment…', paid: 'Paid', overdue: 'Overdue', open: 'Open', due: 'Due', noDue: 'No due date', payments: 'Payment history', payment: 'Record payment', cancel: 'Cancel', requestError: 'Could not save. Check your connection and try again.', invalidAmount: 'Enter a valid amount greater than zero.', paymentConflict: 'Amount exceeds the remaining balance or the debt changed; refresh the list.', idempotency: 'The operation was not duplicated; refresh to check its result.' },
+    fr: { loading: 'Chargement des dettes…', empty: 'Aucune dette. Ajoutez la première créance ci-dessus.', offline: 'Le suivi des dettes nécessite une connexion ; aucun enregistrement n’a changé.', loadError: 'Impossible de charger les dettes. Actualisez.', saved: 'Dette enregistrée en toute sécurité.', paymentSaved: 'Paiement enregistré et solde mis à jour.', saving: 'Enregistrement…', deleting: 'Suppression de la dette…', deleted: 'Dette retirée de la liste. Son historique financier et ses paiements restent conservés pour audit.', deleteButton: 'Supprimer', deleteConfirm: 'Retirer « {name} » de la liste ? Son solde ne comptera plus dans les totaux, mais les données financières et les paiements seront conservés pour audit. Cette action est irréversible.', deleteError: 'Impossible de supprimer la dette. Vérifiez la connexion et actualisez la liste.', deleteMissing: 'Cette dette n’est plus disponible ; actualisation de la liste.', paying: 'Enregistrement du paiement…', paid: 'Réglée', overdue: 'En retard', open: 'Ouverte', due: 'Échéance', noDue: 'Sans échéance', payments: 'Historique des paiements', payment: 'Enregistrer un paiement', cancel: 'Annuler', requestError: 'Impossible d’enregistrer. Vérifiez la connexion et réessayez.', invalidAmount: 'Saisissez un montant valide supérieur à zéro.', paymentConflict: 'Le montant dépasse le solde ou la dette a changé ; actualisez la liste.', idempotency: 'L’opération n’a pas été dupliquée ; actualisez pour vérifier.' },
+  };
+  return copy[locale]?.[key] || copy.ar[key];
+}
+function parseDzdInput(value) {
+  const normalized = String(value || '').trim().replace(',', '.');
+  if (!/^\d{1,10}(?:\.\d{1,2})?$/u.test(normalized)) return null;
+  const amount = Number(normalized);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) return null;
+  return Math.round(amount * 100);
+}
+function formatDebtDate(value) {
+  if (!value) return '';
+  const date = new Date(value.length === 10 ? `${value}T12:00:00` : value);
+  if (!Number.isFinite(date.getTime())) return '';
+  return new Intl.DateTimeFormat(dashboardLocale(), { dateStyle: 'medium' }).format(date);
+}
+function debtIsOverdue(debt) {
+  if (!debt.dueAt || debt.remainingMinor <= 0) return false;
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  return debt.dueAt < today;
+}
+function debtStatus(debt) {
+  const status = document.createElement('span');
+  const overdue = debtIsOverdue(debt);
+  status.className = `debt-status${debt.status === 'paid' ? ' is-paid' : overdue ? ' is-overdue' : ''}`;
+  status.textContent = debt.status === 'paid' ? debtText('paid') : overdue ? debtText('overdue') : debtText('open');
+  return status;
+}
+function openDebtPayment(debt) {
+  if (offlineMode || !navigator.onLine) return toast(debtText('offline'), true);
+  const dialog = $('#debtPaymentDialog');
+  const form = $('#debtPaymentForm');
+  form.elements.debtId.value = debt.debtId;
+  form.elements.amountDzd.max = String((debt.remainingMinor / 100).toFixed(2));
+  form.elements.amountDzd.value = '';
+  $('#debtPaymentContext').textContent = `${debt.debtorName} · ${debtText('open')}: ${money(debt.remainingMinor)}`;
+  $('#debtPaymentError').hidden = true;
+  dialog.showModal();
+  form.elements.amountDzd.focus();
+}
+function debtPaymentHistory(debt) {
+  const details = document.createElement('details');
+  details.className = 'debt-history';
+  const summary = document.createElement('summary');
+  summary.textContent = `${debtText('payments')} (${debt.payments.length})`;
+  details.append(summary);
+  if (debt.payments.length) {
+    const list = document.createElement('ul');
+    for (const payment of debt.payments) {
+      const item = document.createElement('li');
+      item.textContent = `${formatDebtDate(payment.receivedAt)} · ${money(payment.amountMinor)}`;
+      list.append(item);
+    }
+    details.append(list);
+  }
+  return details;
+}
+function makeDebtCell(text, className = '') {
+  const cell = document.createElement('td');
+  if (className) cell.className = className;
+  cell.textContent = text;
+  return cell;
+}
+async function removeMerchantDebt(debt) {
+  if (offlineMode || !navigator.onLine) return toast(debtText('offline'), true);
+  const confirmation = debtText('deleteConfirm').replace('{name}', debt.debtorName);
+  if (!window.confirm(confirmation)) return;
+  const buttons = [...document.querySelectorAll('.debt-delete-button')].filter(item => item.dataset.debtId === debt.debtId);
+  for (const button of buttons) { button.disabled = true; button.textContent = debtText('deleting'); }
+  $('#debtsListStatus').textContent = debtText('deleting');
+  try {
+    const response = await request(`/api/merchant/debts/${encodeURIComponent(debt.debtId)}/void`, {
+      method: 'POST', body: { requestId: crypto.randomUUID() },
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'debt_delete_failed');
+    await loadMerchantDebts();
+    toast(debtText('deleted'));
+  } catch (error) {
+    $('#debtsListStatus').textContent = error.message === 'debt_not_found' ? debtText('deleteMissing') : debtText('deleteError');
+    if (error.message === 'debt_not_found') await loadMerchantDebts();
+    for (const button of buttons) {
+      if (button.isConnected) { button.disabled = false; button.textContent = debtText('deleteButton'); }
+    }
+  }
+}
+function debtActionControls(debt) {
+  const controls = document.createElement('div');
+  controls.className = 'debt-actions';
+  if (debt.remainingMinor > 0) {
+    const paymentButton = document.createElement('button');
+    paymentButton.type = 'button'; paymentButton.className = 'debt-payment-button';
+    paymentButton.textContent = debtText('payment');
+    paymentButton.addEventListener('click', () => openDebtPayment(debt));
+    controls.append(paymentButton);
+  }
+  controls.append(debtPaymentHistory(debt));
+  const deleteButton = document.createElement('button');
+  deleteButton.type = 'button'; deleteButton.className = 'debt-delete-button';
+  deleteButton.dataset.debtId = debt.debtId;
+  deleteButton.textContent = debtText('deleteButton');
+  deleteButton.addEventListener('click', () => void removeMerchantDebt(debt));
+  controls.append(deleteButton);
+  return controls;
+}
+function renderMerchantDebts() {
+  const rows = $('#debtsRows'), cards = $('#debtsMobileList');
+  if (!rows || !cards) return;
+  rows.replaceChildren(); cards.replaceChildren();
+  const open = merchantDebts.filter(debt => debt.remainingMinor > 0);
+  $('#debtsOutstanding').textContent = money(open.reduce((sum, debt) => sum + debt.remainingMinor, 0));
+  $('#debtsOpenCount').textContent = new Intl.NumberFormat(dashboardLocale()).format(open.length);
+  $('#debtsOverdueCount').textContent = new Intl.NumberFormat(dashboardLocale()).format(open.filter(debtIsOverdue).length);
+  $('#debtsEmpty').hidden = merchantDebts.length > 0;
+  for (const debt of merchantDebts) {
+    const person = document.createElement('div'); person.className = 'debt-person';
+    const name = document.createElement('strong'); name.textContent = debt.debtorName;
+    person.append(name);
+    if (debt.debtorPhone) { const phone = document.createElement('small'); phone.textContent = debt.debtorPhone; person.append(phone); }
+    if (debt.note) { const note = document.createElement('small'); note.className = 'debt-secondary'; note.textContent = debt.note; person.append(note); }
+    const due = document.createElement('div'); due.className = 'debt-person';
+    due.append(debtStatus(debt));
+    const dueDate = document.createElement('small'); dueDate.className = 'debt-secondary';
+    dueDate.textContent = debt.dueAt ? `${debtText('due')}: ${formatDebtDate(debt.dueAt)}` : debtText('noDue'); due.append(dueDate);
+    const row = document.createElement('tr');
+    const personCell = document.createElement('td'); personCell.append(person);
+    const originalCell = makeDebtCell(money(debt.amountMinor), 'debt-amount');
+    const paidCell = makeDebtCell(money(debt.paidMinor), 'debt-amount debt-paid');
+    const remainingCell = makeDebtCell(money(debt.remainingMinor), 'debt-amount remaining');
+    const dueCell = document.createElement('td'); dueCell.append(due);
+    const actionsCell = document.createElement('td'); actionsCell.append(debtActionControls(debt));
+    row.append(personCell, originalCell, paidCell, remainingCell, dueCell, actionsCell); rows.append(row);
+
+    const card = document.createElement('article'); card.className = 'debt-mobile-card';
+    const cardHead = document.createElement('div'); cardHead.className = 'debt-mobile-card-head';
+    cardHead.append(person.cloneNode(true), debtStatus(debt));
+    const values = document.createElement('div'); values.className = 'debt-mobile-card-grid';
+    for (const [label, value, extraClass] of [
+      [dashboardLocale() === 'en' ? 'Original' : dashboardLocale() === 'fr' ? 'Montant initial' : 'الأصل', money(debt.amountMinor), ''],
+      [dashboardLocale() === 'en' ? 'Paid' : dashboardLocale() === 'fr' ? 'Payé' : 'المسدّد', money(debt.paidMinor), 'debt-paid'],
+      [dashboardLocale() === 'en' ? 'Remaining' : dashboardLocale() === 'fr' ? 'Restant' : 'المتبقي', money(debt.remainingMinor), 'remaining'],
+      [debtText('due'), debt.dueAt ? formatDebtDate(debt.dueAt) : debtText('noDue'), ''],
+    ]) {
+      const entry = document.createElement('div'), caption = document.createElement('span'), amount = document.createElement('strong');
+      caption.textContent = label; amount.textContent = value; if (extraClass) amount.className = extraClass; entry.append(caption, amount); values.append(entry);
+    }
+    card.append(cardHead, values, debtActionControls(debt)); cards.append(card);
+  }
+}
+async function loadMerchantDebts() {
+  $('#debtsListStatus').textContent = debtText('loading');
+  if (offlineMode || !navigator.onLine) {
+    $('#debtsListStatus').textContent = debtText('offline');
+    return;
+  }
+  try {
+    const response = await request('/api/merchant/debts');
+    if (!response.ok) throw new Error('debts_unavailable');
+    const result = await response.json();
+    merchantDebts = Array.isArray(result.debts) ? result.debts : [];
+    renderMerchantDebts();
+    $('#debtsListStatus').textContent = '';
+  } catch {
+    $('#debtsListStatus').textContent = debtText('loadError');
+  }
+}
 function selectView(view) {
   currentView = view;
   window.scrollTo(0, 0);
   const sectionView = view === 'products' ? 'inventory' : view;
   for (const section of document.querySelectorAll('.view-section')) section.hidden = section.id !== `${sectionView}View`;
   for (const button of document.querySelectorAll('.nav-item')) button.classList.toggle('active', button.dataset.view === view);
-  const labels = { overview: 'نظرة عامة', sale: 'تسجيل عملية', history: 'سجل المبيعات', analytics: 'التقارير والتحليلات', products: 'المنتجات والأسعار', purchases: 'المشتريات والمخزون', agent: 'وكيل سير' };
+  const labels = { overview: 'نظرة عامة', sale: 'تسجيل عملية', history: 'سجل المبيعات', debts: 'الديون المستحقة', analytics: 'التقارير والتحليلات', products: 'المنتجات والأسعار', purchases: 'المشتريات والمخزون', agent: 'وكيل سير' };
   $('#crumbView').textContent = labels[view] || labels.overview;
   $('#merchantSidebar').classList.remove('open'); $('#mobileBackdrop').hidden = true;
   if (view === 'agent') $('#agentMessage').focus();
   if (view === 'analytics') void loadAnalyticsRange(selectedAnalyticsRange);
+  if (view === 'debts') void loadMerchantDebts();
   if (view === 'purchases' && !$('#posPurchaseMode').hidden) setOperationType();
 }
 let workspaceSales = [];
@@ -1802,6 +2077,13 @@ function setTodaySummary(summary = {}, delta = {}) {
   $('#metricTodayCount').textContent = `${approximate ? '≈ ' : ''}${new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 0 }).format(value('today_sales_count'))}`;
   $('#metricTodayProfit').textContent = `${approximate ? '≈ ' : ''}${money(value('today_gross_profit_minor'))}`;
   $('#metricLowStock').textContent = String(workspaceServerStats?.low_stock_count || 0);
+  const totalApproximate = Boolean(delta.allTimeApproximate);
+  $('#analyticsRevenue').textContent = `${totalApproximate ? '≈ ' : ''}${money(value('sales_total_minor'))}`;
+  $('#analyticsPurchases').textContent = money(value('purchase_total_minor'));
+  const completedSales = Number(summary.completed_sales || 0) + Number(delta.completed_sales || 0);
+  $('#analyticsAverage').textContent = money(completedSales > 0 ? Math.round(value('sales_total_minor') / completedSales) : 0);
+  $('#analyticsProducts').textContent = new Intl.NumberFormat(dashboardLocale(), { maximumFractionDigits: 0 })
+    .format(Number(workspaceServerStats?.product_count || 0));
 }
 async function loadOverview() {
   try {
@@ -1862,7 +2144,7 @@ function addChatMessage(text, who = 'assistant') {
   const welcome = $('#agentWelcome');
   if (welcome) welcome.hidden = true;
   const wrapper = document.createElement('div'); wrapper.className = `agent-message agent-${who}`;
-  if (who === 'assistant') { const avatar = document.createElement('span'); avatar.className = 'agent-avatar'; avatar.textContent = '✳'; wrapper.append(avatar); }
+  if (who === 'assistant') { const avatar = document.createElement('span'); avatar.className = 'agent-avatar'; avatar.textContent = '✳︎'; wrapper.append(avatar); }
   const bubble = document.createElement('p'); bubble.textContent = text; wrapper.append(bubble);
   $('#agentConversation').append(wrapper); scrollAgentConversationToLatest();
   return wrapper;
@@ -1876,7 +2158,7 @@ function addThinkingMessage() {
   const stages = [
     { icon: '⌕', text: 'أفهم طلبك…' },
     { icon: '◌', text: 'أراجع سياق المحادثة…' },
-    { icon: '✦', text: 'أجهّز الرد…' },
+    { icon: '✦︎', text: 'أجهّز الرد…' },
   ];
   let stageIndex = 0;
   const renderStage = () => {
@@ -2006,6 +2288,12 @@ function prepareAudioDraft(blob, recordedSeconds = null, durationSource = 'elaps
 }
 function actionProductName(productId) { return workspaceProducts.find(product => product.product_id === productId)?.name || 'منتج'; }
 function actionLabel(action) {
+  if (action.type === 'record_debt') {
+    const name = action.debtorName || '';
+    return dashboardLocale() === 'en' ? `Record a debt for “${name}”`
+      : dashboardLocale() === 'fr' ? `Enregistrer une dette pour « ${name} »`
+        : `تسجيل دين للزبون «${name}»`;
+  }
   const labels = { create_product: `إضافة المنتج «${action.name || ''}»`, create_product_and_purchase: `إضافة «${action.name || ''}» وتسجيل شرائه`, adjust_stock: `تعديل مخزون «${actionProductName(action.productId)}»`,
     update_product: `تعديل بيانات «${actionProductName(action.productId)}»`, archive_product: `أرشفة «${actionProductName(action.productId)}»`,
     record_sale: 'تسجيل عملية بيع', record_purchase: 'تسجيل عملية شراء', update_store_settings: 'تعديل بيانات النشاط',
@@ -2014,6 +2302,13 @@ function actionLabel(action) {
   return labels[action.type] || 'إجراء على لوحة النشاط';
 }
 function actionDetails(action) {
+  if (action.type === 'record_debt') {
+    const amount = money(action.amountMinor);
+    const due = action.dueAt ? ` · ${window.MerchantI18n?.locale === 'en' ? 'due' : window.MerchantI18n?.locale === 'fr' ? 'échéance' : 'الاستحقاق'} ${formatDebtDate(action.dueAt)}` : '';
+    return dashboardLocale() === 'en' ? `New customer debt · ${amount}${due} · Nothing is recorded until you confirm.`
+      : dashboardLocale() === 'fr' ? `Nouvelle dette client · ${amount}${due} · Rien ne sera enregistré sans votre confirmation.`
+        : `دين زبون جديد · ${amount}${due} · لن يُسجّل حتى توافق.`;
+  }
   if (action.type === 'create_product_and_purchase') return `شراء ${Number(action.quantity || 0)} وحدة بتكلفة ${money(action.unitCostMinor)} للوحدة · سعر التجزئة ${money(action.retailPriceMinor)}${action.wholesalePriceMinor == null ? '' : ` · سعر الجملة ${money(action.wholesalePriceMinor)}`} · سيُضاف المنتج والمشتريات والمخزون معاً بعد موافقتك.`;
   if (action.type === 'create_product') return `${action.stock || 0} وحدة · سعر البيع ${money(action.retailPriceMinor)} · لن يضاف حتى توافق.`;
   if (action.type === 'adjust_stock') return `${Number(action.delta) > 0 ? '+' : ''}${action.delta} وحدة · لن يتغير المخزون حتى توافق.`;
@@ -2138,6 +2433,7 @@ async function submitSettingsPassword(button) {
   finally { button.disabled = false; }
 }
 function openActionDialog(action, actionCard = null) {
+  if (actionSubmitInProgress) return;
   pendingAction = action;
   pendingActionCard = actionCard;
   $('#actionSourceLabel').textContent = action.source === 'agent' ? 'اقتراح من وكيل سير'
@@ -2174,6 +2470,12 @@ function openActionDialog(action, actionCard = null) {
     addField('retailPrice', 'سعر البيع بالدينار', (Number(action.retailPriceMinor || 0) / 100).toFixed(2), 'number', true);
     addField('wholesalePrice', 'سعر الجملة بالدينار (اختياري)', action.wholesalePriceMinor == null ? '' : (Number(action.wholesalePriceMinor) / 100).toFixed(2), 'number');
     addField('costPrice', 'تكلفة الشراء بالدينار (اختياري)', action.costPriceMinor == null ? '' : (Number(action.costPriceMinor) / 100).toFixed(2), 'number');
+  } else if (action.type === 'record_debt') {
+    addField('debtorName', 'اسم الزبون', action.debtorName || '', 'text', true);
+    addField('debtorPhone', 'رقم هاتف الزبون (اختياري)', action.debtorPhone || '');
+    addField('amountDzd', 'قيمة الدين بالدينار', (Number(action.amountMinor || 0) / 100).toFixed(2), 'number', true);
+    addField('dueAt', 'تاريخ الاستحقاق (اختياري)', action.dueAt || '', 'date');
+    addField('note', 'ملاحظة (اختيارية)', action.note || '');
   } else if (action.type === 'update_store_settings') {
     if (action.displayName !== undefined) addField('displayName', 'اسم النشاط', action.displayName, 'text', true);
     if (action.source !== 'agent') appendPasswordSettings(fields);
@@ -2207,6 +2509,12 @@ function openActionDialog(action, actionCard = null) {
   $('#productDialog').showModal();
 }
 function actionCompletionText(action, result) {
+  if (action.type === 'record_debt') {
+    const due = action.dueAt ? ` · ${window.MerchantI18n?.locale === 'en' ? 'due' : window.MerchantI18n?.locale === 'fr' ? 'échéance' : 'الاستحقاق'} ${formatDebtDate(action.dueAt)}` : '';
+    return dashboardLocale() === 'en' ? `Recorded the customer debt after your confirmation: ${money(action.amountMinor)}${due}. Reference ${String(result.debtId || '').slice(0, 8)}.`
+      : dashboardLocale() === 'fr' ? `Dette client enregistrée après votre accord : ${money(action.amountMinor)}${due}. Référence ${String(result.debtId || '').slice(0, 8)}.`
+        : `تم تسجيل دين الزبون بعد موافقتك: ${money(action.amountMinor)}${due}. رقم السجل ${String(result.debtId || '').slice(0, 8)}.`;
+  }
   if (action.type === 'create_product_and_purchase') {
     const total = Number(action.quantity) * Number(action.unitCostMinor);
     return `اكتمل التنفيذ: أُضيف المنتج «${action.name}» وسُجل شراء ${action.quantity} وحدة. إجمالي الشراء ${money(total)}، ورصيد المخزون الآن ${action.quantity}. رقم الفاتورة ${String(result.purchaseId || '').slice(0, 8)}.`;
@@ -2241,12 +2549,15 @@ function addCompletionMessage(message) {
 }
 async function applyAction(event) {
   event.preventDefault();
-  if (!pendingAction) return;
+  if (actionSubmitInProgress || !pendingAction) return;
   const values = Object.fromEntries(new FormData(event.currentTarget));
   let action;
   if (pendingAction.type === 'update_store_settings') {
     action = { type: pendingAction.type };
     if (pendingAction.displayName !== undefined) action.displayName = values.displayName;
+  } else if (pendingAction.type === 'record_debt') {
+    action = { type: 'record_debt', debtorName: values.debtorName, debtorPhone: values.debtorPhone,
+      amountMinor: Math.round(Number(values.amountDzd) * 100), dueAt: values.dueAt || null, note: values.note };
   } else if (pendingAction.type === 'create_product_and_purchase') {
     action = { type: pendingAction.type, name: values.name, description: values.description, sku: values.sku,
       unitCode: values.unitCode, quantity: Number(values.quantity), unitCostMinor: Math.round(Number(values.unitCost) * 100),
@@ -2278,23 +2589,42 @@ async function applyAction(event) {
   } else if (pendingAction.type === 'void_sale' || pendingAction.type === 'void_purchase') {
     action = { type: pendingAction.type, recordId: pendingAction.recordId };
   } else action = { type: pendingAction.type, productId: pendingAction.productId };
+  if (offlineMode && action.type === 'record_debt') {
+    $('#actionError').hidden = false;
+    $('#actionError').textContent = debtText('offline');
+    return;
+  }
   if (offlineMode && action.type === 'update_store_settings') {
     $('#actionError').hidden = false;
     $('#actionError').textContent = 'إعدادات المتجر الحساسة تحتاج اتصالاً آمناً. لم يُنفّذ أي تغيير.';
     return;
   }
+  if (actionSubmitInProgress) return;
+  actionSubmitInProgress = true;
+  const submitButton = $('#productForm button[type="submit"]');
+  const dialogButtons = [submitButton, $('#dialogClose'), $('#actionCancel')].filter(Boolean);
+  dialogButtons.forEach(button => { button.disabled = true; });
+  $('#productDialog').setAttribute('aria-busy', 'true');
   try {
     let result;
     if (action.type === 'record_sale' || action.type === 'record_purchase') {
-      const invoiceId = pendingAction.outboxInvoiceId || crypto.randomUUID();
-      pendingAction.outboxInvoiceId = invoiceId;
-      await enqueueInvoiceForSync(action, invoiceId);
-      const syncResult = await syncInvoiceOutbox();
-      const outbox = await readInvoiceOutbox();
-      const stillQueued = outbox.invoices.some(invoice => invoice.invoiceId === invoiceId);
-      result = { recordId: invoiceId, queued: stillQueued, blocked: stillQueued && Boolean(outbox.activeBatch?.blocked) };
-      if (result.queued) { await refreshWorkspaceProductProjection(); await mergePendingInvoiceRecords(); }
-      if (syncResult.state === 'blocked' && result.blocked) $('#actionError').textContent = outboxCopy[outboxLocale()].blockedError;
+      if (!offlineMode && navigator.onLine) {
+        const invoiceId = pendingAction.cloudInvoiceId || (pendingAction.cloudInvoiceId = crypto.randomUUID());
+        const cloudResult = await submitInvoiceToCloud(action, invoiceId, pendingAction);
+        result = { recordId: invoiceId, queued: false, blocked: false, cloudConfirmed: true, revision: cloudResult.revision };
+      } else {
+        const invoiceId = pendingAction.outboxInvoiceId || (pendingAction.outboxInvoiceId = crypto.randomUUID());
+        await enqueueInvoiceForSync(action, invoiceId);
+        const syncResult = await syncInvoiceOutbox();
+        const outbox = await readInvoiceOutbox();
+        const stillQueued = outbox.invoices.some(invoice => invoice.invoiceId === invoiceId);
+        result = { recordId: invoiceId, queued: stillQueued, blocked: stillQueued && Boolean(outbox.activeBatch?.blocked) };
+        if (result.queued) { await refreshWorkspaceProductProjection(); await mergePendingInvoiceRecords(); }
+        if (syncResult.state === 'blocked' && result.blocked) $('#actionError').textContent = outboxCopy[outboxLocale()].blockedError;
+      }
+    } else if (['void_sale', 'void_purchase'].includes(action.type) && !offlineMode && navigator.onLine) {
+      const cloudResult = await submitMerchantActionToCloud(action, pendingAction);
+      result = { ...cloudResult, queued: false, blocked: false, cloudConfirmed: true };
     } else if (['create_product', 'create_product_and_purchase', 'update_product', 'archive_product', 'adjust_stock', 'void_sale', 'void_purchase'].includes(action.type)) {
       if (action.type === 'create_product' || action.type === 'create_product_and_purchase') {
         action.productId = pendingAction.outboxProductId || (pendingAction.outboxProductId = crypto.randomUUID());
@@ -2309,6 +2639,7 @@ async function applyAction(event) {
       result = { actionId, queued: Boolean(queuedAction), blocked: queuedAction?.state === 'blocked' };
       if (syncResult.state === 'blocked' && result.blocked) $('#actionError').textContent = 'تعذر اعتماد الإجراء بسبب تعارض في بيانات الخادم. راجعه قبل إعادة الإرسال.';
     } else {
+      if (action.type === 'record_debt') action.requestId = pendingAction.debtRequestId || (pendingAction.debtRequestId = crypto.randomUUID());
       const response = await request('/api/merchant/agent/action', { method: 'POST', body: { action } });
       result = await response.json();
       if (!response.ok) { $('#actionError').hidden = false; $('#actionError').textContent = result.error === 'stock_conflict' ? 'تغيّر المخزون قبل تنفيذ الطلب أو أن الكمية المتاحة غير كافية. حدّث البيانات وراجع الإجراء.' : 'لم يتم تنفيذ التغيير. راجع المدخلات وحاول مجدداً.'; return; }
@@ -2318,9 +2649,11 @@ async function applyAction(event) {
     $('#productDialog').close(); pendingAction = null; pendingActionCard = null;
     const confirmationText = result.queued ? (result.blocked ? outboxCopy[outboxLocale()].blockedError
       : ['record_sale', 'record_purchase'].includes(action.type) ? outboxCopy[outboxLocale()].queued : outboxCopy[outboxLocale()].queuedAction)
-      : 'تم حفظ التغيير بنجاح.';
+      : ['void_sale', 'void_purchase'].includes(action.type) ? 'أكّد الخادم إلغاء الفاتورة وتحديث أثرها على المخزون.'
+        : 'تم حفظ التغيير بنجاح.';
     toast(confirmationText, Boolean(result.blocked));
     await loadOverview();
+    if (completedAction.type === 'record_debt') await loadMerchantDebts();
     if (completedCard) completeActionCard(completedCard, result.queued);
     if (completedAction.source === 'agent') addCompletionMessage(result.queued ? confirmationText : actionCompletionText(completedAction, result));
     if (completedAction.source === 'pos_sale') {
@@ -2336,6 +2669,41 @@ async function applyAction(event) {
       updateOperationTotal();
     }
   } catch (error) {
+    if (error?.message === 'invoice_cloud_session_expired') {
+      $('#productDialog').close(); pendingAction = null; pendingActionCard = null;
+      showLogin('انتهت الجلسة السحابية قبل تأكيد المبيعة. سجّل الدخول مجدداً؛ لم نحفظها كعملية محلية.');
+      return;
+    }
+    if (error?.message === 'invoice_cloud_status_unknown' || error?.message === 'invoice_revision_conflict'
+      || error?.message?.startsWith('invoice_cloud_rejected:')) {
+      const code = error.message.startsWith('invoice_cloud_rejected:') ? error.message.slice('invoice_cloud_rejected:'.length) : error.message;
+      $('#actionError').hidden = false;
+      $('#actionError').textContent = code === 'invoice_cloud_status_unknown'
+        ? 'تعذّر تأكيد نتيجة الخادم. لم نحفظ المبيعة محلياً؛ تحقّق من سجل المبيعات قبل إعادة المحاولة.'
+        : code === 'invoice_revision_conflict'
+          ? 'تغيّرت بيانات المتجر أثناء التسجيل. حدّث الصفحة وراجع سجل المبيعات والمخزون قبل المحاولة مجدداً.'
+          : invoiceCloudRejectionMessage(code);
+      return;
+    }
+    if (error?.message === 'merchant_action_cloud_session_expired') {
+      $('#productDialog').close(); pendingAction = null; pendingActionCard = null;
+      showLogin('انتهت الجلسة السحابية قبل تأكيد الإلغاء. سجّل الدخول مجدداً؛ لم نحفظ الإلغاء محلياً.');
+      return;
+    }
+    if (error?.message === 'merchant_action_cloud_status_unknown' || error?.message === 'merchant_action_revision_conflict'
+      || error?.message?.startsWith('merchant_action_cloud_rejected:')) {
+      const code = error.message.startsWith('merchant_action_cloud_rejected:')
+        ? error.message.slice('merchant_action_cloud_rejected:'.length) : error.message;
+      $('#actionError').hidden = false;
+      $('#actionError').textContent = code === 'merchant_action_cloud_status_unknown'
+        ? 'تعذّر تأكيد نتيجة الخادم. لم نحفظ الإلغاء محلياً؛ تحقق من حالة الفاتورة قبل إعادة المحاولة. ستُعاد المحاولة بنفس المعرّف لمنع التكرار.'
+        : code === 'merchant_action_revision_conflict'
+          ? 'تغيّرت بيانات السحابة أثناء الإلغاء. لم يُحفظ محلياً؛ حدّث سجل الفواتير وتحقق من حالتها قبل المحاولة مجدداً.'
+          : code === 'stock_conflict'
+            ? 'تعذّر إلغاء الفاتورة لأن المخزون تغيّر ولا يمكن عكس أثرها بأمان. لم يُحفظ الإلغاء محلياً.'
+            : 'رفض الخادم إلغاء الفاتورة. لم يُحفظ الإلغاء محلياً؛ حدّث السجل وتحقق من حالة الفاتورة.';
+      return;
+    }
     if (['local_encryption_locked', 'local_encryption_migration_required'].includes(error?.message)) {
       $('#productDialog').close(); pendingAction = null; pendingActionCard = null;
       showLogin('يلزم تسجيل الدخول بكلمة مرور الحساب لتفعيل التشفير المحلي. لم يُؤكَّد هذا التغيير؛ بعد الدخول راجع قائمة العمليات قبل إعادة إدخاله.');
@@ -2345,6 +2713,10 @@ async function applyAction(event) {
     $('#actionError').textContent = error?.message?.startsWith('indexeddb_') || error?.message === 'merchant_store_unavailable'
       ? outboxCopy[outboxLocale()].unavailable
       : 'تعذّر الاتصال أو الحفظ محلياً. لم يتم تأكيد تنفيذ التغيير.';
+  } finally {
+    actionSubmitInProgress = false;
+    dialogButtons.forEach(button => { button.disabled = false; });
+    $('#productDialog').removeAttribute('aria-busy');
   }
 }
 async function startVoice() {
@@ -2559,8 +2931,9 @@ $('#operationForm').addEventListener('submit', event => {
     if (type === 'record_purchase') action.supplierName = $('#supplierField input').value.trim() || defaultSupplierName();
     openActionDialog(action);
 });
-$('#dialogClose').addEventListener('click', () => $('#productDialog').close());
-$('#actionCancel').addEventListener('click', () => $('#productDialog').close());
+$('#productDialog').addEventListener('cancel', event => { if (actionSubmitInProgress) event.preventDefault(); });
+$('#dialogClose').addEventListener('click', () => { if (!actionSubmitInProgress) $('#productDialog').close(); });
+$('#actionCancel').addEventListener('click', () => { if (!actionSubmitInProgress) $('#productDialog').close(); });
 $('#localDataUnlockButton').addEventListener('click', async () => {
   $('#merchantApp').hidden = true; $('#authScreen').hidden = false;
   $('#merchantLoginForm').hidden = true; $('#offlineUnlockForm').hidden = true;
@@ -2594,6 +2967,59 @@ $('#logoutButton').addEventListener('click', async () => {
   csrfToken = ''; location.reload();
 });
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => selectView(button.dataset.view)));
+$('#debtsRefreshButton').addEventListener('click', () => void loadMerchantDebts());
+$('#debtCreateForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector('button[type="submit"]');
+  const amountMinor = parseDzdInput(form.elements.amountDzd.value);
+  if (!amountMinor) return toast(debtText('invalidAmount'), true);
+  if (offlineMode || !navigator.onLine) return toast(debtText('offline'), true);
+  submit.disabled = true;
+  $('#debtFormStatus').textContent = debtText('saving');
+  try {
+    const response = await request('/api/merchant/debts', { method: 'POST', body: {
+      requestId: crypto.randomUUID(), debtorName: form.elements.debtorName.value.trim(),
+      debtorPhone: form.elements.debtorPhone.value.trim(), amountMinor,
+      dueAt: form.elements.dueAt.value || '', note: form.elements.note.value.trim(),
+    } });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'debt_create_failed');
+    form.reset();
+    $('#debtFormStatus').textContent = debtText('saved');
+    await loadMerchantDebts();
+  } catch (error) {
+    $('#debtFormStatus').textContent = error.message === 'idempotency_key_reused' ? debtText('idempotency') : debtText('requestError');
+  } finally { submit.disabled = false; }
+});
+$('#debtPaymentForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector('button[type="submit"]');
+  const amountMinor = parseDzdInput(form.elements.amountDzd.value);
+  if (!amountMinor) { $('#debtPaymentError').textContent = debtText('invalidAmount'); $('#debtPaymentError').hidden = false; return; }
+  if (offlineMode || !navigator.onLine) { $('#debtPaymentError').textContent = debtText('offline'); $('#debtPaymentError').hidden = false; return; }
+  const debtId = form.elements.debtId.value;
+  submit.disabled = true;
+  $('#debtPaymentError').hidden = true;
+  try {
+    const response = await request(`/api/merchant/debts/${encodeURIComponent(debtId)}/payments`, { method: 'POST', body: {
+      requestId: crypto.randomUUID(), amountMinor,
+    } });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'debt_payment_failed');
+    $('#debtPaymentDialog').close();
+    form.reset();
+    await loadMerchantDebts();
+    toast(debtText('paymentSaved'));
+  } catch (error) {
+    $('#debtPaymentError').textContent = error.message === 'payment_exceeds_balance' ? debtText('paymentConflict')
+      : error.message === 'idempotency_key_reused' ? debtText('idempotency') : debtText('requestError');
+    $('#debtPaymentError').hidden = false;
+  } finally { submit.disabled = false; }
+});
+$('#debtPaymentClose').addEventListener('click', () => $('#debtPaymentDialog').close());
+$('#debtPaymentCancel').addEventListener('click', () => $('#debtPaymentDialog').close());
 document.querySelectorAll('.record-pager [data-page-direction]').forEach(button => button.addEventListener('click', () => {
   const pager = button.closest('.record-pager');
   const table = pager.dataset.table;
@@ -2603,6 +3029,7 @@ document.querySelectorAll('.record-pager [data-page-direction]').forEach(button 
 }));
 window.addEventListener('merchant:languagechange', () => {
   if (!$('#merchantApp').hidden) void loadOverview();
+  if (currentView === 'debts') renderMerchantDebts();
   void updateInvoiceOutboxStatus();
 });
 document.querySelectorAll('[data-analytics-range]').forEach(button => button.addEventListener('click', () => void loadAnalyticsRange(button.dataset.analyticsRange)));

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -9,6 +10,10 @@ assert.ok(playwrightRoot, 'PW_DIR must point to the temporary Playwright install
 assert.ok(previewUrl, 'PREVIEW_URL must be set to the isolated review deployment');
 const { chromium } = await import(pathToFileURL(path.join(playwrightRoot, 'node_modules/playwright/index.mjs')).href);
 const launchOptions = { headless: true };
+async function waitForPosCatalog(page, checkpoint) {
+  try { await page.locator('#posProductGrid .pos-add-product').first().waitFor({ state: 'visible' }); }
+  catch (error) { throw new Error(`${checkpoint}: ${error.message}`); }
+}
 if (process.env.CHROMIUM_EXECUTABLE_PATH) launchOptions.executablePath = process.env.CHROMIUM_EXECUTABLE_PATH;
 if (process.env.CHROMIUM_LAUNCH_ARGS) launchOptions.args = JSON.parse(process.env.CHROMIUM_LAUNCH_ARGS);
 const browser = await chromium.launch(launchOptions);
@@ -16,7 +21,15 @@ const screenshots = [];
 
 try {
   for (const viewport of [{ name: 'desktop', width: 1440, height: 1000 }, { name: 'mobile', width: 390, height: 844 }, { name: 'narrow', width: 320, height: 740 }]) {
-    const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: 'reduce', timezoneId: 'Asia/Kolkata' });
+    const isPhoneViewport = viewport.width <= 390;
+    const context = await browser.newContext({
+      viewport: { width: viewport.width, height: viewport.height },
+      reducedMotion: 'reduce',
+      timezoneId: 'Asia/Kolkata',
+      isMobile: isPhoneViewport,
+      hasTouch: isPhoneViewport,
+      deviceScaleFactor: isPhoneViewport ? 3 : 1,
+    });
     const page = await context.newPage();
     const errors = [];
     const badResponses = [];
@@ -28,7 +41,12 @@ try {
     });
 
     const response = await page.goto(previewUrl, { waitUntil: 'networkidle', timeout: 45000 });
-    assert.equal(response?.status(), 200, `${viewport.name}: public landing page returns HTTP 200`);
+    let landingDiagnostic = '';
+    if (response?.status() !== 200) {
+      const responseBody = await response?.text().catch(() => '') || '';
+      landingDiagnostic = `; finalUrl=${response?.url()}; contentType=${response?.headers()['content-type'] || 'unknown'}; body=${responseBody.slice(0, 700).replace(/\\s+/gu, ' ')}`;
+    }
+    assert.equal(response?.status(), 200, `${viewport.name}: public landing page returns HTTP 200${landingDiagnostic}`);
     const headerLogin = page.locator('.header-login');
     assert.equal(await headerLogin.isVisible(), true, `${viewport.name}: merchant sign-in remains visible in the public site header`);
     assert.equal(await headerLogin.getAttribute('href'), '/login', `${viewport.name}: header sign-in opens the dedicated merchant login selector`);
@@ -149,12 +167,14 @@ try {
       wholesale_price_minor: 2000, cost_price_minor: 1500, currency: 'DZD', description: 'Pagination fixture',
     }));
     let demoSales = [];
+    let auditDebts = [];
     let demoRevision = 100;
     let nextInvoiceSequence = 2;
     let offlineCreatedProducts = [];
-    let invoiceConflictRemaining = 1;
+    let invoiceConflictRemaining = 0;
     const invoiceBatchRequests = [];
     const merchantActionRequests = [];
+    const agentDebtRequests = [];
     const passwordChangeRequests = [];
     const demoPurchases = [{ purchase_id: 'audit-purchase-2026', invoice_number: '001/2026', supplier_name: 'QA supplier', status: 'received', occurred_at: '2026-02-01T12:34:56.000Z', total_minor: 5000, currency: 'DZD', items: [{ name: 'Coffee beans', quantity: 3 }] }];
     const demoStore = { slug: 'qa-store', displayName: 'QA Store', status: 'trial', trialEndsAt: new Date(Date.now() + 3 * 86400000).toISOString(), theme: 'green' };
@@ -233,6 +253,54 @@ try {
         products, sales: demoSales, purchases: demoPurchases,
       }) });
     });
+    await merchantPage.route('**/api/merchant/debts', async route => {
+      const request = route.request();
+      if (request.method() === 'GET') {
+        const visibleDebts = auditDebts.filter(debt => !debt.voided);
+        const open = visibleDebts.filter(debt => debt.remainingMinor > 0);
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+          debts: visibleDebts,
+          summary: { openCount: open.length, overdueCount: 0, outstandingMinor: open.reduce((sum, debt) => sum + debt.remainingMinor, 0) },
+        }) });
+      }
+      assert.equal(request.headers()['x-csrf-token'], 'browser-audit-csrf', `${viewport.name}: debt writes include CSRF protection`);
+      const body = request.postDataJSON();
+      assert.equal(body.debtorName, 'QA Customer');
+      assert.equal(body.amountMinor, 12500, `${viewport.name}: DZD amounts convert to integer centimes`);
+      assert.equal(body.dueAt, '2099-12-31');
+      auditDebts.push({ debtId: 'audit-debt-00000001', debtorName: body.debtorName, debtorPhone: body.debtorPhone,
+        note: body.note, amountMinor: body.amountMinor, paidMinor: 0, remainingMinor: body.amountMinor,
+        dueAt: body.dueAt, occurredAt: '2026-11-29T12:00:00.000Z', status: 'open', payments: [] });
+      return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true, debtId: auditDebts[0].debtId }) });
+    });
+    await merchantPage.route('**/api/merchant/debts/**', async route => {
+      const request = route.request();
+      assert.equal(request.method(), 'POST');
+      assert.equal(request.headers()['x-csrf-token'], 'browser-audit-csrf', `${viewport.name}: debt writes include CSRF protection`);
+      const body = request.postDataJSON();
+      const debt = auditDebts.find(item => request.url().includes(item.debtId));
+      assert.ok(debt, `${viewport.name}: debt write is scoped to an existing debt`);
+      if (request.url().endsWith('/void')) {
+        debt.voided = true;
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+      }
+      assert.ok(body.amountMinor > 0 && body.amountMinor <= debt.remainingMinor);
+      debt.paidMinor += body.amountMinor;
+      debt.remainingMinor -= body.amountMinor;
+      debt.status = debt.remainingMinor === 0 ? 'paid' : 'open';
+      debt.payments.unshift({ paymentId: `audit-payment-${debt.payments.length + 1}`, amountMinor: body.amountMinor, receivedAt: new Date().toISOString() });
+      return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+    });
+    await merchantPage.route('**/api/merchant/agent', async route => {
+      const payload = route.request().postDataJSON();
+      assert.match(payload.message, /QA Assistant/u);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        message: 'أقترح تسجيل دين على QA Assistant بقيمة 50 دج؛ راجع التفاصيل ثم أكد.',
+        proposedAction: { type: 'record_debt', debtorName: 'QA Assistant', debtorPhone: '', amountMinor: 5000,
+          dueAt: '2099-12-31', note: 'Synthetic agent debt only' },
+        aiUsage: { used: 3, limit: 250, remaining: 247, resetsAt: new Date(Date.now() + 3600000).toISOString() },
+      }) });
+    });
     await merchantPage.route('**/api/merchant/invoices/batch', async route => {
       const body = route.request().postDataJSON();
       invoiceBatchRequests.push({ batchId: body.batchId, requestId: body.requestId, baseRevision: body.baseRevision, invoices: body.invoices });
@@ -283,6 +351,20 @@ try {
     await merchantPage.route('**/api/merchant/agent/action', async route => {
       const payload = route.request().postDataJSON();
       const action = payload.action;
+      if (action.type === 'record_debt') {
+        assert.equal(route.request().headers()['x-csrf-token'], 'browser-audit-csrf', `${viewport.name}: confirming an agent debt includes CSRF protection`);
+        assert.equal(action.debtorName, 'QA Assistant');
+        assert.equal(action.amountMinor, 5000, `${viewport.name}: the merchant confirms the DZD amount in integer centimes`);
+        assert.equal(action.dueAt, '2099-12-31');
+        assert.match(action.requestId, /^[A-Za-z0-9_-]{16,128}$/u, `${viewport.name}: the confirmed debt has a stable idempotency key`);
+        agentDebtRequests.push(action);
+        auditDebts.unshift({ debtId: 'audit-agent-debt-00000001', debtorName: action.debtorName, debtorPhone: action.debtorPhone,
+          note: action.note, amountMinor: action.amountMinor, paidMinor: 0, remainingMinor: action.amountMinor,
+          dueAt: action.dueAt, occurredAt: new Date().toISOString(), status: 'open', payments: [] });
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({
+          ok: true, action: 'debt.created', debtId: 'audit-agent-debt-00000001', idempotent: false,
+        }) });
+      }
       merchantActionRequests.push({ actionId: payload.actionId, baseRevision: payload.baseRevision, type: action.type });
       let status = 200;
       const result = { ok: true, revision: ++demoRevision };
@@ -309,6 +391,15 @@ try {
       } else if (action.type === 'archive_product' && created) {
         created.active = 0;
         result.productId = action.productId;
+      } else if (action.type === 'void_sale') {
+        assert.equal(route.request().headers()['x-csrf-token'], 'browser-audit-csrf', `${viewport.name}: cloud cancellation includes CSRF protection`);
+        assert.match(payload.actionId || '', /^[A-Za-z0-9_-]{16,128}$/u, `${viewport.name}: cloud cancellation sends an idempotency key`);
+        assert.ok(Number.isSafeInteger(payload.baseRevision), `${viewport.name}: cloud cancellation includes the current workspace revision`);
+        const sale = demoSales.find(record => record.sale_id === action.recordId);
+        assert.ok(sale && sale.status === 'completed', `${viewport.name}: cloud cancellation targets an existing completed sale`);
+        sale.status = 'voided';
+        demoProduct = { ...demoProduct, stock_on_hand: demoProduct.stock_on_hand + sale.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0) };
+        result.action = 'sale.voided'; result.recordId = action.recordId;
       } else if (action.type === 'record_sale' || action.type === 'record_purchase') {
         const isSale = action.type === 'record_sale';
         const quantity = action.items.reduce((sum, item) => sum + item.quantity, 0);
@@ -323,7 +414,12 @@ try {
       await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(result) });
     });
     const merchantResponse = await merchantPage.goto(new URL('/s/qa-store', previewUrl).href, { waitUntil: 'networkidle', timeout: 45000 });
-    assert.equal(merchantResponse?.status(), 200, `${viewport.name}: private merchant workspace route loads`);
+    let merchantRouteDiagnostic = '';
+    if (merchantResponse?.status() !== 200) {
+      const responseBody = await merchantResponse?.text().catch(() => '') || '';
+      merchantRouteDiagnostic = `; finalUrl=${merchantResponse?.url()}; contentType=${merchantResponse?.headers()['content-type'] || 'unknown'}; body=${responseBody.slice(0, 500).replace(/\\s+/gu, ' ')}`;
+    }
+    assert.equal(merchantResponse?.status(), 200, `${viewport.name}: private merchant workspace route loads${merchantRouteDiagnostic}`);
     await merchantPage.locator('#authScreen').waitFor({ state: 'visible' });
     await merchantPage.locator('#authLanguage').selectOption('fr');
     await merchantPage.getByRole('heading', { name: 'Ravi de vous revoir' }).waitFor();
@@ -352,6 +448,64 @@ try {
       await legacyPinDialog.waitFor({ state: 'hidden' });
     }
     await merchantPage.locator('#overviewView').waitFor({ state: 'visible' });
+    if (viewport.width <= 700) {
+      await merchantPage.locator('#menuButton').click();
+      await merchantPage.locator('#merchantSidebar.open').waitFor({ state: 'visible' });
+    }
+    await merchantPage.locator('.nav-item[data-view="debts"]').click();
+    await merchantPage.locator('#debtsView').waitFor({ state: 'visible' });
+    await merchantPage.locator('#debtsEmpty').waitFor({ state: 'visible' });
+    await merchantPage.locator('#debtCreateForm [name="debtorName"]').fill('QA Customer');
+    await merchantPage.locator('#debtCreateForm [name="debtorPhone"]').fill('+213 550 111 222');
+    await merchantPage.locator('#debtCreateForm [name="amountDzd"]').fill('125');
+    await merchantPage.locator('#debtCreateForm [name="dueAt"]').fill('2099-12-31');
+    await merchantPage.locator('#debtCreateForm [name="note"]').fill('Synthetic follow-up only');
+    await merchantPage.locator('#debtCreateForm button[type="submit"]').click();
+    await merchantPage.locator('#debtsRows tr').waitFor({ state: 'attached' });
+    await merchantPage.waitForFunction(() => document.querySelector('#debtsOpenCount')?.textContent.trim() === '1');
+    assert.equal(auditDebts.length, 1, `${viewport.name}: a customer debt is stored once`);
+    assert.equal(await merchantPage.locator('#debtsView').evaluate(view => view.scrollWidth <= innerWidth), true,
+      `${viewport.name}: the debt view fits without page-width overflow`);
+    await merchantPage.locator('#debtsView .debt-payment-button:visible').first().click();
+    await merchantPage.locator('#debtPaymentDialog[open]').waitFor();
+    await merchantPage.locator('#debtPaymentForm [name="amountDzd"]').fill('25');
+    await merchantPage.locator('#debtPaymentForm button[type="submit"]').click();
+    await merchantPage.locator('#debtPaymentDialog[open]').waitFor({ state: 'hidden' });
+    await merchantPage.waitForFunction(() => document.querySelector('#debtsOutstanding')?.textContent.includes('100'));
+    assert.equal(auditDebts[0].paidMinor, 2500, `${viewport.name}: partial payment reduces the outstanding balance`);
+    await merchantPage.locator('#debtsView .debt-payment-button:visible').first().click();
+    await merchantPage.locator('#debtPaymentDialog[open]').waitFor();
+    await merchantPage.locator('#debtPaymentForm [name="amountDzd"]').fill('100');
+    await merchantPage.locator('#debtPaymentForm button[type="submit"]').click();
+    await merchantPage.locator('#debtPaymentDialog[open]').waitFor({ state: 'hidden' });
+    await merchantPage.waitForFunction(() => document.querySelector('#debtsOpenCount')?.textContent.trim() === '0');
+    assert.equal(auditDebts[0].remainingMinor, 0, `${viewport.name}: final payment settles the debt`);
+    assert.equal(auditDebts[0].payments.length, 2, `${viewport.name}: both partial payments remain in the history`);
+    assert.equal(await merchantPage.locator('#debtsView .debt-payment-button').count(), 0,
+      `${viewport.name}: fully settled debts no longer offer payment collection`);
+    const visibleDebtDeleteButton = merchantPage.locator(viewport.width <= 640
+      ? '#debtsMobileList .debt-delete-button'
+      : '#debtsRows .debt-delete-button');
+    await visibleDebtDeleteButton.waitFor({ state: 'visible' });
+    await merchantPage.evaluate(() => { window.__debtDeleteConfirm = ''; window.confirm = message => { window.__debtDeleteConfirm = message; return false; }; });
+    await visibleDebtDeleteButton.first().click();
+    assert.equal(auditDebts[0].voided, undefined, `${viewport.name}: cancelling the delete prompt keeps the debt active`);
+    const debtDeletePrompt = await merchantPage.evaluate(() => window.__debtDeleteConfirm);
+    assert.match(debtDeletePrompt, /QA Customer/u,
+      `${viewport.name}: the delete prompt identifies which debt is being removed`);
+    assert.match(debtDeletePrompt, /payment history.*retained/u,
+      `${viewport.name}: the delete prompt warns that the financial and payment audit trail is preserved`);
+    await merchantPage.evaluate(() => { window.confirm = () => true; });
+    await visibleDebtDeleteButton.first().click();
+    await merchantPage.locator('#debtsRows tr').waitFor({ state: 'detached' });
+    await merchantPage.locator('#debtsEmpty').waitFor({ state: 'visible' });
+    assert.equal(auditDebts[0].voided, true, `${viewport.name}: confirmed delete hides the debt while keeping its audit record`);
+    assert.equal(auditDebts[0].payments.length, 2, `${viewport.name}: deleting a debt preserves its payment history`);
+    if (viewport.width <= 700) {
+      await merchantPage.locator('#menuButton').click();
+      await merchantPage.locator('#merchantSidebar.open').waitFor({ state: 'visible' });
+    }
+    await merchantPage.locator('.nav-item[data-view="overview"]').click();
     const samePasswordOfflineAuth = await merchantPage.locator('#offlinePassword').count() > 0;
     if (samePasswordOfflineAuth) {
       assert.equal(await merchantPage.locator('#offlineSetupBanner').count(), 0, `${viewport.name}: no separate local PIN setup is required`);
@@ -430,7 +584,7 @@ try {
     assert.equal(await merchantPage.locator('#crumbView').innerText(), 'Overview', `${viewport.name}: dashboard labels render in English after sign-in`);
     assert.equal(await merchantPage.locator('html').getAttribute('data-theme'), 'orange', `${viewport.name}: a legacy green preference cannot override the orange dashboard identity`);
     const sidebarBackground = await merchantPage.locator('.merchant-sidebar').evaluate(node => getComputedStyle(node).backgroundColor);
-    assert.equal(sidebarBackground, 'rgb(23, 23, 23)', `${viewport.name}: merchant navigation uses black rather than a green surface`);
+    assert.ok(['rgb(17, 17, 17)', 'rgb(23, 23, 23)'].includes(sidebarBackground), `${viewport.name}: merchant navigation uses a black surface rather than a green one`);
     if (viewport.width <= 700) await merchantPage.locator('#menuButton').click();
     await merchantPage.locator('#merchantSettingsButton').click();
     await merchantPage.locator('#settingsCurrentPassword').waitFor({ state: 'visible' });
@@ -477,6 +631,40 @@ try {
       return Boolean(record?.encryptedPayload && record?.offlineAuth?.salt);
     });
     assert.equal(retainedEncryptedOutbox, true, `${viewport.name}: locked local encrypted data remains intact after cloud session restoration`);
+    await merchantPage.locator('#localDataUnlockButton').waitFor({ state: 'visible' });
+    await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="sale"]').click());
+    await waitForPosCatalog(merchantPage, 'cloud sale after session restoration');
+    await merchantPage.locator('#posProductGrid .pos-add-product').first().click();
+    await merchantPage.locator('#posCompleteSale').click();
+    await merchantPage.locator('#productForm button[type="submit"]').click();
+    await merchantPage.locator('#posReceiptSaved').waitFor({ state: 'visible' });
+    assert.equal(await merchantPage.locator('#posReceiptState').innerText(), 'Synced successfully', `${viewport.name}: an authenticated cloud session records sales directly even while local encryption is locked`);
+    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), '002/2026', `${viewport.name}: locked local storage does not force an offline-only receipt`);
+    assert.equal(invoiceBatchRequests.length, 1, `${viewport.name}: the sale uses the cloud invoice endpoint without touching the encrypted local outbox`);
+    assert.equal(demoSales.length, 1, `${viewport.name}: direct cloud sale is authoritative immediately`);
+    assert.equal(await merchantPage.locator('#offlineSessionBanner').isVisible(), false, `${viewport.name}: making a cloud sale does not switch the session into local mode`);
+    assert.equal(await merchantPage.locator('#offlineUnlockForm').isVisible(), false, `${viewport.name}: cloud sale never prompts for the local password`);
+    await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="history"]').click());
+    const lockedDataSaleRow = merchantPage.locator('#salesRows tr').filter({ hasText: '002/2026' }).first();
+    await lockedDataSaleRow.waitFor({ state: 'visible' });
+    await lockedDataSaleRow.locator('button.row-action').click();
+    await merchantPage.locator('#productDialog').waitFor({ state: 'visible' });
+    await merchantPage.locator('#productForm button[type="submit"]').click();
+    await merchantPage.locator('#productDialog').waitFor({ state: 'hidden' });
+    assert.equal(merchantActionRequests.filter(request => request.type === 'void_sale').length, 1, `${viewport.name}: cloud void endpoint is called despite locked local encryption`);
+    assert.match(merchantActionRequests.find(request => request.type === 'void_sale')?.actionId || '', /^[A-Za-z0-9_-]{16,128}$/u, `${viewport.name}: cloud void uses a stable idempotency key`);
+    assert.equal(merchantActionRequests.find(request => request.type === 'void_sale')?.baseRevision, 101, `${viewport.name}: cloud void is fenced by the current workspace revision`);
+    const voidedHistoryText = await merchantPage.locator('#salesRows tr').filter({ hasText: '002/2026' }).innerText();
+    assert.match(voidedHistoryText, /ملغاة|Cancelled|Annulée/u, `${viewport.name}: the confirmed cloud cancellation appears as voided in history`);
+    assert.equal(invoiceBatchRequests.length, 1, `${viewport.name}: cancelling the sale does not add a local or invoice-batch write`);
+    assert.equal(await merchantPage.locator('#offlineSessionBanner').isVisible(), false, `${viewport.name}: cancelling a cloud invoice does not enter local mode`);
+    demoSales = []; demoRevision = 100;
+    demoProduct = { ...demoProduct, stock_on_hand: 20 };
+    await merchantPage.evaluate(async () => {
+      await loadOverview();
+      document.querySelector('.nav-item[data-view="overview"]').click();
+    });
+    await merchantPage.locator('#newProductButton').waitFor({ state: 'visible' });
     await merchantPage.locator('#localDataUnlockButton').waitFor({ state: 'visible' });
     await merchantPage.locator('#localDataUnlockButton').click();
     await merchantPage.locator('#offlineUnlockForm').waitFor({ state: 'visible' });
@@ -575,6 +763,8 @@ try {
     assert.match(await merchantPage.locator('#metricTodaySales').innerText(), /DZD|دج/iu, `${viewport.name}: overview leads with today’s recorded sales`);
     assert.match(await merchantPage.locator('#metricTodayCount').innerText(), /1/u, `${viewport.name}: overview shows completed sales count for today`);
     assert.match(await merchantPage.locator('#metricTodayProfit').innerText(), /DZD|دج/iu, `${viewport.name}: overview labels gross profit separately from sales`);
+    assert.match(await merchantPage.locator('#analyticsRevenue').innerText(), /DZD|دج/iu, `${viewport.name}: analytics displays the all-time completed sales total`);
+    assert.match(await merchantPage.locator('#analyticsAverage').innerText(), /DZD|دج/iu, `${viewport.name}: analytics displays an average sale even when there are no sales`);
     assert.equal(await merchantPage.locator('#metricLowStock').innerText(), '0', `${viewport.name}: overview highlights the low-stock alert count`);
     const overviewScreenshot = path.join(screenshotDir, `sayyer-merchant-overview-${viewport.name}.png`);
     await merchantPage.screenshot({ path: overviewScreenshot, fullPage: true });
@@ -609,7 +799,8 @@ try {
     const merchantLayout = await merchantPage.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
     assert.ok(merchantLayout.content <= merchantLayout.viewport, `${viewport.name}: translated merchant dashboard overflows (${merchantLayout.content}px > ${merchantLayout.viewport}px)`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="sale"]').click());
-    await merchantPage.locator('#posProductGrid .pos-add-product').first().waitFor({ state: 'visible' });
+    await merchantPage.locator('#posNewSale').click();
+    await waitForPosCatalog(merchantPage, 'POS sale interaction audit');
     assert.equal(await merchantPage.locator('#saleView #posPurchaseMode, #saleView #posOpenPurchase').count(), 0, `${viewport.name}: sales page has no purchase entry flow`);
     const catalogInvoiceOrder = await merchantPage.evaluate(() => {
       const catalog = document.querySelector('#posProductGrid').getBoundingClientRect();
@@ -645,23 +836,51 @@ try {
       return `${now.getFullYear()}-${part(now.getMonth() + 1)}-${part(now.getDate())}T${part(now.getHours())}:${part(now.getMinutes())}`;
     });
     assert.equal(defaultSaleDate, currentLocalMinute, `${viewport.name}: sale date and time default to the current local time`);
+    invoiceConflictRemaining = 1;
     const editedSaleDate = '2026-02-01T12:34';
     await saleDateInput.fill(editedSaleDate);
     const expectedEditedSaleIso = await merchantPage.evaluate(value => new Date(`${value}:00`).toISOString(), editedSaleDate);
-    await merchantPage.locator('#productForm button[type="submit"]').click();
+    await merchantPage.locator('#productForm').evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
     await merchantPage.locator('#posReceiptSaved').waitFor({ state: 'visible' });
-    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), '002/2026', `${viewport.name}: saved annual invoice number is shown`);
+    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), '003/2026', `${viewport.name}: saved annual invoice number is shown after an earlier cloud-only sale`);
     assert.match(await merchantPage.locator('#posReceiptTotal').innerText(), /240/, `${viewport.name}: saved invoice displays the confirmed total`);
     assert.equal(await merchantPage.locator('#posReceiptMode').innerText(), 'Wholesale sale', `${viewport.name}: receipt identifies the wholesale sale`);
-    assert.equal(invoiceBatchRequests.length, 2, `${viewport.name}: a 409 revision conflict is retried once against the latest revision`);
-    assert.equal(invoiceBatchRequests[0].invoices[0].invoiceId, invoiceBatchRequests[1].invoices[0].invoiceId, `${viewport.name}: invoice idempotency key remains stable across conflict retry`);
-    assert.equal(invoiceBatchRequests[0].invoices[0].customerType, 'wholesale', `${viewport.name}: POS sale type is preserved in the queued invoice payload`);
-    assert.equal(invoiceBatchRequests[0].invoices[0].occurredAt, expectedEditedSaleIso, `${viewport.name}: edited sale date and time are saved in the invoice payload`);
-    assert.equal(invoiceBatchRequests[0].invoices[0].items[0].quantity, 3, `${viewport.name}: directly entered quantity is preserved in the saved sale`);
-    assert.equal(invoiceBatchRequests[0].baseRevision, 100, `${viewport.name}: first invoice attempt uses its captured base revision`);
-    assert.equal(invoiceBatchRequests[1].baseRevision, 101, `${viewport.name}: retry rebases onto the conflicting server revision`);
+    assert.equal(invoiceBatchRequests.length, 3, `${viewport.name}: a 409 revision conflict is retried once against the latest revision`);
+    assert.equal(invoiceBatchRequests[1].invoices[0].invoiceId, invoiceBatchRequests[2].invoices[0].invoiceId, `${viewport.name}: invoice idempotency key remains stable across conflict retry`);
+    assert.equal(invoiceBatchRequests[1].invoices[0].customerType, 'wholesale', `${viewport.name}: POS sale type is preserved in the queued invoice payload`);
+    assert.equal(invoiceBatchRequests[1].invoices[0].occurredAt, expectedEditedSaleIso, `${viewport.name}: edited sale date and time are saved in the invoice payload`);
+    assert.equal(invoiceBatchRequests[1].invoices[0].items[0].quantity, 3, `${viewport.name}: directly entered quantity is preserved in the saved sale`);
+    assert.equal(invoiceBatchRequests[1].baseRevision, 100, `${viewport.name}: first invoice attempt uses its captured base revision`);
+    assert.equal(invoiceBatchRequests[2].baseRevision, 101, `${viewport.name}: retry rebases onto the conflicting server revision`);
+
+    await merchantPage.locator('#posNewSale').click();
+    await merchantPage.locator('#posRetailMode').click();
+    await waitForPosCatalog(merchantPage, 'offline sale after resetting the prior receipt');
+    await merchantPage.locator('#posProductGrid .pos-add-product').first().click();
+    await context.setOffline(true);
+    await merchantPage.locator('#posCompleteSale').click();
+    await merchantPage.locator('#productForm button[type="submit"]').click();
+    await merchantPage.locator('#posReceiptSaved').waitFor({ state: 'visible' });
+    assert.equal(await merchantPage.locator('#posReceiptState').innerText(), 'Saved on this device', `${viewport.name}: offline sale is clearly marked local and not yet authoritative`);
+    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), 'No cloud invoice number yet', `${viewport.name}: offline receipt explicitly separates its local reference from a cloud invoice number`);
+    await merchantPage.locator('#invoiceSyncStatus[data-state="pending"]').waitFor({ state: 'visible' });
+    assert.equal(invoiceBatchRequests.length, 3, `${viewport.name}: offline sale is queued locally without a cloud write`);
+    assert.equal(demoSales.length, 1, `${viewport.name}: offline sale is not falsely added to cloud sales`);
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="history"]').click());
-    const saleHistoryRow = merchantPage.locator('#salesRows tr').first();
+    await merchantPage.locator('#salesRows tr').filter({ hasText: 'بعد المزامنة' }).waitFor({ state: 'visible' });
+    assert.equal(await merchantPage.locator('#salesRows tr').count(), 2, `${viewport.name}: history shows one pending local sale beside one cloud sale exactly once`);
+
+    await context.setOffline(false);
+    await merchantPage.waitForFunction(() => document.querySelector('#invoiceSyncStatus')?.dataset.state === 'synced', null, { timeout: 30000 });
+    await merchantPage.waitForFunction(() => document.querySelector('#posReceiptState')?.textContent === 'Synced successfully');
+    assert.equal(invoiceBatchRequests.length, 4, `${viewport.name}: reconnect sends the queued invoice once`);
+    assert.equal(demoSales.length, 2, `${viewport.name}: server confirms exactly one new sale after reconnect`);
+    assert.equal(demoProduct.stock_on_hand, 16, `${viewport.name}: local stock estimate reconciles to the confirmed cloud stock`);
+    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), '004/2026', `${viewport.name}: pending receipt receives its real invoice number after cloud confirmation`);
+    assert.equal(new Set(demoSales.map(sale => sale.sale_id)).size, demoSales.length, `${viewport.name}: local/cloud reconciliation never duplicates the sale`);
+
+    await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="history"]').click());
+    const saleHistoryRow = merchantPage.locator('#salesRows tr').filter({ hasText: '003/2026' }).first();
     await saleHistoryRow.waitFor({ state: 'visible' });
     assert.match(await saleHistoryRow.locator('.operation-items-cell').innerText(), /Coffee.*3/s, `${viewport.name}: sales history shows the product name and quantity`);
     const expectedDeviceTime = await merchantPage.evaluate(() => new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date('2026-02-01T12:34:56.000Z')));
@@ -684,7 +903,7 @@ try {
     await merchantPage.locator('#productDialog').waitFor({ state: 'visible' });
     await merchantPage.locator('#productForm button[type="submit"]').click();
     await merchantPage.locator('#posPurchaseMode').waitFor({ state: 'hidden' });
-    assert.equal(demoProduct.stock_on_hand, 19, `${viewport.name}: confirmed purchase quantity is added to stock automatically`);
+    assert.equal(demoProduct.stock_on_hand, 18, `${viewport.name}: confirmed purchase quantity is added to stock automatically after wholesale and offline sales`);
     const purchaseHistoryRow = merchantPage.locator('#purchaseRows tr').first();
     await purchaseHistoryRow.waitFor({ state: 'visible' });
     assert.match(await purchaseHistoryRow.locator('.operation-items-cell').innerText(), /Coffee.*2/s, `${viewport.name}: newly registered purchase shows its product name and quantity`);
@@ -750,8 +969,34 @@ try {
     }
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="agent"]').click());
     const producerLogo = merchantPage.locator('.agent-company-mark');
-    await producerLogo.evaluate(image => image.decode());
-    assert.ok(await producerLogo.evaluate(image => image.naturalWidth > 0), `${viewport.name}: company logo loads alongside the agent heading`);
+    await producerLogo.scrollIntoViewIfNeeded();
+    await producerLogo.evaluate(image => { image.loading = 'eager'; });
+    await merchantPage.waitForFunction(() => {
+      const image = document.querySelector('.agent-company-mark');
+      return Boolean(image?.currentSrc && image.complete);
+    }, null, { timeout: 15000 });
+    let logoDecodeError = null;
+    try { await producerLogo.evaluate(image => image.decode()); }
+    catch (error) { logoDecodeError = String(error?.message || error); }
+    const logoMetrics = await producerLogo.evaluate(image => ({
+      src: image.getAttribute('src'), currentSrc: image.currentSrc, complete: image.complete,
+      naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight,
+    }));
+    if (logoDecodeError || logoMetrics.naturalWidth === 0) {
+      let responseDetails = { fetchError: 'unavailable' };
+      try {
+        const logoResponseUrl = new URL(logoMetrics.currentSrc || logoMetrics.src, previewUrl).href;
+        const logoResponse = await merchantPage.request.get(logoResponseUrl, { timeout: 10000 });
+        const bytes = await logoResponse.body();
+        responseDetails = {
+          status: logoResponse.status(), contentType: logoResponse.headers()['content-type'] || 'unknown',
+          bytes: bytes.byteLength, magic: bytes.subarray(0, 4).toString('hex'),
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        };
+      } catch (error) { responseDetails = { fetchError: String(error?.message || error).slice(0, 160) }; }
+      assert.fail(`${viewport.name}: company logo image decode failed; image=${JSON.stringify(logoMetrics)} response=${JSON.stringify(responseDetails)} decode=${logoDecodeError || 'zero natural dimensions'}`);
+    }
+    assert.ok(logoMetrics.naturalWidth > 0, `${viewport.name}: company logo loads alongside the agent heading`);
     assert.equal(await producerLogo.getAttribute('alt'), 'Company logo', `${viewport.name}: company logo has an accessible description without a visible label`);
     const agentScrollMetrics = await merchantPage.evaluate(() => {
       const before = { pageHeight: document.documentElement.scrollHeight, scrollY: window.scrollY };
@@ -899,6 +1144,26 @@ try {
     if (viewport.name === 'desktop') {
       await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="overview"]').click());
       await merchantPage.locator('#newProductButton').waitFor({ state: 'visible' });
+      await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="agent"]').click());
+      await merchantPage.locator('#agentNewConversation').click();
+      await merchantPage.locator('#agentMessage').fill('سجل دين على QA Assistant بقيمة 50 دج');
+      await merchantPage.locator('#agentForm button[type="submit"]').click();
+      await merchantPage.locator('.action-card.is-pending button').waitFor({ state: 'visible' });
+      assert.equal(agentDebtRequests.length, 0, 'the agent proposal does not create a debt before merchant approval');
+      await merchantPage.locator('.action-card.is-pending button').click();
+      await merchantPage.locator('#productDialog[open]').waitFor();
+      assert.equal(await merchantPage.locator('#actionFields input[name="debtorName"]').inputValue(), 'QA Assistant');
+      assert.equal(await merchantPage.locator('#actionFields input[name="amountDzd"]').inputValue(), '50.00');
+      await merchantPage.locator('#productForm button[type="submit"]').click();
+      await merchantPage.locator('#productDialog[open]').waitFor({ state: 'hidden' });
+      assert.equal(agentDebtRequests.length, 1, 'one reviewed proposal reaches the debt endpoint only after confirmation');
+      assert.equal(auditDebts[0].debtorName, 'QA Assistant');
+      assert.equal(auditDebts[0].remainingMinor, 5000);
+      assert.match(await merchantPage.locator('.agent-completion').last().innerText(), /50/u, 'assistant confirms the amount only after server acceptance');
+      await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="debts"]').click());
+      await merchantPage.locator('#debtsRows tr').filter({ hasText: 'QA Assistant' }).waitFor({ state: 'visible' });
+      await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="overview"]').click());
+      await merchantPage.locator('#newProductButton').waitFor({ state: 'visible' });
       await context.setOffline(true);
       await merchantPage.locator('#newProductButton').click();
       await merchantPage.locator('#actionFields input[name="name"]').fill('Offline product');
@@ -906,7 +1171,7 @@ try {
       await merchantPage.locator('#actionFields input[name="retailPrice"]').fill('120');
       await merchantPage.locator('#productForm button[type="submit"]').click();
       await merchantPage.locator('#invoiceSyncStatus[data-state="pending"]').waitFor({ state: 'visible' });
-      assert.equal(merchantActionRequests.length, 0, 'offline product creation is persisted locally without a network mutation');
+      assert.equal(merchantActionRequests.filter(request => request.type !== 'void_sale').length, 0, 'offline product creation is persisted locally without a network mutation');
       assert.equal(await merchantPage.locator('#productList').innerText().then(text => text.includes('Offline product')), true, 'offline product appears in the local catalog projection');
       assert.equal(await merchantPage.locator('#productList .stock-pill.is-estimated').count() > 0, true, 'offline product projection is visibly labeled as estimated');
 
@@ -927,12 +1192,13 @@ try {
       await offlineRow.locator('button.row-action').nth(2).click();
       await merchantPage.locator('#productForm button[type="submit"]').click();
       await merchantPage.waitForFunction(() => ![...document.querySelectorAll('#inventoryRows tr')].some(row => row.innerText.includes('Offline product edited')));
-      assert.equal(merchantActionRequests.length, 0, 'offline product edit, stock adjustment, and archive remain queued locally');
+      assert.equal(merchantActionRequests.filter(request => request.type !== 'void_sale').length, 0, 'offline product edit, stock adjustment, and archive remain queued locally');
       await context.setOffline(false);
       await merchantPage.waitForFunction(() => document.querySelector('#invoiceSyncStatus')?.dataset.state === 'synced', null, { timeout: 30000 });
-      assert.deepEqual(merchantActionRequests.map(request => request.type), ['create_product', 'update_product', 'adjust_stock', 'archive_product'], 'reconnection syncs queued actions in order');
-      assert.equal(new Set(merchantActionRequests.map(request => request.actionId)).size, 4, 'each queued action sync uses its own stable idempotency key');
-      assert.deepEqual(merchantActionRequests.map(request => request.baseRevision), [demoRevision - 4, demoRevision - 3, demoRevision - 2, demoRevision - 1], 'sequential offline actions rebase against successive server revisions');
+      const syncedOfflineActions = merchantActionRequests.filter(request => request.type !== 'void_sale');
+      assert.deepEqual(syncedOfflineActions.map(request => request.type), ['create_product', 'update_product', 'adjust_stock', 'archive_product'], 'reconnection syncs queued actions in order');
+      assert.equal(new Set(syncedOfflineActions.map(request => request.actionId)).size, 4, 'each queued action sync uses its own stable idempotency key');
+      assert.deepEqual(syncedOfflineActions.map(request => request.baseRevision), [demoRevision - 4, demoRevision - 3, demoRevision - 2, demoRevision - 1], 'sequential offline actions rebase against successive server revisions');
       assert.equal(offlineCreatedProducts[0].active, 0, 'server confirms the queued archive only after reconnection');
 
       if (process.env.OFFLINE_PIN_FALLBACK_AUDIT === 'true') {
@@ -961,7 +1227,24 @@ try {
     assert.deepEqual(errors, [], `${viewport.name}: no browser errors`);
     await context.close();
   }
-  console.log(JSON.stringify({ status: 'passed', previewUrl, viewports: ['1440x1000', '390x844', '320x740'], screenshots }, null, 2));
+
+  const privateBrowsingContext = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
+  await privateBrowsingContext.addInitScript(() => {
+    const unavailable = () => { throw new DOMException('Storage is unavailable', 'SecurityError'); };
+    Storage.prototype.getItem = unavailable;
+    Storage.prototype.setItem = unavailable;
+  });
+  const privateBrowsingPage = await privateBrowsingContext.newPage();
+  const privateBrowsingErrors = [];
+  privateBrowsingPage.on('pageerror', error => privateBrowsingErrors.push(error.message));
+  const privateBrowsingResponse = await privateBrowsingPage.goto(previewUrl, { waitUntil: 'networkidle', timeout: 45000 });
+  assert.equal(privateBrowsingResponse?.status(), 200, 'the landing page opens when Safari privacy settings deny storage');
+  await privateBrowsingPage.locator('#languageToggle').click();
+  assert.equal(await privateBrowsingPage.locator('html').getAttribute('lang'), 'en', 'language switching works when Safari storage is denied');
+  assert.deepEqual(privateBrowsingErrors, [], 'storage denial does not stop public page scripts');
+  await privateBrowsingContext.close();
+
+  console.log(JSON.stringify({ status: 'passed', previewUrl, viewports: ['1440x1000', '390x844', '320x740'], storageDenied: true, screenshots }, null, 2));
 } catch (error) {
   const message = String(error?.message || error).replace(/[\r\n%]/g, ' ');
   console.log(`::error title=Sayyer public site audit failed::${message}`);

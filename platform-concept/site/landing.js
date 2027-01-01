@@ -30,8 +30,15 @@ const copy = {
 };
 const languageButton = document.querySelector('#languageToggle');
 const languageOrder = ['ar', 'en', 'fr'];
-let language = localStorage.getItem('sayyer-public-language');
-if (!copy[language]) language = 'ar';
+function readSavedLanguage() {
+  try {
+    const saved = window.localStorage.getItem('sayyer-public-language');
+    return copy[saved] ? saved : 'ar';
+  } catch {
+    return 'ar';
+  }
+}
+let language = readSavedLanguage();
 function applyLanguage(next) {
   language = next;
   document.documentElement.lang = next;
@@ -42,7 +49,7 @@ function applyLanguage(next) {
   }
   languageButton.textContent = languageOrder[(languageOrder.indexOf(next) + 1) % languageOrder.length].toUpperCase();
   languageButton.setAttribute('aria-label', next === 'ar' ? 'Switch language to English' : next === 'en' ? 'Passer en français' : 'التبديل إلى العربية');
-  localStorage.setItem('sayyer-public-language', next);
+  try { window.localStorage.setItem('sayyer-public-language', next); } catch { /* language still applies for this visit */ }
 }
 languageButton.addEventListener('click', () => applyLanguage(languageOrder[(languageOrder.indexOf(language) + 1) % languageOrder.length]));
 document.querySelector('#year').textContent = String(new Date().getFullYear());
