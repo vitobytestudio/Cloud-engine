@@ -654,7 +654,8 @@ try {
     assert.equal(merchantActionRequests.filter(request => request.type === 'void_sale').length, 1, `${viewport.name}: cloud void endpoint is called despite locked local encryption`);
     assert.match(merchantActionRequests.find(request => request.type === 'void_sale')?.actionId || '', /^[A-Za-z0-9_-]{16,128}$/u, `${viewport.name}: cloud void uses a stable idempotency key`);
     assert.equal(merchantActionRequests.find(request => request.type === 'void_sale')?.baseRevision, 101, `${viewport.name}: cloud void is fenced by the current workspace revision`);
-    assert.match(await merchantPage.locator('#salesRows tr').filter({ hasText: '002/2026' }).innerText(), /ملغاة/u, `${viewport.name}: the confirmed cloud cancellation appears as voided in history`);
+    const voidedHistoryText = await merchantPage.locator('#salesRows tr').filter({ hasText: '002/2026' }).innerText();
+    assert.match(voidedHistoryText, /ملغاة/u, `${viewport.name}: the confirmed cloud cancellation appears as voided in history; row=${JSON.stringify(voidedHistoryText)}`);
     assert.equal(invoiceBatchRequests.length, 1, `${viewport.name}: cancelling the sale does not add a local or invoice-batch write`);
     assert.equal(await merchantPage.locator('#offlineSessionBanner').isVisible(), false, `${viewport.name}: cancelling a cloud invoice does not enter local mode`);
     demoSales = []; demoRevision = 100;
