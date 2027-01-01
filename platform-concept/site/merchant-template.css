@@ -201,7 +201,7 @@ html[dir="ltr"] .merchant-sidebar .nav-item.nav-link.active{box-shadow:inset 3px
 .agent-teaser h2{max-width:15ch;margin:10px 0 8px;color:#fff;font-size:26px;line-height:1.5}
 .agent-teaser h2 em{color:#ff8546}
 .agent-teaser p{max-width:31ch;margin:0;color:#e1dcd7;font-size:11px;line-height:1.9}
-.agent-teaser .primary-button.primary-btn{width:100%;min-height:48px;margin-top:auto;padding-inline:14px;justify-content:space-between;border:1px solid #ff8b50;background:#ff681d;color:#17110d;box-shadow:0 8px 20px #ff681d2b}
+.agent-teaser .primary-button.primary-btn{width:100%;min-height:44px;margin-top:auto;padding-inline:14px;justify-content:space-between;border:1px solid #ff8b50;background:#ff681d;color:#17110d;box-shadow:0 8px 20px #ff681d2b}
 .agent-teaser .primary-button.primary-btn:hover{background:#ff8141}
 @media(max-width:1000px){.panel.agent-teaser{min-height:250px}}
 @media(max-width:700px){.panel.agent-teaser{min-height:unset;padding:19px}.agent-teaser-top{margin-bottom:16px}.agent-teaser h2{font-size:24px}.agent-teaser .primary-button.primary-btn{margin-top:17px}}

@@ -163,7 +163,7 @@ assert.match(merchantI18nCss, /html\[dir="ltr"\]/, 'merchant dashboard styles ad
 assert.match(merchantTemplateCss, /--accent:#F26207[\s\S]*\.sidebar\{position:fixed/, 'merchant dashboard uses the fixed orange, black, and white palette');
 assert.match(merchantTemplateCss, /\.panel\.agent-teaser\{background:#151311/, 'the merchant dashboard keeps the agent entry card dark');
 assert.match(merchantTemplateCss, /\.panel\.agent-teaser\{min-height:100%;padding:22px;display:flex;flex-direction:column/, 'the assistant card follows the dashboard panel spacing and layout');
-assert.match(merchantTemplateCss, /\.agent-teaser \.primary-button\.primary-btn\{width:100%;min-height:48px;margin-top:auto/, 'the assistant call-to-action fills the card and remains reachable');
+assert.match(merchantTemplateCss, /\.agent-teaser \.primary-button\.primary-btn\{width:100%;min-height:44px;margin-top:auto/, 'the assistant call-to-action fills the card and remains reachable');
 assert.match(merchantTemplateCss, /\.agent-teaser \.agent-state\{padding:6px 10px;border:1px solid #ffffff20/, 'the assistant availability status is grouped as a quiet pill');
 assert.match(merchantTemplateCss, /\.merchant-topbar\.topbar\{position:sticky;top:0/, 'the merchant workspace keeps page context visible while scrolling');
 assert.match(merchantTemplateCss, /\.merchant-sidebar \.merchant-brand\{color:#f8f4f0\}/, 'the merchant brand stays legible on the dark reference sidebar');
