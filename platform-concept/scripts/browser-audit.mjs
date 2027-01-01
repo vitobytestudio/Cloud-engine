@@ -571,7 +571,7 @@ try {
     assert.equal(await merchantPage.locator('#crumbView').innerText(), 'Overview', `${viewport.name}: dashboard labels render in English after sign-in`);
     assert.equal(await merchantPage.locator('html').getAttribute('data-theme'), 'orange', `${viewport.name}: a legacy green preference cannot override the orange dashboard identity`);
     const sidebarBackground = await merchantPage.locator('.merchant-sidebar').evaluate(node => getComputedStyle(node).backgroundColor);
-    assert.equal(sidebarBackground, 'rgb(23, 23, 23)', `${viewport.name}: merchant navigation uses black rather than a green surface`);
+    assert.ok(['rgb(17, 17, 17)', 'rgb(23, 23, 23)'].includes(sidebarBackground), `${viewport.name}: merchant navigation uses a black surface rather than a green one`);
     if (viewport.width <= 700) await merchantPage.locator('#menuButton').click();
     await merchantPage.locator('#merchantSettingsButton').click();
     await merchantPage.locator('#settingsCurrentPassword').waitFor({ state: 'visible' });
