@@ -662,11 +662,53 @@ function renderEstimatedInventoryStats(outboxRow) {
   }
   $('#metricLowStock').textContent = `${lowStockDelta ? '≈ ' : ''}${Math.max(0, Number(workspaceServerStats.low_stock_count || 0) + lowStockDelta)}`;
 }
-async function enqueueInvoiceForSync(action, invoiceId) {
+function invoicePayload(action, invoiceId) {
   const type = action.type === 'record_sale' ? 'sale' : 'purchase';
-  const invoice = { invoiceId, type, occurredAt: action.occurredAt,
+  return { invoiceId, type, occurredAt: action.occurredAt,
     customerType: type === 'sale' ? (action.customerType || 'retail') : undefined, supplierName: type === 'purchase' ? action.supplierName : undefined,
     items: action.items.map(item => ({ productId: item.productId, quantity: item.quantity, unitPriceMinor: item.unitPriceMinor })) };
+}
+async function submitInvoiceToCloud(action, invoiceId, operation) {
+  let baseRevision = Number.isSafeInteger(workspaceRevision) ? workspaceRevision : await refreshWorkspaceRevision();
+  const invoice = invoicePayload(action, invoiceId);
+  const requestBodyKey = JSON.stringify({ invoices: [invoice] });
+  if (operation.cloudRequestBodyKey !== requestBodyKey) {
+    operation.cloudRequestBodyKey = requestBodyKey;
+    operation.cloudBatchId = null;
+    operation.cloudRequestId = null;
+  }
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    operation.cloudBatchId ||= crypto.randomUUID();
+    operation.cloudRequestId ||= crypto.randomUUID();
+    let response, result;
+    try {
+      response = await request('/api/merchant/invoices/batch', { method: 'POST', body: {
+        batchId: operation.cloudBatchId, requestId: operation.cloudRequestId, baseRevision, invoices: [invoice],
+      } });
+      result = await response.json();
+    } catch {
+      throw new Error('invoice_cloud_status_unknown');
+    }
+    if (response.status === 401 || response.status === 403) throw new Error('invoice_cloud_session_expired');
+    if (response.ok) {
+      workspaceRevision = Number.isSafeInteger(Number(result.revision)) ? Number(result.revision) : baseRevision + 1;
+      return result;
+    }
+    if (response.status === 409 && result.error === 'revision_conflict') {
+      if (attempt === 2) throw new Error('invoice_revision_conflict');
+      baseRevision = Number.isSafeInteger(Number(result.revision))
+        ? Number(result.revision) : await refreshWorkspaceRevision();
+      workspaceRevision = baseRevision;
+      operation.cloudBatchId = null;
+      operation.cloudRequestId = null;
+      continue;
+    }
+    throw new Error(response.status >= 500 ? 'invoice_cloud_status_unknown' : `invoice_cloud_rejected:${result.error || response.status}`);
+  }
+  throw new Error('invoice_revision_conflict');
+}
+async function enqueueInvoiceForSync(action, invoiceId) {
+  const invoice = invoicePayload(action, invoiceId);
   return updateInvoiceOutbox(row => {
     ensureOutboxSequence(row); assignOutboxExpectedRevisions(row);
     const existing = row.invoices.find(item => item.invoiceId === invoiceId);
@@ -2530,15 +2572,20 @@ async function applyAction(event) {
   try {
     let result;
     if (action.type === 'record_sale' || action.type === 'record_purchase') {
-      const invoiceId = pendingAction.outboxInvoiceId || crypto.randomUUID();
-      pendingAction.outboxInvoiceId = invoiceId;
-      await enqueueInvoiceForSync(action, invoiceId);
-      const syncResult = await syncInvoiceOutbox();
-      const outbox = await readInvoiceOutbox();
-      const stillQueued = outbox.invoices.some(invoice => invoice.invoiceId === invoiceId);
-      result = { recordId: invoiceId, queued: stillQueued, blocked: stillQueued && Boolean(outbox.activeBatch?.blocked) };
-      if (result.queued) { await refreshWorkspaceProductProjection(); await mergePendingInvoiceRecords(); }
-      if (syncResult.state === 'blocked' && result.blocked) $('#actionError').textContent = outboxCopy[outboxLocale()].blockedError;
+      if (!offlineMode && navigator.onLine) {
+        const invoiceId = pendingAction.cloudInvoiceId || (pendingAction.cloudInvoiceId = crypto.randomUUID());
+        const cloudResult = await submitInvoiceToCloud(action, invoiceId, pendingAction);
+        result = { recordId: invoiceId, queued: false, blocked: false, cloudConfirmed: true, revision: cloudResult.revision };
+      } else {
+        const invoiceId = pendingAction.outboxInvoiceId || (pendingAction.outboxInvoiceId = crypto.randomUUID());
+        await enqueueInvoiceForSync(action, invoiceId);
+        const syncResult = await syncInvoiceOutbox();
+        const outbox = await readInvoiceOutbox();
+        const stillQueued = outbox.invoices.some(invoice => invoice.invoiceId === invoiceId);
+        result = { recordId: invoiceId, queued: stillQueued, blocked: stillQueued && Boolean(outbox.activeBatch?.blocked) };
+        if (result.queued) { await refreshWorkspaceProductProjection(); await mergePendingInvoiceRecords(); }
+        if (syncResult.state === 'blocked' && result.blocked) $('#actionError').textContent = outboxCopy[outboxLocale()].blockedError;
+      }
     } else if (['create_product', 'create_product_and_purchase', 'update_product', 'archive_product', 'adjust_stock', 'void_sale', 'void_purchase'].includes(action.type)) {
       if (action.type === 'create_product' || action.type === 'create_product_and_purchase') {
         action.productId = pendingAction.outboxProductId || (pendingAction.outboxProductId = crypto.randomUUID());
@@ -2582,6 +2629,24 @@ async function applyAction(event) {
       updateOperationTotal();
     }
   } catch (error) {
+    if (error?.message === 'invoice_cloud_session_expired') {
+      $('#productDialog').close(); pendingAction = null; pendingActionCard = null;
+      showLogin('انتهت الجلسة السحابية قبل تأكيد المبيعة. سجّل الدخول مجدداً؛ لم نحفظها كعملية محلية.');
+      return;
+    }
+    if (error?.message === 'invoice_cloud_status_unknown' || error?.message === 'invoice_revision_conflict'
+      || error?.message?.startsWith('invoice_cloud_rejected:')) {
+      const code = error.message.startsWith('invoice_cloud_rejected:') ? error.message.slice('invoice_cloud_rejected:'.length) : error.message;
+      $('#actionError').hidden = false;
+      $('#actionError').textContent = code === 'invoice_cloud_status_unknown'
+        ? 'تعذّر تأكيد نتيجة الخادم. لم نحفظ المبيعة محلياً؛ أبقِ النافذة مفتوحة وتحقق من سجل المبيعات قبل إعادة المحاولة. ستُعاد المحاولة بنفس المعرّف لمنع التكرار.'
+        : code === 'invoice_revision_conflict'
+          ? 'تغيرت بيانات السحابة أثناء التسجيل. لم تُحفظ المبيعة محلياً؛ حدّث لوحة المبيعات وراجع المخزون قبل المحاولة مجدداً.'
+          : code === 'stock_conflict'
+            ? 'تغيّر المخزون السحابي أو لم تعد الكمية متاحة. لم تُسجل المبيعة؛ حدّث المنتجات وراجع الكمية.'
+            : 'رفض الخادم المبيعة. لم تُحفظ محلياً؛ راجع البيانات وحالة اتصال السحابة.';
+      return;
+    }
     if (['local_encryption_locked', 'local_encryption_migration_required'].includes(error?.message)) {
       $('#productDialog').close(); pendingAction = null; pendingActionCard = null;
       showLogin('يلزم تسجيل الدخول بكلمة مرور الحساب لتفعيل التشفير المحلي. لم يُؤكَّد هذا التغيير؛ بعد الدخول راجع قائمة العمليات قبل إعادة إدخاله.');
