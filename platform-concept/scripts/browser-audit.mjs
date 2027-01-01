@@ -791,7 +791,7 @@ try {
     const editedSaleDate = '2026-02-01T12:34';
     await saleDateInput.fill(editedSaleDate);
     const expectedEditedSaleIso = await merchantPage.evaluate(value => new Date(`${value}:00`).toISOString(), editedSaleDate);
-    await merchantPage.locator('#productForm button[type="submit"]').click();
+    await merchantPage.locator('#productForm').evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
     await merchantPage.locator('#posReceiptSaved').waitFor({ state: 'visible' });
     assert.equal(await merchantPage.locator('#posReceiptId').innerText(), '002/2026', `${viewport.name}: saved annual invoice number is shown`);
     assert.match(await merchantPage.locator('#posReceiptTotal').innerText(), /240/, `${viewport.name}: saved invoice displays the confirmed total`);
@@ -803,6 +803,33 @@ try {
     assert.equal(invoiceBatchRequests[0].invoices[0].items[0].quantity, 3, `${viewport.name}: directly entered quantity is preserved in the saved sale`);
     assert.equal(invoiceBatchRequests[0].baseRevision, 100, `${viewport.name}: first invoice attempt uses its captured base revision`);
     assert.equal(invoiceBatchRequests[1].baseRevision, 101, `${viewport.name}: retry rebases onto the conflicting server revision`);
+
+    await merchantPage.locator('#posNewSale').click();
+    await merchantPage.locator('#posRetailMode').click();
+    await merchantPage.locator('#posProductGrid .pos-add-product').first().waitFor({ state: 'visible' });
+    await merchantPage.locator('#posProductGrid .pos-add-product').first().click();
+    await context.setOffline(true);
+    await merchantPage.locator('#posCompleteSale').click();
+    await merchantPage.locator('#productForm button[type="submit"]').click();
+    await merchantPage.locator('#posReceiptSaved').waitFor({ state: 'visible' });
+    assert.equal(await merchantPage.locator('#posReceiptState').innerText(), 'Saved on this device', `${viewport.name}: offline sale is clearly marked local and not yet authoritative`);
+    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), 'بعد المزامنة', `${viewport.name}: offline receipt does not invent a cloud invoice number`);
+    await merchantPage.locator('#invoiceSyncStatus[data-state="pending"]').waitFor({ state: 'visible' });
+    assert.equal(invoiceBatchRequests.length, 2, `${viewport.name}: offline sale is queued locally without a cloud write`);
+    assert.equal(demoSales.length, 1, `${viewport.name}: offline sale is not falsely added to cloud sales`);
+    await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="history"]').click());
+    await merchantPage.locator('#salesRows tr').filter({ hasText: 'بعد المزامنة' }).waitFor({ state: 'visible' });
+    assert.equal(await merchantPage.locator('#salesRows tr').count(), 2, `${viewport.name}: history shows the pending local sale alongside cloud sales exactly once`);
+
+    await context.setOffline(false);
+    await merchantPage.waitForFunction(() => document.querySelector('#invoiceSyncStatus')?.dataset.state === 'synced', null, { timeout: 30000 });
+    await merchantPage.waitForFunction(() => document.querySelector('#posReceiptState')?.textContent === 'Synced successfully');
+    assert.equal(invoiceBatchRequests.length, 3, `${viewport.name}: reconnect sends the queued invoice once`);
+    assert.equal(demoSales.length, 2, `${viewport.name}: server confirms exactly one new sale after reconnect`);
+    assert.equal(demoProduct.stock_on_hand, 16, `${viewport.name}: local stock estimate reconciles to the confirmed cloud stock`);
+    assert.equal(await merchantPage.locator('#posReceiptId').innerText(), '003/2026', `${viewport.name}: pending receipt receives its real invoice number after cloud confirmation`);
+    assert.equal(new Set(demoSales.map(sale => sale.sale_id)).size, demoSales.length, `${viewport.name}: local/cloud reconciliation never duplicates the sale`);
+
     await merchantPage.evaluate(() => document.querySelector('.nav-item[data-view="history"]').click());
     const saleHistoryRow = merchantPage.locator('#salesRows tr').first();
     await saleHistoryRow.waitFor({ state: 'visible' });
@@ -827,7 +854,7 @@ try {
     await merchantPage.locator('#productDialog').waitFor({ state: 'visible' });
     await merchantPage.locator('#productForm button[type="submit"]').click();
     await merchantPage.locator('#posPurchaseMode').waitFor({ state: 'hidden' });
-    assert.equal(demoProduct.stock_on_hand, 19, `${viewport.name}: confirmed purchase quantity is added to stock automatically`);
+    assert.equal(demoProduct.stock_on_hand, 18, `${viewport.name}: confirmed purchase quantity is added to stock automatically after both sales`);
     const purchaseHistoryRow = merchantPage.locator('#purchaseRows tr').first();
     await purchaseHistoryRow.waitFor({ state: 'visible' });
     assert.match(await purchaseHistoryRow.locator('.operation-items-cell').innerText(), /Coffee.*2/s, `${viewport.name}: newly registered purchase shows its product name and quantity`);

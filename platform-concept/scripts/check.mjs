@@ -219,6 +219,8 @@ assert.match(merchantJs, /indexedDB\.open\(invoiceOutboxDbName[\s\S]*keyPath: 's
 assert.match(merchantJs, /\['create_product', 'create_product_and_purchase', 'update_product', 'archive_product', 'adjust_stock', 'void_sale', 'void_purchase'\]/, 'offline outbox accepts only explicitly supported product, stock, and return actions');
 assert.match(merchantJs, /actionId: entry\.actionId, baseRevision: entry\.expectedRevision \?\? workspaceRevision/, 'queued merchant actions sync with stable idempotency keys and base revisions');
 assert.match(merchantJs, /response\.status === 409 && result\.error === 'revision_conflict'[\s\S]*finishOutboxBatch\(batch, \{ requeue: true, rebaseRevision: workspaceRevision \}\)/, 'invoice sync rebases bounded 409 revision conflicts instead of duplicating writes');
+assert.match(merchantJs, /async function applyAction\(event\)[\s\S]*if \(actionSubmitInProgress \|\| !pendingAction\) return;[\s\S]*finally \{\s*actionSubmitInProgress = false;/, 'a slow merchant action cannot be double-submitted or replaced while cloud synchronization is in progress');
+assert.match(merchantJs, /function markPosReceiptSynced\(invoiceId\)[\s\S]*savedSale\?\.invoice_number[\s\S]*setPosReceiptSyncState\(false\)/, 'an offline POS receipt is updated with its authoritative cloud invoice number after reconciliation');
 assert.match(merchantJs, /if \(offlineMode\) \{ addChatMessage\([\s\S]*المساعد الذكي يحتاج اتصالاً بالإنترنت/, 'the AI assistant remains online-only');
 assert.match(merchantJs, /if \(offlineMode\) return toast\('خدمة الصوت تحتاج اتصالاً بالإنترنت\./, 'voice features remain online-only');
 assert.match(merchantJs, /if \(offlineMode && action\.type === 'update_store_settings'/, 'sensitive store settings are never queued while offline');
@@ -226,7 +228,7 @@ assert.match(merchantServiceWorker, /request\.method !== 'GET' \|\| url\.pathnam
 assert.match(merchantServiceWorker, /sayyer-merchant-shell-v18/, 'the merchant shell cache is versioned when app-shell assets change');
 assert.match(merchantServiceWorker, /merchant-debts\.css/, 'the debt-tracking interface is available in the merchant app shell');
 assert.match(merchantServiceWorker, /new Request\(request, \{ cache: 'no-store' \}\)[\s\S]*?await cache\.put\(cacheKey, response\.clone\(\)\);[\s\S]*?cache\.match\(cacheKey\)/, 'online shell requests bypass stale HTTP cache and refresh the offline cache');
-assert.match(merchantHtml, /merchant\.js\?v=merchant-debt-removal-1/, 'online-login recovery uses a fresh merchant script URL');
+assert.match(merchantHtml, /merchant\.js\?v=merchant-cloud-reconcile-2/, 'online-login recovery uses a fresh merchant script URL');
 assert.match(merchantHtml, /id="merchantPassword"[\s\S]*id="offlinePassword"[\s\S]*autocomplete="current-password"/, 'the same account password opens the cloud session and the local cached workspace');
 assert.match(merchantJs, /deriveOfflineDataKey\(password, salt\)[\s\S]*name: 'AES-GCM'[\s\S]*length: 256/, 'the account password derives a non-extractable AES-256-GCM key with PBKDF2');
 assert.match(merchantJs, /crypto\.subtle\.encrypt\(\{ name: 'AES-GCM', iv, additionalData \}[\s\S]*crypto\.subtle\.decrypt\(\{ name: 'AES-GCM'/, 'merchant outbox payloads use authenticated encryption bound to their workspace');

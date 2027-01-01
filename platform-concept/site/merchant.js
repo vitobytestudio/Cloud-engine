@@ -5,6 +5,7 @@ let accessTimer = 0;
 let storeInfo = null;
 let pendingAction = null;
 let pendingActionCard = null;
+let actionSubmitInProgress = false;
 let agentBusy = false;
 let mediaRecorder = null;
 let stopVoiceRecording = null;
@@ -963,7 +964,7 @@ async function syncInvoiceOutbox() {
         if (!await loadOverview()) return { state: 'waiting', committed };
         const removed = await finishOutboxBatch(queued.activeBatch);
         committed.push(...(removed || []));
-        if (posPendingReceipt && removed?.includes(posPendingReceipt.invoiceId)) { setPosReceiptSyncState(false); posPendingReceipt = null; }
+        if (posPendingReceipt && removed?.includes(posPendingReceipt.invoiceId)) markPosReceiptSynced(posPendingReceipt.invoiceId);
         continue;
       }
       if (!queued.activeBatch && !ordered.length) break;
@@ -1709,6 +1710,13 @@ function setPosReceiptSyncState(pending, blocked = false) {
     ? (locale === 'en' ? 'Stock changes only after server confirmation.' : locale === 'fr' ? 'Le stock changera après confirmation du serveur.' : 'لن يتغير المخزون حتى يؤكد الخادم التسجيل.')
     : (locale === 'en' ? 'Inventory was updated after the server confirmed the invoice.' : locale === 'fr' ? 'Le stock a été mis à jour après confirmation du serveur.' : 'تم تحديث المخزون بعد تأكيد التسجيل.');
 }
+function markPosReceiptSynced(invoiceId) {
+  if (!posPendingReceipt || posPendingReceipt.invoiceId !== invoiceId) return;
+  const savedSale = (tableRecords.sales || []).find(record => record.sale_id === invoiceId);
+  $('#posReceiptId').textContent = savedSale?.invoice_number || String(invoiceId).slice(0, 8);
+  setPosReceiptSyncState(false);
+  posPendingReceipt = null;
+}
 function renderPosSavedReceipt(action, result, pending = Boolean(result.queued)) {
   const savedSale = (tableRecords.sales || []).find(record => record.sale_id === result.recordId);
   $('#posReceiptId').textContent = pending ? 'بعد المزامنة' : savedSale?.invoice_number || '—';
@@ -2341,6 +2349,7 @@ async function submitSettingsPassword(button) {
   finally { button.disabled = false; }
 }
 function openActionDialog(action, actionCard = null) {
+  if (actionSubmitInProgress) return;
   pendingAction = action;
   pendingActionCard = actionCard;
   $('#actionSourceLabel').textContent = action.source === 'agent' ? 'اقتراح من وكيل سير'
@@ -2456,7 +2465,7 @@ function addCompletionMessage(message) {
 }
 async function applyAction(event) {
   event.preventDefault();
-  if (!pendingAction) return;
+  if (actionSubmitInProgress || !pendingAction) return;
   const values = Object.fromEntries(new FormData(event.currentTarget));
   let action;
   if (pendingAction.type === 'update_store_settings') {
@@ -2506,6 +2515,12 @@ async function applyAction(event) {
     $('#actionError').textContent = 'إعدادات المتجر الحساسة تحتاج اتصالاً آمناً. لم يُنفّذ أي تغيير.';
     return;
   }
+  if (actionSubmitInProgress) return;
+  actionSubmitInProgress = true;
+  const submitButton = $('#productForm button[type="submit"]');
+  const dialogButtons = [submitButton, $('#dialogClose'), $('#actionCancel')].filter(Boolean);
+  dialogButtons.forEach(button => { button.disabled = true; });
+  $('#productDialog').setAttribute('aria-busy', 'true');
   try {
     let result;
     if (action.type === 'record_sale' || action.type === 'record_purchase') {
@@ -2570,6 +2585,10 @@ async function applyAction(event) {
     $('#actionError').textContent = error?.message?.startsWith('indexeddb_') || error?.message === 'merchant_store_unavailable'
       ? outboxCopy[outboxLocale()].unavailable
       : 'تعذّر الاتصال أو الحفظ محلياً. لم يتم تأكيد تنفيذ التغيير.';
+  } finally {
+    actionSubmitInProgress = false;
+    dialogButtons.forEach(button => { button.disabled = false; });
+    $('#productDialog').removeAttribute('aria-busy');
   }
 }
 async function startVoice() {
@@ -2784,8 +2803,9 @@ $('#operationForm').addEventListener('submit', event => {
     if (type === 'record_purchase') action.supplierName = $('#supplierField input').value.trim() || defaultSupplierName();
     openActionDialog(action);
 });
-$('#dialogClose').addEventListener('click', () => $('#productDialog').close());
-$('#actionCancel').addEventListener('click', () => $('#productDialog').close());
+$('#productDialog').addEventListener('cancel', event => { if (actionSubmitInProgress) event.preventDefault(); });
+$('#dialogClose').addEventListener('click', () => { if (!actionSubmitInProgress) $('#productDialog').close(); });
+$('#actionCancel').addEventListener('click', () => { if (!actionSubmitInProgress) $('#productDialog').close(); });
 $('#localDataUnlockButton').addEventListener('click', async () => {
   $('#merchantApp').hidden = true; $('#authScreen').hidden = false;
   $('#merchantLoginForm').hidden = true; $('#offlineUnlockForm').hidden = true;
